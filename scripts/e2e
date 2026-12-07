@@ -1,0 +1,17 @@
+#!/bin/sh
+# Crash each demo program, then print its crash card. Run inside the corectx image.
+set -eu
+cd "$(mktemp -d)"
+ulimit -c unlimited
+[ "$(cat /proc/sys/kernel/core_pattern)" = core ] || { echo "e2e needs kernel.core_pattern=core" >&2; exit 1; }
+
+gcc -g -O0 -pthread -o uaf /src/testdata/crashers/uaf/uaf.c
+(cd /src/testdata/crashers/deadlock && go build -o "$OLDPWD/deadlock" main.go)
+
+./uaf || true
+mv core core.uaf
+GOTRACEBACK=crash ./deadlock 2>/dev/null || true
+mv core core.deadlock
+
+corectx analyse core.uaf uaf
+corectx analyse core.deadlock deadlock
