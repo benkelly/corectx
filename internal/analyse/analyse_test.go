@@ -16,6 +16,8 @@ func TestCards(t *testing.T) {
 		parse func(string) []Thread
 	}{
 		{"gdb-uaf", Crash{Runtime: "c", Process: "uaf", Signal: "SIGSEGV"}, parseGDB},
+		// Single thread, and a source path with a space.
+		{"gdb-single", Crash{Runtime: "c", Process: "one", Signal: "SIGSEGV"}, parseGDB},
 		{"dlv-deadlock", Crash{Runtime: "go", Process: "deadlock", Signal: "SIGABRT"}, parseDLV},
 	}
 	for _, tt := range tests {

@@ -10,7 +10,7 @@ var (
 	gdbThread  = regexp.MustCompile(`^Thread (\d+) \(`)
 	gdbCurrent = regexp.MustCompile(`^\[Current thread is (\d+) `)
 	gdbFrame   = regexp.MustCompile(`^#\d+\s+(?:0x[0-9a-f]+ in )?(.+?) \(`)
-	gdbAt      = regexp.MustCompile(` at (\S+):(\d+)$`)
+	gdbAt      = regexp.MustCompile(`.* at (.+):(\d+)$`) // last " at ": paths can contain spaces
 
 	ansi       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	dlvRoutine = regexp.MustCompile(`^(\*?)\s*Goroutine (\d+) - .*?(?:\[([^\]]*)\])?$`)
@@ -37,6 +37,10 @@ func parseGDB(out string) []Thread {
 			t := &threads[len(threads)-1]
 			t.Frames = append(t.Frames, f)
 		}
+	}
+	// gdb prints no "Current thread" line for a single-thread core.
+	if current == "" && len(threads) == 1 {
+		current = threads[0].ID
 	}
 	for i := range threads {
 		threads[i].Crashing = threads[i].ID == current
