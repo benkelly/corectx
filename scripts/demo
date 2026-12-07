@@ -2,6 +2,7 @@
 # Start a kind cluster with corectx, crash the demo programs, and print their crash cards.
 # "scripts/demo mcp" forwards the MCP server to localhost:8080 until you stop it.
 # "scripts/demo ask" asks OpenCode to explain the newest crash through the MCP server.
+# "AGENT=claude scripts/demo ask" asks Claude Code. It uses .mcp.json.
 # "scripts/demo down" deletes the cluster and restores kernel.core_pattern and core_pipe_limit.
 set -eu
 cd "$(dirname "$0")/.."
@@ -36,8 +37,16 @@ ask)
 	kubectl --context "kind-$CLUSTER" -n corectx port-forward svc/corectx-mcp 8080:8080 >/dev/null 2>&1 &
 	trap 'kill $!' EXIT
 	sleep 3
-	opencode run --archived --title "corectx demo" \
-		"Use only the corectx MCP tools. Find the newest SIGSEGV crash, read its card, and drill into the crashing thread and the thread that freed the memory. Explain the root cause in five sentences or fewer."
+	PROMPT="Use only the corectx MCP tools. Find the newest SIGSEGV crash, read its card, and drill into the crashing thread and the thread that freed the memory. Explain the root cause in five sentences or fewer."
+	case "${AGENT:-opencode}" in
+	opencode) opencode run --archived --title "corectx demo" "$PROMPT" ;;
+	# Only the corectx server, and only its tools without a permission prompt.
+	claude) claude -p "$PROMPT" --mcp-config .mcp.json --strict-mcp-config --allowedTools mcp__corectx </dev/null ;;
+	*)
+		echo "AGENT must be opencode or claude" >&2
+		exit 1
+		;;
+	esac
 	exit 0
 	;;
 esac

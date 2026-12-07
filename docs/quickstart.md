@@ -11,6 +11,7 @@ and keep about 15 GB of disk free.
 ```sh
 make demo        # kind cluster, chart install, two crashes, two cards
 make demo-ask    # OpenCode explains the C crash with the MCP tools (uses a model)
+make demo-ask AGENT=claude   # the same, with Claude Code
 make demo-down   # delete the cluster and restore the kernel settings
 ```
 
@@ -62,9 +63,33 @@ Go programs need `GOTRACEBACK=crash`, and they must not run as PID 1. Read
 kubectl -n corectx port-forward svc/corectx-mcp 8080:8080
 ```
 
-Then add `http://localhost:8080/mcp` as a remote MCP server. The `opencode.jsonc` in
-this repository does this for OpenCode. Ask, for example: "Use the corectx tools.
-Explain the newest crash."
+Then add `http://localhost:8080/mcp` as a remote MCP server. In this repository,
+`.mcp.json` does this for Claude Code and `opencode.jsonc` does this for OpenCode. Ask,
+for example: "Use the corectx tools. Explain the newest crash."
+
+### Ask Claude Code
+
+1. Keep the port-forward running. `make demo-mcp` does this for the demo cluster.
+2. Start `claude` in this repository and approve the `corectx` server. In another
+   folder, add the server first:
+
+   ```sh
+   claude mcp add --transport http corectx http://localhost:8080/mcp
+   ```
+
+3. Type `/mcp` to check that the server is connected.
+
+| You type | Result |
+| --- | --- |
+| `/mcp__corectx__explain_crash` | Claude finds the root cause of the newest crash |
+| `/mcp__corectx__explain_crash <id>` | the same, for one crash |
+| `/mcp__corectx__triage_crashes [namespace]` | Claude groups the recent crashes by crash site |
+| `@corectx:corectx://crashes` | adds the list of the 20 newest crashes to your message |
+
+Claude can also read one card as the resource `corectx://crash/<id>/card`.
+
+To skip the permission prompt for each tool, add `"mcp__corectx"` to `permissions.allow`
+in `.claude/settings.json`. All six tools are read-only.
 
 ## Analyse one core file
 
