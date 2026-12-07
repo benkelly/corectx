@@ -1,0 +1,759 @@
+Type 'help' for list of commands.
+(dlv)   Goroutine 1 - User: /usr/local/go/src/runtime/sema.go:114 sync.runtime_SemacquireWaitGroup (0x82138) [sync.WaitGroup.Wait]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000063454 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000063454 in [1mruntime.semacquire1[0m
+	    at /usr/local/go/src/runtime/[1msema.go:192[0m
+	3  0x0000000000082138 in [1msync.runtime_SemacquireWaitGroup[0m
+	    at /usr/local/go/src/runtime/[1msema.go:114[0m
+	4  0x0000000000088d14 in [1msync.(*WaitGroup).Wait[0m
+	    at /usr/local/go/src/[1msync.aitgroup.go:206[0m
+	5  0x00000000000892b0 in [1mmain.main[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:35[0m
+	6  0x0000000000051840 in [1mruntime.main[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:302[0m
+	7  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 2 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x81548) [force gc (idle)]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000051b24 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000051b24 in [1mruntime.forcegchelper[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:387[0m
+	3  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 3 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x81548) [GC sweep wait]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003e79c in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x000000000003e79c in [1mruntime.bgsweep[0m
+	    at /usr/local/go/src/runtime/[1mmgcsweep.go:279[0m
+	3  0x000000000007b440 in [1mruntime.gcenable.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:214[0m
+	4  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 4 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x81548) [GC scavenge wait]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003c41c in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x000000000003c41c in [1mruntime.(*scavengerState).park[0m
+	    at /usr/local/go/src/runtime/[1mmgcscavenge.go:425[0m
+	3  0x000000000003c924 in [1mruntime.bgscavenge[0m
+	    at /usr/local/go/src/runtime/[1mmgcscavenge.go:653[0m
+	4  0x000000000007b400 in [1mruntime.gcenable.gowrap2[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:215[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 5 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x81548) [GOMAXPROCS updater (idle)]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000005f3a4 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x000000000005f3a4 in [1mruntime.updateMaxProcsGoroutine[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:7146[0m
+	3  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 6 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 7 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 8 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 9 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 10 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 11 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 12 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 13 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 14 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 15 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 16 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 17 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 18 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 19 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 20 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 21 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 22 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 23 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 24 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 25 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 26 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 27 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 28 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 29 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 30 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 31 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 32 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 33 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 34 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 35 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 36 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 37 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 38 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 39 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 40 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 41 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 42 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 43 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 44 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 45 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 46 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 47 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 48 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 49 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 50 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 51 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 52 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 53 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 54 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 55 - User: /src/testdata/crashers/deadlock/main.go:7 main.main.gowrap1 (0x89434) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff84 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x0000000000089434 in [1mmain.pool[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:7[0m
+	4  0x0000000000089434 in [1mmain.main.gowrap1[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:23[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 56 - User: /usr/local/go/src/internal/sync/mutex.go:70 main.main.gowrap2 (0x893dc) [sync.Mutex.Lock]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000063454 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000063454 in [1mruntime.semacquire1[0m
+	    at /usr/local/go/src/runtime/[1msema.go:192[0m
+	3  0x00000000000820c8 in [1minternal/sync.runtime_SemacquireMutex[0m
+	    at /usr/local/go/src/runtime/[1msema.go:95[0m
+	4  0x00000000000887f4 in [1minternal/sync.(*Mutex).lockSlow[0m
+	    at /usr/local/go/src/internal/sync/[1mmutex.go:149[0m
+	5  0x00000000000893dc in [1minternal/sync.(*Mutex).Lock[0m
+	    at /usr/local/go/src/internal/sync/[1mmutex.go:70[0m
+	6  0x00000000000893dc in [1msync.(*Mutex).Lock[0m
+	    at /usr/local/go/src/sync/[1mmutex.go:46[0m
+	7  0x00000000000893dc in [1mmain.waitLock[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:12[0m
+	8  0x00000000000893dc in [1mmain.main.gowrap2[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:27[0m
+	9  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 57 - User: /src/testdata/crashers/deadlock/main.go:16 main.main.gowrap3 (0x89348) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff64 in [1mruntime.chanrecv1[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:509[0m
+	3  0x0000000000089348 in [1mmain.ping[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:16[0m
+	4  0x0000000000089348 in [1mmain.main.gowrap3[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:30[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 58 - User: /src/testdata/crashers/deadlock/main.go:16 main.main.gowrap4 (0x892f8) [chan receive]
+	0  0x0000000000081548 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000020410 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x000000000001ff64 in [1mruntime.chanrecv1[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:509[0m
+	3  0x00000000000892f8 in [1mmain.ping[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:16[0m
+	4  0x00000000000892f8 in [1mmain.main.gowrap4[0m
+	    at /src/testdata/crashers/deadlock/[1mmain.go:31[0m
+	5  0x0000000000086604 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+[58 goroutines]
+(dlv) 

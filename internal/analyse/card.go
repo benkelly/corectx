@@ -1,0 +1,159 @@
+package analyse
+
+import (
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	maxGroups    = 20
+	maxOwnFrames = 3
+)
+
+const (
+	rankCrashing = iota
+	rankLock
+	rankOwn
+	rankRuntime
+)
+
+// Group is a set of threads with the same stack.
+type Group struct {
+	Count int
+	Rank  int
+	Role  string
+	Stack string
+}
+
+var lockFuncs = []string{"mutex_lock", "rwlock_", "Mutex).Lock", "Mutex).RLock"}
+
+// own reports whether f is application code and not runtime or library code.
+func (c *Crash) own(f Frame) bool {
+	if c.Runtime == "go" {
+		pkg, _, nested := strings.Cut(f.Func, "/")
+		if nested {
+			return strings.Contains(pkg, ".") // standard library paths have no dot in the first element
+		}
+		return strings.HasPrefix(f.Func, "main.")
+	}
+	for _, p := range []string{"./", "../", "/usr/"} {
+		if strings.HasPrefix(f.File, p) {
+			return false
+		}
+	}
+	return f.File != ""
+}
+
+// summary shows the call into library code, then up to maxOwnFrames frames of application code.
+func (c *Crash) summary(t Thread) string {
+	var parts []string
+	ownFrames := 0
+	for i, f := range t.Frames {
+		if !c.own(f) {
+			continue
+		}
+		if ownFrames == 0 && i > 0 {
+			parts = append(parts, t.Frames[i-1].Func)
+		}
+		parts = append(parts, f.Func)
+		if ownFrames++; ownFrames == maxOwnFrames {
+			break
+		}
+	}
+	if len(parts) == 0 {
+		for _, f := range t.Frames[:min(len(t.Frames), maxOwnFrames)] {
+			parts = append(parts, f.Func)
+		}
+	}
+	return strings.Join(parts, " → ")
+}
+
+func (c *Crash) rank(t Thread) (int, string) {
+	if t.Crashing {
+		return rankCrashing, "crashing"
+	}
+	hasOwn := false
+	for _, f := range t.Frames {
+		for _, l := range lockFuncs {
+			if strings.Contains(f.Func, l) {
+				return rankLock, "lock wait"
+			}
+		}
+		hasOwn = hasOwn || c.own(f)
+	}
+	role := t.State
+	if role == "" {
+		role = "other"
+	}
+	if !hasOwn {
+		return rankRuntime, role
+	}
+	return rankOwn, role
+}
+
+// Groups merges threads with the same state and stack, most important first.
+func (c *Crash) Groups() []Group {
+	index := map[string]int{}
+	var groups []Group
+	for _, t := range c.Threads {
+		key := fmt.Sprint(t.Crashing, t.State, t.Frames)
+		if i, ok := index[key]; ok {
+			groups[i].Count++
+			continue
+		}
+		rank, role := c.rank(t)
+		index[key] = len(groups)
+		groups = append(groups, Group{Count: 1, Rank: rank, Role: role, Stack: c.summary(t)})
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].Rank != groups[j].Rank {
+			return groups[i].Rank < groups[j].Rank
+		}
+		return groups[i].Count > groups[j].Count
+	})
+	return groups
+}
+
+func (c *Crash) where() string {
+	for _, t := range c.Threads {
+		if !t.Crashing || len(t.Frames) == 0 {
+			continue
+		}
+		f := t.Frames[0]
+		for _, o := range t.Frames {
+			if c.own(o) {
+				f = o
+				break
+			}
+		}
+		if f.File == "" {
+			return f.Func + "()"
+		}
+		return fmt.Sprintf("%s:%d %s()", filepath.Base(f.File), f.Line, f.Func)
+	}
+	return "unknown: no thread or goroutine marked as crashing"
+}
+
+// Card renders the crash as Markdown.
+func (c *Crash) Card() string {
+	groups := c.Groups()
+	var b strings.Builder
+	b.WriteString("# corectx crash card\n\n```text\n")
+	fmt.Fprintf(&b, "CRASH    %s in %s (%s)\n", c.Signal, c.Process, c.Runtime)
+	fmt.Fprintf(&b, "WHERE    %s\n", c.where())
+	fmt.Fprintf(&b, "THREADS  %d total → %d unique stacks\n", len(c.Threads), len(groups))
+	for _, g := range groups[:min(len(groups), maxGroups)] {
+		count := fmt.Sprint(g.Count)
+		if g.Count > 1 {
+			count = "×" + count
+		}
+		fmt.Fprintf(&b, "  %-5s %-22s %s\n", count, g.Role, g.Stack)
+	}
+	if n := len(groups) - maxGroups; n > 0 {
+		fmt.Fprintf(&b, "  … %d more unique stacks\n", n)
+	}
+	b.WriteString("```\n")
+	return b.String()
+}
