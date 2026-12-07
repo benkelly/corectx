@@ -60,9 +60,12 @@ privileges. It has six read-only tools: `list_crashes`, `get_card`, `get_thread`
 `get_frame`, `get_locals`, and `compare_crashes`. `get_frame` and `get_locals` run the
 debugger and redact the values.
 
-The server has no authentication. Keep its Service inside the cluster, and reach it with
-`kubectl port-forward`. The `opencode.jsonc` in this repository connects OpenCode to
-`http://localhost:8080/mcp`.
+> [!WARNING]
+> The MCP server has no authentication. Anyone who can reach its Service can read every
+> crash, including variable values from the cores. Keep the Service inside the cluster, never expose it with
+> an Ingress or a LoadBalancer, and reach it with `kubectl port-forward`.
+
+The `opencode.jsonc` in this repository connects OpenCode to `http://localhost:8080/mcp`.
 
 ## Documentation
 

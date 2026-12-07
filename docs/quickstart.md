@@ -54,6 +54,10 @@ Go programs need `GOTRACEBACK=crash`, and they must not run as PID 1. Read
 
 ## Connect an agent
 
+> [!WARNING]
+> The MCP server has no authentication. Reach it only through `kubectl port-forward`,
+> and do not expose its Service outside the cluster.
+
 ```sh
 kubectl -n corectx port-forward svc/corectx-mcp 8080:8080
 ```
