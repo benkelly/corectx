@@ -8,8 +8,8 @@ NODE     corectx-control-plane
 IMAGE    sha256:8a8b9b5e320e
 WHERE    uaf.c:34 apply_fill()
 THREADS  8 total → 4 unique stacks
-  1     crashing               apply_fill → main
-  ×2    lock wait              pthread_mutex_lock → lock_waiter
-  ×4    other                  pause → idle_worker
-  1     other                  pause → canceller
+  1     crashing               apply_fill → main  [ids: 1]
+  ×2    lock wait              pthread_mutex_lock → lock_waiter  [ids: 8 6]
+  ×4    other                  pause → idle_worker  [ids: 5 4 3 +1]
+  1     other                  pause → canceller  [ids: 7]
 ```
