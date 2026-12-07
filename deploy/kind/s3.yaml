@@ -1,0 +1,54 @@
+# Demo-only S3 store (Versity Gateway). Data is lost when the pod restarts.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: corectx-s3
+  namespace: corectx
+stringData:
+  access-key: corectx-demo
+  secret-key: corectx-demo-secret
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: corectx
+spec:
+  selector:
+    matchLabels:
+      app: s3
+  template:
+    metadata:
+      labels:
+        app: s3
+    spec:
+      containers:
+        - name: s3
+          image: versity/versitygw:latest
+          args: [posix, /data]
+          env:
+            - name: ROOT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: corectx-s3, key: access-key}
+            - name: ROOT_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: corectx-s3, key: secret-key}
+          ports:
+            - containerPort: 7070
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: corectx
+spec:
+  selector:
+    app: s3
+  ports:
+    - port: 7070

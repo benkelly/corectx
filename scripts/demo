@@ -1,0 +1,67 @@
+#!/bin/sh
+# Start a kind cluster with corectx, crash the demo programs, and print their crash cards.
+# "scripts/demo down" deletes the cluster and restores kernel.core_pattern.
+set -eu
+cd "$(dirname "$0")/.."
+CLUSTER=corectx
+DIR=$PWD/.demo
+k() { kubectl --context "kind-$CLUSTER" "$@"; }
+
+# kind nodes share the kernel of the Docker host, so core_pattern changes the whole Docker host.
+restore_core_pattern() {
+	[ -f "$DIR/core_pattern.orig" ] || return 0
+	docker run --rm --privileged -v "$DIR:/d:ro" debian:bookworm-slim \
+		sh -c 'cat /d/core_pattern.orig > /proc/sys/kernel/core_pattern'
+	rm "$DIR/core_pattern.orig"
+}
+
+if [ "${1:-}" = down ]; then
+	kind delete cluster --name "$CLUSTER"
+	restore_core_pattern
+	exit 0
+fi
+
+# The kernel runs the collect helper on the Docker host, outside the kind node.
+# Docker Desktop shows the shared folder $DIR to the kernel under /run/host_virtiofs.
+HOST_DIR=$DIR
+case "$(docker info -f '{{.OperatingSystem}}')" in
+*"Docker Desktop"*) HOST_DIR=/run/host_virtiofs$DIR ;;
+esac
+mkdir -p "$DIR"
+
+docker build -q -t corectx:dev .
+docker build -q -t corectx-crashers:dev testdata/crashers
+if ! kind get clusters | grep -qx "$CLUSTER"; then
+	kind create cluster --name "$CLUSTER" --config - <<EOF
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: $DIR
+        containerPath: /var/lib/corectx
+EOF
+fi
+kind load docker-image --name "$CLUSTER" corectx:dev corectx-crashers:dev
+
+k apply -f deploy/corectx.yaml -f deploy/kind/s3.yaml
+k -n corectx set env ds/corectx-agent CORECTX_HOST_DIR="$HOST_DIR"
+k -n corectx rollout restart ds/corectx-agent
+k -n corectx rollout status deploy/s3 --timeout=180s
+k -n corectx rollout status ds/corectx-agent --timeout=180s
+
+k delete -f deploy/kind/crashers.yaml --ignore-not-found --wait
+k apply -f deploy/kind/crashers.yaml
+
+echo "waiting for 2 crash cards"
+i=0
+until [ "$(k -n corectx logs ds/corectx-agent | grep -c 'uploaded s3://')" -ge 2 ]; do
+	i=$((i + 1))
+	if [ "$i" -gt 60 ]; then
+		k -n corectx logs ds/corectx-agent
+		echo "timed out" >&2
+		exit 1
+	fi
+	sleep 3
+done
+k -n corectx logs ds/corectx-agent

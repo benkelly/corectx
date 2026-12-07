@@ -40,6 +40,75 @@ flowchart LR
   (S3 or MinIO).
 - Optional: a "hold" annotation keeps the crashed pod around for a few minutes.
 
+M2 implements capture in two parts of one binary. The kernel runs the helper,
+`corectx collect`. The helper only writes to local disk, so a slow network cannot hold
+the crashing process. The node agent, `corectx agent`, does all network work later.
+
+```mermaid
+sequenceDiagram
+    participant P as crashing process
+    participant K as kernel
+    participant C as corectx collect
+    participant D as spool on node
+    participant A as corectx agent
+    participant API as Kubernetes API
+    participant S as S3
+
+    P->>K: fatal signal
+    K->>C: run core_pattern helper, core on stdin
+    C->>C: read /proc/PID/cgroup, exe, maps
+    C->>D: write ID.tmp/, then rename to ID/
+    A->>D: scan every 2 s
+    A->>API: list pods on this node
+    API-->>A: pod, container, image digest
+    A->>A: gdb or dlv, then crash card
+    A->>S: upload ID/...
+    A->>D: delete ID/
+```
+
+The agent writes this pattern when it starts. It keeps the old pattern in
+`core_pattern.orig`, so that uninstall can restore it:
+
+```text
+|/var/lib/corectx/bin/corectx collect %P %s %t
+```
+
+The kernel gives the host PID (`%P`), the signal number (`%s`), and the Unix time
+(`%t`). The collector reads `/proc/<pid>` before it reads the core, because the process
+is gone when stdin is empty. One crash in the bucket has this layout:
+
+```text
+s3://corectx/1796653023-10255/
+├── core            # the full core file
+├── binary          # copy of /proc/<pid>/exe
+├── root/           # the shared libraries the process mapped, used as gdb sysroot
+│   └── usr/lib/aarch64-linux-gnu/{libc.so.6, ld-linux-aarch64.so.1}
+├── meta.json
+└── card.md
+```
+
+Example `meta.json` from the kind demo:
+
+```json
+{
+  "id": "1796653023-10255",
+  "time": "2026-12-07T14:17:03Z",
+  "pid": 10255,
+  "signal": 11,
+  "container_id": "0d548e181fbfa370e5904be05421a0a74cdd48bea9a054447355fecd154cafc7",
+  "node": "corectx-control-plane",
+  "namespace": "demo",
+  "pod": "uaf-jq4pb",
+  "container": "uaf",
+  "image": "docker.io/library/corectx-crashers:dev",
+  "image_id": "sha256:8a8b9b5e320e54be82859e2b7b7f7a3419c9f0a01754591c25f9cf8b796ab195"
+}
+```
+
+The agent finds the pod from the last 64-hex ID in `/proc/<pid>/cgroup`. A container
+that restarted keeps its old ID only in `lastState.terminated.containerID`, so the agent
+checks that field too.
+
 ### 2. Analyse (per language)
 
 | Runtime | Backend | What we extract |
@@ -49,25 +118,31 @@ flowchart LR
 | JVM | `hs_err_pid*.log` plus `jhsdb` | crash frame, thread dump, heap summary, recent GC events |
 | Python | `py-spy dump` (live) or `gdb` with Python extensions | Python stack per thread |
 
-M1 implements the C and Go rows. `corectx analyse` selects the debugger from
+M1 and M2 implement the C and Go rows. `corectx analyse` selects the debugger from
 the binary: if the binary has Go build information, it uses `dlv`, else `gdb`.
 
 ```mermaid
 flowchart TD
-    run["analyse.Run(core, binary)"] --> notes["read ELF notes of the core:<br/>signal, process name"]
+    run["analyse.Run(core, binary, sysroot)"] --> notes["read ELF notes of the core:<br/>signal, process name"]
     notes --> isgo{"Go build info<br/>in binary?"}
     isgo -- yes --> dlv["dlv core: goroutines -t 50"] --> pd[parseDLV]
-    isgo -- no --> gdb["gdb -batch: thread apply all bt"] --> pg[parseGDB]
+    isgo -- no --> gdb["gdb -batch: thread apply all bt<br/>with sysroot and auto-load off"] --> pg[parseGDB]
     pd --> threads["[]Thread"]
     pg --> threads
     threads --> groups["Groups: merge, rank"] --> card[Card]
 ```
 
-The gdb command that `analyse.Run` builds:
+The gdb command that `analyse.Run` builds for a core from the kind demo:
 
 ```sh
-gdb -batch -nx -ex "set pagination off" -ex "set width 0" -ex "thread apply all bt" <binary> <core>
+gdb -batch -nx -iex "set auto-load off" \
+    -iex "set sysroot <id>/root" -iex "set solib-search-path <every folder in root>" \
+    -ex "set pagination off" -ex "set width 0" -ex "thread apply all bt" \
+    <id>/binary <id>/core
 ```
+
+`set auto-load off` stops gdb from running scripts or `libthread_db` from the crashed
+container's files inside the privileged agent.
 
 ### 3. Reduce (the interesting part)
 
@@ -115,16 +190,20 @@ LIKELY CAUSE  book freed in thread 17 (cancel_all) while thread 3 applied a fill
 NEXT          ask: get_frame(3, 0), get_thread(17)
 ```
 
-Real output of `make e2e`. The C use-after-free:
+Real output from the kind demo. The C use-after-free, captured from a pod:
 
 ```text
 CRASH    SIGSEGV in uaf (c)
+WHEN     2026-12-07 14:27:29 UTC
+POD      demo/uaf-dcmtc (container uaf)
+NODE     corectx-control-plane
+IMAGE    sha256:8a8b9b5e320e54be82859e2b7b7f7a3419c9f0a01754591c25f9cf8b796ab195
 WHERE    uaf.c:34 apply_fill()
 THREADS  8 total → 4 unique stacks
   1     crashing               apply_fill → main
-  ×2    lock wait              ___pthread_mutex_lock → lock_waiter
-  ×4    other                  __libc_pause → idle_worker
-  1     other                  __libc_pause → canceller
+  ×2    lock wait              pthread_mutex_lock → lock_waiter
+  ×4    other                  pause → idle_worker
+  1     other                  pause → canceller
 ```
 
 The Go deadlock. A deadlock has no crashing goroutine, because the runtime aborts on
@@ -132,6 +211,10 @@ its own thread, so WHERE is unknown. M4 deadlock detection will fill this gap.
 
 ```text
 CRASH    SIGABRT in deadlock (go)
+WHEN     2026-12-07 14:25:52 UTC
+POD      demo/deadlock-wpb8h (container deadlock)
+NODE     corectx-control-plane
+IMAGE    sha256:8a8b9b5e320e54be82859e2b7b7f7a3419c9f0a01754591c25f9cf8b796ab195
 WHERE    unknown: no thread or goroutine marked as crashing
 THREADS  58 total → 8 unique stacks
   1     lock wait              sync.(*Mutex).Lock → main.waitLock
@@ -144,7 +227,7 @@ THREADS  58 total → 8 unique stacks
   1     GOMAXPROCS updater (idle) runtime.gopark → runtime.goparkunlock → runtime.updateMaxProcsGoroutine
 ```
 
-The C core file is 42 MB. The card is under 1 KB.
+The core file is 59 MB. The card is under 1 KB.
 
 ### 5. MCP server
 
@@ -169,6 +252,39 @@ A `kind` cluster with four small programs that fail on purpose:
 `make demo` crashes each one, shows the crash card, and asks OpenCode to explain it
 using the MCP server.
 
+The M2 demo runs programs 1 and 2. It does not ask OpenCode yet, because that needs
+the M3 MCP server.
+
+```mermaid
+graph TB
+    subgraph host["Docker host kernel (Docker Desktop VM)"]
+        cp["kernel.core_pattern"]
+        subgraph node["kind node: corectx-control-plane"]
+            subgraph ns1["namespace corectx"]
+                agent["DaemonSet corectx-agent<br/>privileged"]
+                s3["Deployment s3<br/>Versity Gateway"]
+            end
+            subgraph ns2["namespace demo"]
+                uaf["Job uaf"]
+                dl["Job deadlock"]
+            end
+        end
+        dir[".demo/ on the Mac<br/>bin/corectx, spool/"]
+    end
+    agent -- "writes" --> cp
+    cp -- "runs .demo/bin/corectx collect" --> dir
+    agent -- "reads spool<br/>(hostPath /var/lib/corectx)" --> dir
+    agent -- "uploads" --> s3
+```
+
+```sh
+make demo        # build images, create the kind cluster, crash both jobs, print the cards
+make demo-down   # delete the cluster and restore kernel.core_pattern
+```
+
+The demo prints the agent log. Each crash shows as `uploaded s3://corectx/<id>/`, then
+the card.
+
 ## Tech
 
 - Go CLI and collector (one static binary).
@@ -177,24 +293,62 @@ using the MCP server.
 - GitHub Actions: build, run the demo crashes, check the cards don't change unexpectedly (golden files).
 - `AGENTS.md` so OpenCode can work on the repo.
 
-Code layout after M1:
+Code layout after M2:
 
 ```mermaid
 graph LR
-    main["cmd/corectx<br/>analyse"]
+    main["cmd/corectx<br/>analyse · collect · agent"]
     analyse["internal/analyse<br/>Run, parseGDB, parseDLV,<br/>readCore, Groups, Card"]
+    capture["internal/capture<br/>Collect, Agent, kube"]
     main --> analyse
+    main --> capture
+    capture --> analyse
+    capture --> minio["minio-go<br/>(any S3 store)"]
 ```
 
 ## Milestones
 
 1. **M1 (done):** CLI: `corectx analyse core binary` for C and Go, Markdown card, dedupe and ranking.
-2. **M2:** Kubernetes capture (DaemonSet, core_pattern, MinIO) and the `kind` demo.
+2. **M2 (done):** Kubernetes capture (DaemonSet, core_pattern, MinIO) and the `kind` demo.
+   The demo uses Versity Gateway instead of MinIO, because the public MinIO images are
+   no longer available. The agent works with any S3 store.
 3. **M3:** MCP server and the OpenCode demo.
 4. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
+
+## Findings from M2
+
+These facts changed the design. Each one has a test or a demo step that shows it.
+
+- The kernel runs the `core_pattern` helper in the host's root namespaces, not in the
+  node or the pod. In kind, the "host" is the Docker host, so `core_pattern` changes
+  every container on that Docker host. `make demo-down` restores it. On Docker Desktop,
+  the kernel sees the Mac folder `.demo/` as `/run/host_virtiofs/<path>`, so the demo
+  sets `CORECTX_HOST_DIR` to that path.
+- The kernel limits `core_pattern` to 127 bytes. The agent refuses a longer pattern.
+- A pipe in `core_pattern` ignores `ulimit -c 0`. Pods need no change for C crashes.
+- A Go program that is PID 1 cannot dump a core. The runtime sends SIGABRT to itself,
+  and the kernel ignores that signal for PID 1. Then the program exits without a core.
+  Run the program under an init process, or set `shareProcessNamespace: true`.
+- gdb 13 (Debian bookworm) cannot relocate a PIE binary if the binary is not at its
+  original path. gdb 16 (Debian trixie) can. The image uses trixie.
+- The agent image has a different libc from the crashed container. Without the
+  container's own libraries, library frames show as `??` and lock waits are missed.
+  The collector copies every mapped file. It reads them from
+  `/proc/<pid>/map_files/<range>` and not from `/proc/<pid>/root/<path>`, because an
+  absolute symlink under `root` resolves on the host. A hostile container could use that
+  to copy host files into the bucket.
+- The loader names `/lib/.../libc.so.6`, but `/proc/<pid>/maps` gives the real path
+  `/usr/lib/.../libc.so.6`, because `/lib` is a symlink. corectx adds every sysroot
+  folder to gdb's `solib-search-path`, so gdb finds the library by file name.
+- gdb 16 on arm64 writes `[PAC]` (pointer authentication) in some frames. The parser
+  accepts it.
 
 ## Open questions
 
 - Best way to get the exact binary and debug symbols for an image (debuginfod?).
+  M2 copies the binary and its shared libraries at crash time. This gives exact files,
+  but no debug symbols if the image strips them.
+- The agent runs gdb on untrusted cores in a privileged pod. Move analysis to a
+  separate pod without privileges before production use.
 - How much of each local variable is safe and useful to include.
 - Streaming partial cores versus waiting for the full file.

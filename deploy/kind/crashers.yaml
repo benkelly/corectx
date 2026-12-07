@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: uaf
+  namespace: demo
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: uaf
+          image: corectx-crashers:dev
+          command: [uaf]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: deadlock
+  namespace: demo
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      # The Go runtime kills itself with SIGABRT. The kernel ignores that for PID 1,
+      # so the program must not be PID 1 or it exits without a core.
+      shareProcessNamespace: true
+      containers:
+        - name: deadlock
+          image: corectx-crashers:dev
+          command: [deadlock]
+          env:
+            - name: GOTRACEBACK
+              value: crash
