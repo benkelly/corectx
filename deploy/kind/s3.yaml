@@ -1,5 +1,10 @@
 # Demo-only S3 store (Versity Gateway). Data is lost when the pod restarts.
 apiVersion: v1
+kind: Namespace
+metadata:
+  name: corectx
+---
+apiVersion: v1
 kind: Secret
 metadata:
   name: corectx-s3

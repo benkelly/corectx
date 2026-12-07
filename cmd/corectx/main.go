@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -43,23 +44,38 @@ func main() {
 	case cmd == "collect" && len(args) == 3:
 		collect(args)
 	case cmd == "agent" && len(args) == 0:
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		events, jsonLogs, shutdown := logging(ctx, "corectx-agent")
+		defer shutdown(context.Background())
 		a, err := capture.AgentFromEnv()
 		if err != nil {
 			log.Fatal(err)
 		}
+		a.Events, a.JSONLogs = events, jsonLogs
 		if err := a.Install(); err != nil {
 			log.Fatal(err)
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-		defer stop()
 		if err := a.Run(ctx); err != nil {
-			log.Fatal(err)
+			log.Print(err)
+			shutdown(context.Background()) // flush OTLP before the exit
+			os.Exit(1)
 		}
 	case cmd == "mcp" && len(args) == 0:
+		_, _, shutdown := logging(context.Background(), "corectx-mcp")
+		defer shutdown(context.Background())
 		serveMCP()
 	default:
 		fail(usage)
 	}
+}
+
+func logging(ctx context.Context, service string) (*slog.Logger, bool, func(context.Context) error) {
+	events, jsonLogs, shutdown, err := capture.Logging(ctx, service)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return events, jsonLogs, shutdown
 }
 
 func serveMCP() {

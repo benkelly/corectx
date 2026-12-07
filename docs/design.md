@@ -419,6 +419,22 @@ graph LR
     mcpserver --> sdk["MCP Go SDK"]
 ```
 
+## Install and outputs
+
+```mermaid
+graph LR
+    tf["Terraform module<br/>deploy/terraform"] --> chart["Helm chart<br/>oci://ghcr.io/benkelly/charts/corectx"]
+    helm["helm install"] --> chart
+    chart --> ds["DaemonSet corectx-agent"]
+    chart --> dep["Deployment corectx-mcp"]
+    ds -- "core, binary, card" --> s3[(S3)]
+    ds -- "JSON on stdout" --> logs["Loki, Datadog,<br/>CloudWatch, Elastic"]
+    ds -- "OTLP/HTTP" --> otel["OpenTelemetry Collector"]
+```
+
+The `release` workflow publishes the image and the chart to GitHub Packages for each
+`v*` tag. [configuration.md](configuration.md) lists every value and variable.
+
 ## Milestones
 
 1. **M1 (done):** CLI: `corectx analyse core binary` for C and Go, Markdown card, dedupe and ranking.

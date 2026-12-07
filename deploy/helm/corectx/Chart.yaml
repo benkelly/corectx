@@ -1,0 +1,7 @@
+apiVersion: v2
+name: corectx
+description: Capture core files from pods, write crash cards, and serve them to agents over MCP.
+type: application
+version: 0.4.0
+appVersion: "0.4.0"
+home: https://github.com/benkelly/corectx

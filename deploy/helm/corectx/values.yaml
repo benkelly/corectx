@@ -1,0 +1,44 @@
+image:
+  repository: ghcr.io/benkelly/corectx
+  # Empty means the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+s3:
+  # Host and port of the S3 store, for example s3.us-east-1.amazonaws.com. Required.
+  endpoint: ""
+  bucket: corectx
+  # Set true for HTTPS.
+  secure: false
+  # Secret in the release namespace, with the keys access-key and secret-key.
+  existingSecret: corectx-s3
+
+# json: one JSON object per log line, for Loki, Datadog, CloudWatch, or Elastic.
+# text: readable lines, with each crash card printed in full.
+logFormat: json
+
+otel:
+  # OTLP/HTTP endpoint, for example http://otel-collector.observability:4318.
+  # If set, each crash also goes out as an OTLP log record.
+  endpoint: ""
+
+agent:
+  # Folder on each node for the helper binary and the spool.
+  nodeDir: /var/lib/corectx
+  # The same folder as the host kernel sees it. Leave empty on normal nodes.
+  # kind on Docker Desktop needs /run/host_virtiofs/<path on the Mac>.
+  kernelDir: ""
+  resources: {}
+  nodeSelector: {}
+  # Crashes can happen on any node, so the agent tolerates every taint.
+  tolerations:
+    - operator: Exists
+
+mcp:
+  enabled: true
+  port: 8080
+  cacheSizeLimit: 2Gi
+  resources: {}
+
+# Extra environment variables for both containers, for example OTEL_RESOURCE_ATTRIBUTES.
+extraEnv: []

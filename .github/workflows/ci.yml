@@ -11,6 +11,18 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: make lint
   e2e:
     runs-on: ubuntu-latest
     steps:

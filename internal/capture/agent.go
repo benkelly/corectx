@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,9 @@ type Agent struct {
 	Bucket  string
 	S3      *minio.Client
 	Kube    *kube // nil outside a cluster
+
+	Events   *slog.Logger // crash events for JSON logs and OTLP; nil if off
+	JSONLogs bool         // the readable log is off, because stdout carries JSON
 
 	bucketReady bool
 }
@@ -214,7 +218,12 @@ func (a *Agent) ship(ctx context.Context, dir string) error {
 		return err
 	}
 	c, _ := os.ReadFile(cardPath)
-	log.Printf("uploaded s3://%s/%s/\n%s", a.Bucket, m.ID, c)
+	if !a.JSONLogs {
+		log.Printf("uploaded s3://%s/%s/\n%s", a.Bucket, m.ID, c)
+	}
+	if a.Events != nil {
+		a.Events.WarnContext(ctx, "crash uploaded", crashAttrs(a.Bucket, dir, m, string(c))...)
+	}
 	return os.RemoveAll(dir)
 }
 

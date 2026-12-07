@@ -1,0 +1,122 @@
+# Configuration reference
+
+corectx reads its configuration from environment variables. The Helm chart sets them
+from chart values. The Terraform module sets the chart values.
+
+## Chart values
+
+| Value | Default | Meaning |
+| --- | --- | --- |
+| `image.repository` | `corectx` | image that contains corectx, gdb, and dlv |
+| `image.tag` | `dev` | image tag |
+| `image.pullPolicy` | `IfNotPresent` | pull policy |
+| `s3.endpoint` | none (required) | S3 host and port, without a scheme |
+| `s3.bucket` | `corectx` | bucket for crashes, created if missing |
+| `s3.secure` | `false` | use HTTPS |
+| `s3.existingSecret` | `corectx-s3` | Secret with the keys `access-key` and `secret-key` |
+| `logFormat` | `json` | `json` or `text` |
+| `otel.endpoint` | empty | OTLP/HTTP endpoint for crash events |
+| `agent.nodeDir` | `/var/lib/corectx` | folder on each node |
+| `agent.kernelDir` | empty | the same folder as the host kernel sees it |
+| `agent.resources` | `{}` | agent resources |
+| `agent.nodeSelector` | `{}` | nodes for the agent |
+| `agent.tolerations` | every taint | taints the agent tolerates |
+| `mcp.enabled` | `true` | install the MCP server |
+| `mcp.port` | `8080` | MCP server port |
+| `mcp.cacheSizeLimit` | `2Gi` | size limit of the crash download cache |
+| `mcp.resources` | `{}` | MCP server resources |
+| `extraEnv` | `[]` | more environment variables for both containers |
+
+Leave `agent.kernelDir` empty on normal nodes. Set it only when the kernel sees the node
+folder under another path. kind on Docker Desktop is one such case. Read
+[troubleshooting](troubleshooting.md#the-helper-never-runs).
+
+## Terraform variables
+
+The module in `deploy/terraform` installs the chart with the `helm` provider. You
+configure the provider. The module needs these variables:
+
+| Variable | Chart value |
+| --- | --- |
+| `image_repository`, `image_tag` | `image.repository`, `image.tag` |
+| `s3_endpoint`, `s3_bucket`, `s3_secure`, `s3_existing_secret` | `s3.*` |
+| `log_format` | `logFormat` |
+| `otel_endpoint` | `otel.endpoint` |
+| `kernel_dir` | `agent.kernelDir` |
+| `extra_values` | any other value, deep-merged |
+
+`release_name`, `namespace`, and `create_namespace` control the release. The outputs give
+the MCP Service address and the `kubectl port-forward` command.
+
+```hcl
+module "corectx" {
+  source = "github.com/benkelly/corectx//deploy/terraform"
+
+  image_repository = "registry.example.com/corectx"
+  image_tag        = "0.4.0"
+  s3_endpoint      = "s3.eu-west-1.amazonaws.com"
+  s3_bucket        = "example-corectx"
+  otel_endpoint    = "http://otel-collector.observability:4318"
+  extra_values     = { agent = { resources = { limits = { memory = "1Gi" } } } }
+}
+```
+
+## Environment variables
+
+| Variable | Used by | Default | Meaning |
+| --- | --- | --- | --- |
+| `S3_ENDPOINT` | agent, mcp | none (required) | S3 host and port |
+| `S3_BUCKET` | agent, mcp | `corectx` | bucket |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | agent, mcp | none | S3 credentials |
+| `S3_SECURE` | agent, mcp | `false` | `true` for HTTPS |
+| `CORECTX_LOG_FORMAT` | agent, mcp | text | `json` for one JSON object per line |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | agent, mcp | empty | OTLP/HTTP endpoint. Empty turns OTLP off |
+| `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | agent, mcp | empty | full URL for logs only, such as `http://collector:4318/v1/logs` |
+| `OTEL_SERVICE_NAME` | agent, mcp | `corectx-agent` or `corectx-mcp` | `service.name` of the records |
+| `CORECTX_DIR` | agent | `/var/lib/corectx` | node folder, as mounted in the agent pod |
+| `CORECTX_HOST_DIR` | agent | same as `CORECTX_DIR` | the same folder, as the kernel sees it |
+| `NODE_NAME` | agent | none | node name, added to each crash ID |
+| `CORECTX_MCP_ADDR` | mcp | `:8080` | listen address |
+| `CORECTX_CACHE` | mcp | `$TMPDIR/corectx-cache` | folder for downloaded crashes |
+
+The OpenTelemetry exporter also reads the other standard `OTEL_EXPORTER_OTLP_*`
+variables, for example `OTEL_EXPORTER_OTLP_HEADERS` for an API key. Put a key in a
+Secret, and reference it from `extraEnv`.
+
+## Log outputs
+
+Each uploaded crash gives one event, "crash uploaded", at level WARN. The table shows
+where it goes:
+
+| `logFormat` | OTLP endpoint | stdout | OTLP |
+| --- | --- | --- | --- |
+| `text` | empty | readable line, then the full card | nothing |
+| `text` | set | readable line, then the full card | crash events only |
+| `json` | empty | every log line as JSON | nothing |
+| `json` | set | every log line as JSON | every log line |
+
+With `json`, Loki, Datadog, CloudWatch, Elastic, and other collectors that read pod
+stdout get the fields with no extra setup. The Kubernetes fields use the OpenTelemetry
+semantic convention names:
+
+```json
+{
+  "time": "2026-12-07T19:50:01.2Z",
+  "level": "WARN",
+  "msg": "crash uploaded",
+  "corectx.crash.id": "1796671139-15254-corectx-control-plane",
+  "corectx.crash.s3": "s3://corectx/1796671139-15254-corectx-control-plane/",
+  "corectx.crash.time": "2026-12-07T19:18:59Z",
+  "k8s.node.name": "corectx-control-plane",
+  "k8s.namespace.name": "demo",
+  "k8s.pod.name": "uaf-blj2c",
+  "k8s.container.name": "uaf",
+  "container.image.name": "docker.io/library/corectx-crashers:dev",
+  "container.image.id": "sha256:5891155d…",
+  "corectx.crash.signal": "SIGSEGV",
+  "corectx.crash.process": "uaf",
+  "corectx.crash.runtime": "c",
+  "corectx.crash.where": "uaf.c:34 apply_fill()",
+  "corectx.crash.card": "# corectx crash card\n\n```text\nCRASH    SIGSEGV in uaf (c)\n…"
+}
+```

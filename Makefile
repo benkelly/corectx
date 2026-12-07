@@ -1,24 +1,47 @@
-.PHONY: build test e2e demo demo-mcp demo-ask demo-down
+.DEFAULT_GOAL := help
+.PHONY: help build fmt lint test cover e2e demo demo-mcp demo-ask demo-down dev
 
-build:
+help: ## Show the targets
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build bin/corectx
 	go build -o bin/corectx ./cmd/corectx
 
-test:
+fmt: ## Format the Go and Terraform files
+	gofmt -w .
+	terraform fmt -recursive deploy/terraform
+
+lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
+	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "Run make fmt." >&2; exit 1; }
+	go vet ./...
+	shellcheck scripts/demo scripts/e2e
+	helm lint deploy/helm/corectx --set s3.endpoint=lint.example:9000
+	terraform fmt -check -recursive deploy/terraform
+	terraform -chdir=deploy/terraform init -backend=false -input=false >/dev/null
+	terraform -chdir=deploy/terraform validate
+
+test: ## Run go vet, unit tests, and the golden crash cards
 	go vet ./...
 	go test ./...
 
-e2e:
+cover: ## Write coverage.out and print the total coverage
+	go test -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out | tail -1
+
+e2e: ## Crash the demo programs in Docker and print their cards
 	docker build -t corectx .
 	docker run --rm --ulimit core=-1 corectx /src/scripts/e2e
 
-demo:
+demo: ## Create the kind cluster, install the chart, crash two jobs, print the cards
 	scripts/demo
 
-demo-mcp:
+demo-mcp: ## Forward the MCP server to localhost:8080
 	scripts/demo mcp
 
-demo-ask:
+demo-ask: ## Ask OpenCode to explain the newest SIGSEGV (uses a model)
 	scripts/demo ask
 
-demo-down:
+demo-down: ## Delete the cluster and restore the kernel settings
 	scripts/demo down
+
+dev: demo demo-mcp ## Run the demo, then keep the MCP server forwarded

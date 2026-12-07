@@ -1,0 +1,77 @@
+# Troubleshooting
+
+Each section starts with the symptom. [design.md](design.md) explains the causes in
+more detail.
+
+## The helper never runs
+
+No folder appears in `<nodeDir>/spool` after a crash.
+
+1. Read the pattern on the node: `cat /proc/sys/kernel/core_pattern`. It must start with
+   `|` and name `<kernelDir>/bin/corectx collect`.
+2. If another tool changed the pattern after the agent started, restart the agent.
+3. If the path in the pattern does not exist for the host kernel, set
+   `agent.kernelDir`. The kernel runs the helper in the host's root namespaces, not in
+   the node or the pod. In kind, the host is the Docker host. On Docker Desktop, the
+   kernel sees a Mac folder as `/run/host_virtiofs/<path on the Mac>`.
+4. Read `<nodeDir>/collect.log`. The helper writes its errors there, because it has no
+   terminal.
+
+## A Go program crashes without a core
+
+- Set `GOTRACEBACK=crash`. Without it, the Go runtime exits and writes no core.
+- Do not run the Go program as PID 1 in its container. The runtime kills itself with
+  SIGABRT, and the kernel ignores that signal for PID 1. Use an init process such as
+  `tini`, or set `shareProcessNamespace: true` on the pod.
+
+## The card shows `??` frames or no lock waits
+
+- Library frames need the crashed container's own libraries. The collector copies
+  every executable mapping up to 512 MiB for each file and 1 GiB for each crash. Look
+  for `skipped ... over the copy limit` in the `errors` of `meta.json`.
+- Use gdb 16 or later. gdb 13 cannot place a PIE binary whose original path is missing.
+- Stripped binaries give function names only for exported symbols.
+
+## `WHERE unknown` on a Go card
+
+A Go deadlock has no crashing goroutine, because the runtime aborts on its own thread.
+The goroutine lines still show the blocked stacks. M4 adds deadlock detection.
+
+## The image is empty in `meta.json`
+
+The container restarted before the agent looked up the pod. Then the pod status shows
+the image of the new container, so the agent leaves the image empty. The `errors` field
+says so. The `binary` and `root/` files are still the exact crashed files.
+
+## The MCP server returns `bad crash ID`
+
+Copy the ID from `list_crashes`. An ID is `<unix time>-<pid>` or
+`<unix time>-<pid>-<node>`. The server refuses anything else, because the ID becomes an
+S3 key and a cache path.
+
+## `make demo` hangs, or Docker stops answering
+
+- Check the free space on the Mac. Docker Desktop stops when the Mac disk is full.
+- In Docker Desktop, give the VM about 8 GB of memory.
+- Run `docker system df`, then `docker system prune` to remove the build cache and
+  stopped containers. This also removes dangling images.
+- Run `make demo-down`, restart Docker Desktop, and run `make demo` again.
+
+## `make e2e` says it needs `kernel.core_pattern=core`
+
+The kind demo still owns the pattern. Run `make demo-down` first.
+
+## The kernel settings stay changed after uninstall
+
+`helm uninstall` removes the pods, but the kernel keeps the pattern. Restore it on each
+node from `<nodeDir>/core_pattern.orig`, and `core_pipe_limit` from
+`<nodeDir>/core_pipe_limit.orig` if that file exists. `make demo-down` does this for the
+demo.
+
+## No crash events reach the log backend
+
+- With `logFormat: text`, stdout has readable lines only. Set `logFormat: json`.
+- For OTLP, set `otel.endpoint` to the HTTP port of the collector, usually 4318. The
+  exporter uses OTLP over HTTP, not gRPC.
+- The agent sends OTLP records in batches. It flushes them within a few seconds, and on
+  shutdown.

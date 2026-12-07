@@ -1,0 +1,80 @@
+variable "release_name" {
+  description = "Helm release name. Resource names start with it, for example corectx-agent."
+  type        = string
+  default     = "corectx"
+}
+
+variable "namespace" {
+  description = "Namespace for the release."
+  type        = string
+  default     = "corectx"
+}
+
+variable "create_namespace" {
+  description = "Create the namespace if it does not exist."
+  type        = bool
+  default     = true
+}
+
+variable "image_repository" {
+  description = "Image that contains corectx, gdb, and dlv."
+  type        = string
+  default     = "ghcr.io/benkelly/corectx"
+}
+
+variable "image_tag" {
+  description = "Image tag. Empty means the chart's appVersion."
+  type        = string
+  default     = ""
+}
+
+variable "s3_endpoint" {
+  description = "Host and port of the S3 store, without a scheme."
+  type        = string
+}
+
+variable "s3_bucket" {
+  description = "Bucket for crashes. The agent creates it if it is missing."
+  type        = string
+  default     = "corectx"
+}
+
+variable "s3_secure" {
+  description = "Use HTTPS for S3."
+  type        = bool
+  default     = true
+}
+
+variable "s3_existing_secret" {
+  description = "Secret in the namespace, with the keys access-key and secret-key."
+  type        = string
+  default     = "corectx-s3"
+}
+
+variable "log_format" {
+  description = "json or text."
+  type        = string
+  default     = "json"
+  validation {
+    condition     = contains(["json", "text"], var.log_format)
+    error_message = "log_format must be json or text."
+  }
+}
+
+variable "otel_endpoint" {
+  description = "OTLP/HTTP endpoint for crash events, for example http://otel-collector.observability:4318. Empty turns OTLP off."
+  type        = string
+  default     = ""
+}
+
+variable "kernel_dir" {
+  description = "Node folder as the host kernel sees it. Empty on normal nodes."
+  type        = string
+  default     = ""
+}
+
+variable "extra_values" {
+  description = "More chart values. Helm deep-merges them over the values above, for example { agent = { resources = { ... } } }."
+  type        = any
+  default     = {}
+}
