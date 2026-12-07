@@ -15,7 +15,10 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
-const corePatternFile = "/proc/sys/kernel/core_pattern"
+const (
+	corePatternFile   = "/proc/sys/kernel/core_pattern"
+	corePipeLimitFile = "/proc/sys/kernel/core_pipe_limit"
+)
 
 // Agent runs on each node. It installs the collect helper, then uploads each spooled crash.
 type Agent struct {
@@ -57,7 +60,7 @@ func AgentFromEnv() (*Agent, error) {
 }
 
 // Install copies this binary to the node and points kernel.core_pattern at it.
-// The first original pattern is kept in core_pattern.orig so that uninstall can restore it.
+// The first original values are kept in core_pattern.orig and core_pipe_limit.orig.
 func (a *Agent) Install() error {
 	pattern := "|" + filepath.Join(a.HostDir, "bin", "corectx") + " collect %P %s %t"
 	if len(pattern) >= 128 {
@@ -81,12 +84,29 @@ func (a *Agent) Install() error {
 		return err
 	}
 
-	old, err := os.ReadFile(corePatternFile)
+	// With core_pipe_limit 0, the kernel does not wait for the helper, so /proc/<pid>
+	// can be gone before collect reads it. A positive value that is set already stays.
+	limit, err := os.ReadFile(corePipeLimitFile)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(old)) != pattern {
-		f, err := os.OpenFile(filepath.Join(a.Dir, "core_pattern.orig"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if strings.TrimSpace(string(limit)) == "0" {
+		if err := a.setKernel(corePipeLimitFile, "16"); err != nil {
+			return err
+		}
+	}
+	return a.setKernel(corePatternFile, pattern)
+}
+
+// setKernel writes a /proc/sys file. The first original value goes to <name>.orig in
+// a.Dir, so that uninstall can restore it.
+func (a *Agent) setKernel(file, value string) error {
+	old, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(old)) != value {
+		f, err := os.OpenFile(filepath.Join(a.Dir, filepath.Base(file)+".orig"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
 			_, err = f.Write(old)
 			f.Close()
@@ -95,10 +115,10 @@ func (a *Agent) Install() error {
 			return err
 		}
 	}
-	if err := os.WriteFile(corePatternFile, []byte(pattern), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(value), 0o644); err != nil {
 		return err
 	}
-	log.Printf("core_pattern: %s", pattern)
+	log.Printf("%s: %s", filepath.Base(file), value)
 	return nil
 }
 
@@ -182,6 +202,10 @@ func (a *Agent) ship(ctx context.Context, dir string) error {
 
 func (a *Agent) enrich(ctx context.Context, m *Meta) {
 	m.Node = a.Node
+	// The helper knows only the time and the PID, and both can repeat on other nodes.
+	if a.Node != "" {
+		m.ID += "-" + a.Node
+	}
 	if a.Kube == nil || m.ContainerID == "" {
 		return
 	}
