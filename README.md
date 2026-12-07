@@ -60,7 +60,7 @@ When a process crashes, the kernel gives the core to the helper. The agent then 
 the pod metadata, writes the card, and uploads everything to S3.
 
 ```sh
-helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.4.0 \
+helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.4.1 \
   -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
 ```
 
@@ -125,9 +125,8 @@ on purpose, run `go test ./internal/analyse -update` to rewrite the golden files
 
 Push a tag such as `v0.4.0`. The `release` workflow builds the image for amd64 and arm64,
 pushes it to `ghcr.io/benkelly/corectx:0.4.0`, and pushes the chart to
-`oci://ghcr.io/benkelly/charts/corectx` with version `0.4.0`. A new package in GitHub
-Packages is private. Make both packages public in their package settings after the
-first release.
+`oci://ghcr.io/benkelly/charts/corectx` with version `0.4.0`. Both packages are public, so
+`helm install` and image pulls need no login.
 
 ## Limits
 
