@@ -47,23 +47,27 @@ type podList struct {
 }
 
 // fill adds the pod, container, and image of m.ContainerID. A restarted container keeps
-// its old ID only in lastState, so all three ID fields are checked.
+// its old ID only in lastState, and then the image fields describe the new container,
+// so the image stays unknown.
 func (l *podList) fill(m *Meta) bool {
+	if m.ContainerID == "" {
+		return false
+	}
+	is := func(id string) bool { return strings.HasSuffix(id, "://"+m.ContainerID) }
 	for _, p := range l.Items {
 		for _, c := range append(p.Status.ContainerStatuses, p.Status.InitContainerStatuses...) {
-			ids := []string{c.ContainerID}
-			for _, t := range []*terminated{c.State.Terminated, c.LastState.Terminated} {
-				if t != nil {
-					ids = append(ids, t.ContainerID)
-				}
+			current := is(c.ContainerID) || (c.State.Terminated != nil && is(c.State.Terminated.ContainerID))
+			previous := c.LastState.Terminated != nil && is(c.LastState.Terminated.ContainerID)
+			if !current && !previous {
+				continue
 			}
-			for _, id := range ids {
-				if m.ContainerID != "" && strings.HasSuffix(id, "://"+m.ContainerID) {
-					m.Namespace, m.Pod, m.Container = p.Metadata.Namespace, p.Metadata.Name, c.Name
-					m.Image, m.ImageID = c.Image, c.ImageID
-					return true
-				}
+			m.Namespace, m.Pod, m.Container = p.Metadata.Namespace, p.Metadata.Name, c.Name
+			if current {
+				m.Image, m.ImageID = c.Image, c.ImageID
+			} else {
+				m.Errors = append(m.Errors, "image unknown: the container restarted before the lookup")
 			}
+			return true
 		}
 	}
 	return false
@@ -72,7 +76,6 @@ func (l *podList) fill(m *Meta) bool {
 // kube is a minimal in-cluster API client that lists the pods on one node.
 type kube struct {
 	base   string
-	token  string
 	client *http.Client
 }
 
@@ -80,10 +83,6 @@ func newKube() (*kube, error) {
 	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
 	if host == "" {
 		return nil, fmt.Errorf("not running in a cluster")
-	}
-	token, err := os.ReadFile(saDir + "/token")
-	if err != nil {
-		return nil, err
 	}
 	ca, err := os.ReadFile(saDir + "/ca.crt")
 	if err != nil {
@@ -95,7 +94,6 @@ func newKube() (*kube, error) {
 	}
 	return &kube{
 		base:   "https://" + net.JoinHostPort(host, port),
-		token:  strings.TrimSpace(string(token)),
 		client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}},
 	}, nil
 }
@@ -106,7 +104,12 @@ func (k *kube) podsOnNode(ctx context.Context, node string) (*podList, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+k.token)
+	// The kubelet rotates the token file, so read it for each request.
+	token, err := os.ReadFile(saDir + "/token")
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	resp, err := k.client.Do(req)
 	if err != nil {
 		return nil, err

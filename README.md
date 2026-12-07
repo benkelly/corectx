@@ -60,9 +60,13 @@ DaemonSet. The agent reads this configuration from the environment:
 A Go program writes a core file only with `GOTRACEBACK=crash`, and only if it is not
 PID 1 in its container.
 
-To uninstall, delete the DaemonSet. Then write the content of
-`/var/lib/corectx/core_pattern.orig` back to `/proc/sys/kernel/core_pattern` on each
-node. If you do not, the kernel keeps sending cores to the helper.
+The agent also sets `kernel.core_pipe_limit` to 16 if it is 0. Then the kernel waits for
+the helper, and the helper can read `/proc/<pid>` before the process is removed.
+
+To uninstall, delete the DaemonSet. Then, on each node, write the content of
+`/var/lib/corectx/core_pattern.orig` back to `/proc/sys/kernel/core_pattern`. If
+`core_pipe_limit.orig` exists, write it back to `/proc/sys/kernel/core_pipe_limit`. If you
+do not, the kernel keeps sending cores to the helper.
 
 ## Ask an agent
 
@@ -90,10 +94,11 @@ You need Docker, `kind`, and `kubectl`. `make demo-ask` also needs OpenCode with
 make demo        # kind cluster, crash two jobs, print the two cards
 make demo-ask    # OpenCode explains the newest SIGSEGV with the corectx tools
 make demo-mcp    # forward the MCP server to localhost:8080 for your own session
-make demo-down   # delete the cluster and restore kernel.core_pattern
+make demo-down   # delete the cluster and restore core_pattern and core_pipe_limit
 ```
 
-The demo changes `kernel.core_pattern` for the whole Docker host until `make demo-down`.
+The demo changes `kernel.core_pattern` and `kernel.core_pipe_limit` for the whole Docker
+host until `make demo-down`.
 
 ## Development
 

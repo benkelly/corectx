@@ -50,6 +50,8 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return err
 	}
+	// A failed write must not leave a partial core on the node. After the rename, tmp is gone.
+	defer os.RemoveAll(tmp)
 	proc := filepath.Join(procRoot, strconv.Itoa(pid))
 
 	// Read /proc before the core: the process is gone after stdin is drained.
@@ -71,29 +73,47 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 	return os.Rename(tmp, final)
 }
 
+const (
+	maxMappedFile  = 512 << 20
+	maxMappedTotal = 1 << 30
+)
+
 // copyMapped copies the shared libraries that the process mapped, so that gdb can use
 // the container's own files as its sysroot. The executable is already in "binary".
+// Only executable mappings count, so a large mapped data file is never copied.
 func copyMapped(proc, root string) (errs []string) {
 	maps, err := os.ReadFile(filepath.Join(proc, "maps"))
 	if err != nil {
 		return []string{err.Error()}
 	}
 	exe, _ := os.Readlink(filepath.Join(proc, "exe"))
-	seen := map[string]bool{exe: true}
+	seen := map[string]bool{strings.TrimSuffix(exe, " (deleted)"): true}
+	var total int64
 	for _, line := range strings.Split(string(maps), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 6 || !strings.HasPrefix(f[5], "/") || seen[f[5]] {
+		i := strings.Index(line, " /") // the path is the rest of the line, and can contain spaces
+		if len(f) < 6 || !strings.Contains(f[1], "x") || i < 0 {
 			continue
 		}
-		seen[f[5]] = true
+		path := strings.TrimSuffix(strings.TrimSpace(line[i:]), " (deleted)")
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
 		// map_files opens the mapped file itself. A path under /proc/<pid>/root could
 		// follow a symlink in the container to a file on the host.
 		src := filepath.Join(proc, "map_files", f[0])
 		// Only regular files: a mapped device such as /dev/zero never ends.
-		if st, err := os.Stat(src); err != nil || !st.Mode().IsRegular() {
+		st, err := os.Stat(src)
+		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
-		dst := filepath.Join(root, f[5])
+		if st.Size() > maxMappedFile || total+st.Size() > maxMappedTotal {
+			errs = append(errs, fmt.Sprintf("skipped %s: %d bytes is over the copy limit", path, st.Size()))
+			continue
+		}
+		total += st.Size()
+		dst := filepath.Join(root, path)
 		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 			return append(errs, err.Error())
 		}

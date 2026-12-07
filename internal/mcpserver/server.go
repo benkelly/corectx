@@ -22,7 +22,8 @@ Start with list_crashes, then get_card. Each card line ends with [ids: ...]: thr
 for C, goroutine IDs for Go. Pass one of them as "thread" to get_thread. get_thread shows
 frame numbers; pass one as "frame" to get_frame or get_locals. Values are redacted and shortened.`
 
-var crashID = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
+// <unix time>-<pid>, then an optional node name (a DNS name).
+var crashID = regexp.MustCompile(`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`)
 
 type handlers struct {
 	store Store

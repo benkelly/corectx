@@ -54,7 +54,7 @@ func session(t *testing.T) *mcp.ClientSession {
 	root := t.TempDir()
 	writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
 	writeCrash(t, root, "1796653100-10300", "demo", uafCrash("apply_fill"))
-	writeCrash(t, root, "1796653200-10400", "other", uafCrash("cancel_all"))
+	writeCrash(t, root, "1796653200-10400-node-a.example", "other", uafCrash("cancel_all"))
 
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := New(dirStore(root), t.TempDir()).Connect(t.Context(), st, nil); err != nil {
@@ -91,16 +91,17 @@ func TestTools(t *testing.T) {
 	}{
 		{"list_crashes", map[string]any{"namespace": "demo"}, []string{
 			"1796653100-10300  2026-12-07T14:17:03Z  demo/p-1796653100-10300  SIGSEGV in uaf (c)\n1796653023-10255"}, false},
-		{"list_crashes", map[string]any{"limit": 1}, []string{"1796653200-10400"}, false},
+		{"list_crashes", map[string]any{"limit": 1}, []string{"1796653200-10400-node-a.example"}, false},
 		{"get_card", map[string]any{"id": "1796653023-10255"}, []string{"×2", "idle_worker  [ids: 4 5]"}, false},
 		{"get_card", map[string]any{"id": "../etc"}, []string{"bad crash ID"}, true},
+		{"get_card", map[string]any{"id": "1-2-../../etc"}, []string{"bad crash ID"}, true},
 		{"get_thread", map[string]any{"id": "1796653023-10255", "thread": "1"}, []string{
 			"thread 1 crashing\n#0   apply_fill at /src/uaf.c:34\n#1   main at /src/uaf.c:46"}, false},
 		{"get_thread", map[string]any{"id": "1796653023-10255", "thread": "9"}, []string{"no thread"}, true},
 		{"get_locals", map[string]any{"id": "1796653023-10255", "thread": "1", "frame": 7}, []string{"no frame 7"}, true},
 		{"compare_crashes", map[string]any{"a": "1796653023-10255", "b": "1796653100-10300"}, []string{
 			"same crash site: true", "only in A (0)"}, false},
-		{"compare_crashes", map[string]any{"a": "1796653023-10255", "b": "1796653200-10400"}, []string{
+		{"compare_crashes", map[string]any{"a": "1796653023-10255", "b": "1796653200-10400-node-a.example"}, []string{
 			"same crash site: false", "stacks in both (1):\n  other: pause → idle_worker"}, false},
 	}
 	for _, tt := range tests {

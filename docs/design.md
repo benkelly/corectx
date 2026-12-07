@@ -74,14 +74,16 @@ The agent writes this pattern when it starts. It keeps the old pattern in
 ```
 
 The kernel gives the host PID (`%P`), the signal number (`%s`), and the Unix time
-(`%t`). The collector reads `/proc/<pid>` before it reads the core, because the process
+(`%t`). The agent also sets `kernel.core_pipe_limit` to 16 if it is 0, and keeps the old
+value in `core_pipe_limit.orig`. With 0, the kernel does not wait for the helper.
+The collector reads `/proc/<pid>` before it reads the core, because the process
 is gone when stdin is empty. One crash in the bucket has this layout:
 
 ```text
-s3://corectx/1796653023-10255/
+s3://corectx/1796653023-10255-corectx-control-plane/
 ├── core            # the full core file
 ├── binary          # copy of /proc/<pid>/exe
-├── root/           # the shared libraries the process mapped, used as gdb sysroot
+├── root/           # executable files the process mapped, used as gdb sysroot
 │   └── usr/lib/aarch64-linux-gnu/{libc.so.6, ld-linux-aarch64.so.1}
 ├── meta.json
 └── card.md
@@ -91,7 +93,7 @@ Example `meta.json` from the kind demo:
 
 ```json
 {
-  "id": "1796653023-10255",
+  "id": "1796653023-10255-corectx-control-plane",
   "time": "2026-12-07T14:17:03Z",
   "pid": 10255,
   "signal": 11,
@@ -105,9 +107,18 @@ Example `meta.json` from the kind demo:
 }
 ```
 
+The crash ID is `<unix time>-<pid>-<node>`. The agent adds the node name, because the
+time and the PID can repeat on another node.
+
+The collector copies only executable mappings, at most 512 MiB for each file and 1 GiB
+for each crash. It records each skipped file in `meta.json`. If a write fails, it removes
+the partial folder.
+
 The agent finds the pod from the last 64-hex ID in `/proc/<pid>/cgroup`. A container
 that restarted keeps its old ID only in `lastState.terminated.containerID`, so the agent
-checks that field too.
+checks that field too. For such a match, the image fields describe the new container,
+so the agent leaves the image empty. The agent reads the service account token for each
+request, because the kubelet rotates it.
 
 ### 2. Analyse (per language)
 
@@ -286,7 +297,7 @@ f = 0xaaaaca3d00a0 <the_fill>
 ```
 
 Inputs are checked before use, because they come from a model. A crash ID must match
-`^[0-9]+-[0-9]+$`, and a thread must be digits. Then neither one can change an S3 key, a
+`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`, and a thread must be digits. Then neither one can change an S3 key, a
 cache path, or a debugger command.
 
 Redaction in M3 has two rules. A variable with `pass`, `secret`, `token`, `key`, `auth`,

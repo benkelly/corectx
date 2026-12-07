@@ -17,6 +17,8 @@ func TestCards(t *testing.T) {
 		parse func(string) []Thread
 	}{
 		{"gdb-uaf", Crash{Runtime: "c", Process: "uaf", Signal: "SIGSEGV"}, parseGDB},
+		// Single thread, and a source path with a space.
+		{"gdb-single", Crash{Runtime: "c", Process: "one", Signal: "SIGSEGV"}, parseGDB},
 		// gdb 16 with the container's libraries as sysroot, captured in the kind demo.
 		{"gdb-uaf-k8s", Crash{Runtime: "c", Process: "uaf", Signal: "SIGSEGV",
 			Time: time.Date(2026, 12, 7, 14, 27, 29, 0, time.UTC), Node: "corectx-control-plane",
