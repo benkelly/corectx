@@ -3,6 +3,21 @@
 Each section starts with the symptom. [design.md](design.md) explains the causes in
 more detail.
 
+If a pod crashed but no card appears, start here:
+
+```mermaid
+flowchart TD
+    start["A pod crashed,<br/>but no card appears"] --> up{"agent log has<br/>crash uploaded?"}
+    up -- yes --> mcp["The card is in S3.<br/>Run list_crashes"]
+    up -- no --> spool{"folder in<br/>nodeDir/spool?"}
+    spool -- no --> go{"Go program?"}
+    go -- yes --> gofix["See: a Go program<br/>crashes without a core"]
+    go -- no --> helper["See: the helper<br/>never runs"]
+    spool -- yes --> retry{"agent log has<br/>retry later?"}
+    retry -- yes --> s3["Check s3.endpoint,<br/>the Secret, and the bucket"]
+    retry -- no --> pod["The agent does not run on that node.<br/>Check tolerations and nodeSelector"]
+```
+
 ## The helper never runs
 
 No folder appears in `<nodeDir>/spool` after a crash.
@@ -63,10 +78,9 @@ The kind demo still owns the pattern. Run `make demo-down` first.
 
 ## The kernel settings stay changed after uninstall
 
-`helm uninstall` removes the pods, but the kernel keeps the pattern. Restore it on each
-node from `<nodeDir>/core_pattern.orig`, and `core_pipe_limit` from
-`<nodeDir>/core_pipe_limit.orig` if that file exists. `make demo-down` does this for the
-demo.
+`helm uninstall` removes the pods, but the kernel keeps the pattern. Then the kernel
+keeps sending cores to a helper that no longer exists. Follow
+[Uninstall](quickstart.md#uninstall) to restore both settings on each node.
 
 ## No crash events reach the log backend
 

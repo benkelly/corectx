@@ -80,8 +80,28 @@ libraries, as the third argument.
 
 ## Uninstall
 
-1. Run `helm uninstall corectx -n corectx`.
-2. On each node, write `<nodeDir>/core_pattern.orig` back to
-   `/proc/sys/kernel/core_pattern`. If `core_pipe_limit.orig` exists, write it back to
-   `/proc/sys/kernel/core_pipe_limit`. If you do not, the kernel keeps sending cores to
-   the removed helper.
+1. Remove the release:
+
+   ```sh
+   helm uninstall corectx -n corectx
+   ```
+
+2. Restore the kernel settings on each node. Each debug pod copies the saved values
+   back and removes the `.orig` files. If you changed `agent.nodeDir`, replace
+   `/var/lib/corectx`:
+
+   ```sh
+   for node in $(kubectl get nodes -o name); do
+     kubectl debug "$node" --profile=sysadmin --image=busybox -- chroot /host sh -c \
+       'd=/var/lib/corectx; for n in core_pattern core_pipe_limit; do [ -f $d/$n.orig ] && cat $d/$n.orig > /proc/sys/kernel/$n && rm $d/$n.orig; done; echo restored'
+   done
+   ```
+
+   Each debug pod logs `restored`. If you skip this step, the kernel keeps sending cores
+   to the removed helper.
+
+3. Delete the finished debug pods:
+
+   ```sh
+   kubectl get pods -o name | grep node-debugger | xargs kubectl delete
+   ```

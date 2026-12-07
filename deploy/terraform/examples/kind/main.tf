@@ -8,7 +8,7 @@ provider "helm" {
 }
 
 variable "kernel_dir" {
-  description = "The kernel's path to the demo's .demo folder. scripts/demo prints it."
+  description = "The kernel's path to <repo>/.demo: /run/host_virtiofs<repo>/.demo on Docker Desktop, or <repo>/.demo on Linux."
   type        = string
 }
 

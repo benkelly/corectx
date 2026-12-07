@@ -297,8 +297,8 @@ f = 0xaaaaca3d00a0 <the_fill>
 ```
 
 Inputs are checked before use, because they come from a model. A crash ID must match
-`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`, and a thread must be digits. Then neither one can change an S3 key, a
-cache path, or a debugger command.
+`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`, and a thread must be digits. Then neither one
+can change an S3 key, a cache path, or a debugger command.
 
 Redaction in M3 has two rules. A variable with `pass`, `secret`, `token`, `key`, `auth`,
 `cookie`, `credential`, or `session` in its name shows `<redacted>`. Any run of 32 or
@@ -353,7 +353,7 @@ graph TB
 make demo        # build images, create the kind cluster, crash both jobs, print the cards
 make demo-ask    # OpenCode explains the newest SIGSEGV with the corectx MCP tools
 make demo-mcp    # forward the MCP server to localhost:8080 for your own OpenCode session
-make demo-down   # delete the cluster and restore kernel.core_pattern
+make demo-down   # delete the cluster and restore core_pattern and core_pipe_limit
 ```
 
 `opencode.jsonc` in the repository adds the server as `corectx`, at
@@ -395,19 +395,21 @@ the card.
 
 ## Tech
 
-- Go CLI and collector (one static binary).
-- `gdb`, `lldb`, `dlv` and `jhsdb` as analysis backends, in a container image.
-- MCP server in Go.
-- GitHub Actions: build, run the demo crashes, check the cards don't change unexpectedly (golden files).
-- `AGENTS.md` so OpenCode can work on the repo.
+This list shows what exists today:
 
-Code layout after M3:
+- One static Go binary for the CLI, the collect helper, the agent, and the MCP server.
+- gdb 16 and dlv in a Debian trixie image. lldb and jhsdb come with M4.
+- GitHub Actions: `make lint`, unit tests with golden cards, and the e2e crashes in Docker.
+  The `release` workflow publishes the image and the chart for each `v*` tag.
+- `AGENTS.md`, so that OpenCode can work on the repository.
+
+Code layout:
 
 ```mermaid
 graph LR
     main["cmd/corectx<br/>analyse · collect · agent · mcp"]
     analyse["internal/analyse<br/>Run, FrameVars, parseGDB, parseDLV,<br/>readCore, Groups, Card"]
-    capture["internal/capture<br/>Collect, Agent, kube, S3FromEnv"]
+    capture["internal/capture<br/>Collect, Agent, kube, S3FromEnv,<br/>Logging (JSON, OTLP)"]
     mcpserver["internal/mcpserver<br/>six tools, Store, redact"]
     main --> analyse
     main --> capture
@@ -417,6 +419,7 @@ graph LR
     capture --> minio["minio-go<br/>(any S3 store)"]
     mcpserver --> minio
     mcpserver --> sdk["MCP Go SDK"]
+    capture --> otel["OpenTelemetry SDK"]
 ```
 
 ## Install and outputs
@@ -442,6 +445,8 @@ The `release` workflow publishes the image and the chart to GitHub Packages for 
    The demo uses Versity Gateway instead of MinIO, because the public MinIO images are
    no longer available. The agent works with any S3 store.
 3. **M3 (done):** MCP server and the OpenCode demo.
+   - **Tooling (done):** Helm chart, Terraform module, JSON and OTLP log outputs, and
+     the release workflow to GitHub Packages.
 4. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
 
 ## Findings from M2
@@ -452,7 +457,7 @@ These facts changed the design. Each one has a test or a demo step that shows it
   node or the pod. In kind, the "host" is the Docker host, so `core_pattern` changes
   every container on that Docker host. `make demo-down` restores it. On Docker Desktop,
   the kernel sees the Mac folder `.demo/` as `/run/host_virtiofs/<path>`, so the demo
-  sets `CORECTX_HOST_DIR` to that path.
+  sets the chart value `agent.kernelDir` to that path.
 - The kernel limits `core_pattern` to 127 bytes. The agent refuses a longer pattern.
 - A pipe in `core_pattern` ignores `ulimit -c 0`. Pods need no change for C crashes.
 - A Go program that is PID 1 cannot dump a core. The runtime sends SIGABRT to itself,
@@ -462,7 +467,7 @@ These facts changed the design. Each one has a test or a demo step that shows it
   original path. gdb 16 (Debian trixie) can. The image uses trixie.
 - The agent image has a different libc from the crashed container. Without the
   container's own libraries, library frames show as `??` and lock waits are missed.
-  The collector copies every mapped file. It reads them from
+  The collector copies the executable mappings, within size limits. It reads them from
   `/proc/<pid>/map_files/<range>` and not from `/proc/<pid>/root/<path>`, because an
   absolute symlink under `root` resolves on the host. A hostile container could use that
   to copy host files into the bucket.

@@ -6,6 +6,22 @@ corectx captures Linux core files from Kubernetes pods and writes a short Markdo
 "crash card" for each one. The card fits in an LLM context window. Read
 [docs/quickstart.md](docs/quickstart.md) to start.
 
+## How it works
+
+A crash becomes a card in seconds, and the core stays in S3 for a later drill-down:
+
+```mermaid
+flowchart LR
+    crash["process crashes<br/>in a pod"] --> kernel["kernel<br/>core_pattern pipe"]
+    kernel --> collect["corectx collect<br/>core, binary, libraries"]
+    collect --> spool[("node spool")]
+    spool --> agent["corectx agent<br/>pod lookup, gdb or dlv, card"]
+    agent --> s3[("S3")]
+    agent --> logs["JSON logs<br/>and OTLP"]
+    s3 --> mcp["corectx mcp<br/>six read-only tools"]
+    mcp --> ai["OpenCode or<br/>another agent"]
+```
+
 ## Analyse a core file
 
 ```sh
@@ -62,8 +78,9 @@ debugger and redact the values.
 
 > [!WARNING]
 > The MCP server has no authentication. Anyone who can reach its Service can read every
-> crash, including variable values from the cores. Keep the Service inside the cluster, never expose it with
-> an Ingress or a LoadBalancer, and reach it with `kubectl port-forward`.
+> crash, including variable values from the cores. Keep the Service inside the cluster,
+> never expose it with an Ingress or a LoadBalancer, and reach it with
+> `kubectl port-forward`.
 
 The `opencode.jsonc` in this repository connects OpenCode to `http://localhost:8080/mcp`.
 
