@@ -19,7 +19,7 @@ flowchart LR
     agent --> s3[("S3")]
     agent --> logs["JSON logs<br/>and OTLP"]
     s3 --> mcp["corectx mcp<br/>six read-only tools"]
-    mcp --> ai["OpenCode or<br/>another agent"]
+    mcp --> ai["Claude Code, OpenCode,<br/>or another agent"]
 ```
 
 ## Analyse a core file
@@ -82,7 +82,13 @@ debugger and redact the values.
 > never expose it with an Ingress or a LoadBalancer, and reach it with
 > `kubectl port-forward`.
 
-The `opencode.jsonc` in this repository connects OpenCode to `http://localhost:8080/mcp`.
+The server also has two prompts, `explain_crash` and `triage_crashes`, and two resources:
+the crash list at `corectx://crashes` and each card at `corectx://crash/<id>/card`.
+
+Forward the server to `http://localhost:8080/mcp`, then start your agent in this
+repository. `.mcp.json` connects Claude Code, and `opencode.jsonc` connects OpenCode.
+In Claude Code, type `/mcp__corectx__explain_crash` to explain the newest crash. Read the
+[quickstart](docs/quickstart.md#ask-claude-code) for more.
 
 ## Documentation
 
@@ -106,7 +112,7 @@ Run `make` to list the targets:
   e2e        Crash the demo programs in Docker and print their cards
   demo       Create the kind cluster, install the chart, crash two jobs, print the cards
   demo-mcp   Forward the MCP server to localhost:8080
-  demo-ask   Ask OpenCode to explain the newest SIGSEGV (uses a model)
+  demo-ask   Ask OpenCode to explain the newest SIGSEGV, or Claude Code with AGENT=claude (uses a model)
   demo-down  Delete the cluster and restore the kernel settings
   dev        Run the demo, then keep the MCP server forwarded
 ```

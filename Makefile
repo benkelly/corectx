@@ -38,7 +38,7 @@ demo: ## Create the kind cluster, install the chart, crash two jobs, print the c
 demo-mcp: ## Forward the MCP server to localhost:8080
 	scripts/demo mcp
 
-demo-ask: ## Ask OpenCode to explain the newest SIGSEGV (uses a model)
+demo-ask: ## Ask OpenCode to explain the newest SIGSEGV, or Claude Code with AGENT=claude (uses a model)
 	scripts/demo ask
 
 demo-down: ## Delete the cluster and restore the kernel settings

@@ -300,6 +300,22 @@ Inputs are checked before use, because they come from a model. A crash ID must m
 `^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`, and a thread must be digits. Then neither one
 can change an S3 key, a cache path, or a debugger command.
 
+`get_thread` shows at most 80 frames: the innermost 60 and the outermost 20. A stack
+overflow has thousands of frames, and agents cut or refuse a long tool result.
+
+The server also has prompts and resources. Claude Code shows a prompt as the slash
+command `/mcp__corectx__<name>` and a resource as an `@` mention.
+
+| Kind | Name | Input | Result |
+| --- | --- | --- | --- |
+| prompt | `explain_crash` | `id` (optional) | steps to find the root cause of one crash |
+| prompt | `triage_crashes` | `namespace` (optional) | steps to group the recent crashes |
+| resource | `corectx://crashes` | none | the 20 newest crashes |
+| resource | `corectx://crash/{id}/card` | `id` | the crash card |
+
+Prompt arguments and resource URIs get the same checks as tool inputs. Each tool has a
+title and the hints read-only, idempotent, and closed world.
+
 Redaction in M3 has two rules. A variable with `pass`, `secret`, `token`, `key`, `auth`,
 `cookie`, `credential`, or `session` in its name shows `<redacted>`. Any run of 32 or
 more token characters shows `<redacted>`. Lines stop at 200 characters and output stops
@@ -352,12 +368,13 @@ graph TB
 ```sh
 make demo        # build images, create the kind cluster, crash both jobs, print the cards
 make demo-ask    # OpenCode explains the newest SIGSEGV with the corectx MCP tools
-make demo-mcp    # forward the MCP server to localhost:8080 for your own OpenCode session
+make demo-ask AGENT=claude   # the same, with Claude Code
+make demo-mcp    # forward the MCP server to localhost:8080 for your own agent session
 make demo-down   # delete the cluster and restore core_pattern and core_pipe_limit
 ```
 
 `opencode.jsonc` in the repository adds the server as `corectx`, at
-`http://localhost:8080/mcp`.
+`http://localhost:8080/mcp`. `.mcp.json` does the same for Claude Code.
 
 A real `make demo-ask` run. OpenCode made 10 tool calls in six rounds:
 

@@ -19,7 +19,10 @@
   programs in `testdata/crashers`, and prints the cards.
 - `make demo` needs Docker, `kind`, `kubectl`, and `helm`. It changes `kernel.core_pattern`
   and `kernel.core_pipe_limit` for the whole Docker host. Always run `make demo-down` when you finish. `make demo-ask` starts
-  OpenCode and uses a model, so it costs tokens.
+  OpenCode, or Claude Code with `AGENT=claude`, and uses a model, so it costs tokens.
+- `.mcp.json` connects Claude Code to the forwarded MCP server, and `opencode.jsonc` connects
+  OpenCode. MCP prompts and resources are in `internal/mcpserver/extras.go`. Prompt arguments and
+  resource URIs are model input too, so check them like tool inputs.
 - Use `kubectl --context kind-corectx` for the demo cluster. Never rely on the current context.
 - If you change the card format, run `go test ./internal/analyse -update`, then review the diff of the golden files.
 - Add a new debugger output format as a fixture `.txt` file and a case in `TestCards`.
