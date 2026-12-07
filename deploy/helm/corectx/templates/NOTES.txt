@@ -1,0 +1,13 @@
+corectx is installed in the namespace {{ .Release.Namespace }}.
+
+The agent changes kernel.core_pattern and kernel.core_pipe_limit on every node.
+Before you uninstall, read "Uninstall" in the README.
+
+{{- if .Values.mcp.enabled }}
+
+To use the MCP server from your machine:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-mcp 8080:{{ .Values.mcp.port }}
+
+Then connect your agent to http://localhost:8080/mcp.
+{{- end }}

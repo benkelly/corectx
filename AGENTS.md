@@ -4,7 +4,11 @@
   change capture code.
 - CLI entry point: `cmd/corectx`, with the subcommands `analyse`, `collect`, and `agent`.
 - Analysis, parsing, and card rendering: `internal/analyse`.
-- Kernel helper, node agent, and pod lookup: `internal/capture`.
+- Kernel helper, node agent, pod lookup, and log outputs: `internal/capture`.
+- Install: the Helm chart in `deploy/helm/corectx` and the Terraform module in `deploy/terraform`.
+  The kind demo installs the chart. Keep chart values, Terraform variables, and
+  `docs/configuration.md` in step.
+- Run `make lint` before a commit. It checks Go, shell scripts, the chart, and Terraform.
 - MCP server and its tools: `internal/mcpserver`. `server_test.go` calls the tools through a
   real MCP client. Add a case there for each tool change.
 - Tool inputs come from a model. Check every crash ID, thread, and frame before it reaches

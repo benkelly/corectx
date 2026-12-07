@@ -65,8 +65,12 @@ EOF
 fi
 kind load docker-image --name "$CLUSTER" corectx:dev corectx-crashers:dev
 
-k apply -f deploy/corectx.yaml -f deploy/kind/s3.yaml -f deploy/mcp.yaml
-k -n corectx set env ds/corectx-agent CORECTX_HOST_DIR="$HOST_DIR"
+k apply -f deploy/kind/s3.yaml
+# text logs: the demo prints each crash card from the agent log.
+helm --kube-context "kind-$CLUSTER" upgrade --install corectx deploy/helm/corectx -n corectx \
+	--set image.repository=corectx --set image.tag=dev \
+	--set s3.endpoint=s3.corectx.svc:7070 --set logFormat=text --set agent.kernelDir="$HOST_DIR"
+# The image tag stays "dev", so restart to pick up a rebuilt image.
 k -n corectx rollout restart ds/corectx-agent deploy/corectx-mcp
 k -n corectx rollout status deploy/s3 --timeout=180s
 k -n corectx rollout status ds/corectx-agent --timeout=180s

@@ -1,2 +1,6 @@
 bin/
 .demo/
+.terraform/
+.terraform.lock.hcl
+*.tfstate*
+coverage.out

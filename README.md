@@ -4,7 +4,7 @@ turn crash dumps into context an AI can use
 
 corectx captures Linux core files from Kubernetes pods and writes a short Markdown
 "crash card" for each one. The card fits in an LLM context window. Read
-[docs/design.md](docs/design.md) for the full plan, the diagrams, and the M2 findings.
+[docs/quickstart.md](docs/quickstart.md) to start.
 
 ## Analyse a core file
 
@@ -38,78 +38,70 @@ then threads that wait on a lock, then other threads, and runtime-only threads l
 
 ## Capture crashes in Kubernetes
 
-`deploy/corectx.yaml` installs a privileged DaemonSet. On each node, the agent sets
-`kernel.core_pattern` to `|/var/lib/corectx/bin/corectx collect %P %s %t`. When a process
-crashes, the kernel gives the core to the helper. The agent then adds the pod
-metadata, writes the card, and uploads everything to S3.
+The Helm chart installs a privileged agent DaemonSet and an MCP server. On each node,
+the agent sets `kernel.core_pattern` to `|/var/lib/corectx/bin/corectx collect %P %s %t`.
+When a process crashes, the kernel gives the core to the helper. The agent then adds
+the pod metadata, writes the card, and uploads everything to S3.
 
-Before you apply the manifest, create the Secret `corectx-s3` in the namespace
-`corectx`, with the keys `access-key` and `secret-key`. Then set `S3_ENDPOINT` in the
-DaemonSet. The agent reads this configuration from the environment:
+```sh
+helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.4.0 \
+  -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
+```
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `S3_ENDPOINT` | none (required) | S3 host and port |
-| `S3_BUCKET` | `corectx` | bucket, created if missing |
-| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | none | S3 credentials |
-| `S3_SECURE` | `false` | set `true` for HTTPS |
-| `CORECTX_DIR` | `/var/lib/corectx` | node folder, as mounted in the agent pod |
-| `CORECTX_HOST_DIR` | same as `CORECTX_DIR` | the same folder, as the host kernel sees it |
-| `NODE_NAME` | none | set from `spec.nodeName` |
-
-A Go program writes a core file only with `GOTRACEBACK=crash`, and only if it is not
-PID 1 in its container.
-
-The agent also sets `kernel.core_pipe_limit` to 16 if it is 0. Then the kernel waits for
-the helper, and the helper can read `/proc/<pid>` before the process is removed.
-
-To uninstall, delete the DaemonSet. Then, on each node, write the content of
-`/var/lib/corectx/core_pattern.orig` back to `/proc/sys/kernel/core_pattern`. If
-`core_pipe_limit.orig` exists, write it back to `/proc/sys/kernel/core_pipe_limit`. If you
-do not, the kernel keeps sending cores to the helper.
+The chart needs a Secret `corectx-s3` with the keys `access-key` and `secret-key`.
+`deploy/terraform` installs the same chart with Terraform. Each crash also gives one
+"crash uploaded" log event, as JSON on stdout, and as an OTLP log record if you set
+`otel.endpoint`.
 
 ## Ask an agent
 
-`deploy/mcp.yaml` runs `corectx mcp`, an MCP server for agents. It reads the crashes from
-S3 and runs without privileges. It has six read-only tools: `list_crashes`, `get_card`,
-`get_thread`, `get_frame`, `get_locals`, and `compare_crashes`. `get_frame` and
-`get_locals` run the debugger and redact the values.
+`corectx mcp` is an MCP server for agents. It reads the crashes from S3 and runs without
+privileges. It has six read-only tools: `list_crashes`, `get_card`, `get_thread`,
+`get_frame`, `get_locals`, and `compare_crashes`. `get_frame` and `get_locals` run the
+debugger and redact the values.
 
 The server has no authentication. Keep its Service inside the cluster, and reach it with
 `kubectl port-forward`. The `opencode.jsonc` in this repository connects OpenCode to
 `http://localhost:8080/mcp`.
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `CORECTX_MCP_ADDR` | `:8080` | listen address |
-| `CORECTX_CACHE` | `$TMPDIR/corectx-cache` | folder for downloaded crashes |
+## Documentation
 
-The server also reads the `S3_*` variables of the agent.
-
-## Demo
-
-You need Docker, `kind`, and `kubectl`. `make demo-ask` also needs OpenCode with a model.
-
-```sh
-make demo        # kind cluster, crash two jobs, print the two cards
-make demo-ask    # OpenCode explains the newest SIGSEGV with the corectx tools
-make demo-mcp    # forward the MCP server to localhost:8080 for your own session
-make demo-down   # delete the cluster and restore core_pattern and core_pipe_limit
-```
-
-The demo changes `kernel.core_pattern` and `kernel.core_pipe_limit` for the whole Docker
-host until `make demo-down`.
+- [Quickstart](docs/quickstart.md): the demo, a cluster install, and uninstall.
+- [Configuration](docs/configuration.md): chart values, Terraform variables, environment
+  variables, and log outputs.
+- [Troubleshooting](docs/troubleshooting.md): known problems and their fixes.
+- [Design](docs/design.md): architecture, diagrams, and findings from each milestone.
 
 ## Development
 
-```sh
-make test   # unit tests and golden crash cards
-make e2e    # crash the demo programs in Docker, then print their cards
+Run `make` to list the targets:
+
+```text
+  help       Show the targets
+  build      Build bin/corectx
+  fmt        Format the Go and Terraform files
+  lint       Check formatting, go vet, shell scripts, the Helm chart, and Terraform
+  test       Run go vet, unit tests, and the golden crash cards
+  cover      Write coverage.out and print the total coverage
+  e2e        Crash the demo programs in Docker and print their cards
+  demo       Create the kind cluster, install the chart, crash two jobs, print the cards
+  demo-mcp   Forward the MCP server to localhost:8080
+  demo-ask   Ask OpenCode to explain the newest SIGSEGV (uses a model)
+  demo-down  Delete the cluster and restore the kernel settings
+  dev        Run the demo, then keep the MCP server forwarded
 ```
 
-`make e2e` needs `kernel.core_pattern=core`, so run `make demo-down` first. If you change
-the card format on purpose, run `go test ./internal/analyse -update` to rewrite the
-golden files.
+`make lint` needs `shellcheck`, `helm`, and `terraform`. `make e2e` needs
+`kernel.core_pattern=core`, so run `make demo-down` first. If you change the card format
+on purpose, run `go test ./internal/analyse -update` to rewrite the golden files.
+
+## Release
+
+Push a tag such as `v0.4.0`. The `release` workflow builds the image for amd64 and arm64,
+pushes it to `ghcr.io/benkelly/corectx:0.4.0`, and pushes the chart to
+`oci://ghcr.io/benkelly/charts/corectx` with version `0.4.0`. A new package in GitHub
+Packages is private. Make both packages public in their package settings after the
+first release.
 
 ## Limits
 
