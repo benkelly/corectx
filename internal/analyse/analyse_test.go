@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"testing"
+	"time"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden card files")
@@ -18,6 +19,10 @@ func TestCards(t *testing.T) {
 		{"gdb-uaf", Crash{Runtime: "c", Process: "uaf", Signal: "SIGSEGV"}, parseGDB},
 		// Single thread, and a source path with a space.
 		{"gdb-single", Crash{Runtime: "c", Process: "one", Signal: "SIGSEGV"}, parseGDB},
+		// gdb 16 with the container's libraries as sysroot, captured in the kind demo.
+		{"gdb-uaf-k8s", Crash{Runtime: "c", Process: "uaf", Signal: "SIGSEGV",
+			Time: time.Date(2026, 12, 7, 14, 27, 29, 0, time.UTC), Node: "corectx-control-plane",
+			Pod: "demo/uaf-dcmtc (container uaf)", Image: "sha256:8a8b9b5e320e"}, parseGDB},
 		{"dlv-deadlock", Crash{Runtime: "go", Process: "deadlock", Signal: "SIGABRT"}, parseDLV},
 	}
 	for _, tt := range tests {
@@ -40,6 +45,13 @@ func TestCards(t *testing.T) {
 				t.Errorf("card changed; run go test ./... -update if intended\ngot:\n%s\nwant:\n%s", got, want)
 			}
 		})
+	}
+}
+
+func TestParseGDBPointerAuth(t *testing.T) {
+	th := parseGDB("Thread 1 (LWP 7):\n#0  0x0000aaaae1d70994 [PAC] in lock_waiter (arg=0x0) at uaf.c:17\n")
+	if f := th[0].Frames[0]; f.Func != "lock_waiter" || f.File != "uaf.c" || f.Line != 17 {
+		t.Errorf("frame = %+v", f)
 	}
 }
 

@@ -2,33 +2,83 @@
 
 turn crash dumps into context an AI can use
 
-corectx reads a Linux core file and writes a short Markdown "crash card". The card
-fits in an LLM context window. Read [docs/design.md](docs/design.md) for the full plan.
+corectx captures Linux core files from Kubernetes pods and writes a short Markdown
+"crash card" for each one. The card fits in an LLM context window. Read
+[docs/design.md](docs/design.md) for the full plan, the diagrams, and the M2 findings.
 
-## Usage
+## Analyse a core file
 
 ```sh
-corectx analyse <core> <binary>
+corectx analyse <core> <binary> [sysroot]
 ```
 
 The binary must be the exact build that crashed. corectx uses `dlv` for Go binaries and
-`gdb` for all other binaries. Both tools must be on `PATH`. The `Dockerfile` builds an
-image that contains corectx, `gdb`, and `dlv`.
+`gdb` 16 or later for all other binaries. Both tools must be on `PATH`. The `sysroot` is
+an optional folder with the crashed program's shared libraries. The `Dockerfile` builds
+an image that contains corectx, `gdb`, and `dlv`.
 
-Example output for the C demo program in `testdata/crashers/uaf`:
+Example output for the C demo program in `testdata/crashers/uaf`, captured from a pod:
 
 ```text
 CRASH    SIGSEGV in uaf (c)
+WHEN     2026-12-07 14:27:29 UTC
+POD      demo/uaf-dcmtc (container uaf)
+NODE     corectx-control-plane
+IMAGE    sha256:8a8b9b5e320e54be82859e2b7b7f7a3419c9f0a01754591c25f9cf8b796ab195
 WHERE    uaf.c:34 apply_fill()
 THREADS  8 total → 4 unique stacks
   1     crashing               apply_fill → main
-  ×2    lock wait              ___pthread_mutex_lock → lock_waiter
-  ×4    other                  __libc_pause → idle_worker
-  1     other                  __libc_pause → canceller
+  ×2    lock wait              pthread_mutex_lock → lock_waiter
+  ×4    other                  pause → idle_worker
+  1     other                  pause → canceller
 ```
 
 The card merges threads that have the same stack. It shows the crashing thread first,
 then threads that wait on a lock, then other threads, and runtime-only threads last.
+
+## Capture crashes in Kubernetes
+
+`deploy/corectx.yaml` installs a privileged DaemonSet. On each node, the agent sets
+`kernel.core_pattern` to `|/var/lib/corectx/bin/corectx collect %P %s %t`. When a process
+crashes, the kernel gives the core to the helper. The agent then adds the pod
+metadata, writes the card, and uploads everything to S3.
+
+Before you apply the manifest, create the Secret `corectx-s3` in the namespace
+`corectx`, with the keys `access-key` and `secret-key`. Then set `S3_ENDPOINT` in the
+DaemonSet. The agent reads this configuration from the environment:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `S3_ENDPOINT` | none (required) | S3 host and port |
+| `S3_BUCKET` | `corectx` | bucket, created if missing |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | none | S3 credentials |
+| `S3_SECURE` | `false` | set `true` for HTTPS |
+| `CORECTX_DIR` | `/var/lib/corectx` | node folder, as mounted in the agent pod |
+| `CORECTX_HOST_DIR` | same as `CORECTX_DIR` | the same folder, as the host kernel sees it |
+| `NODE_NAME` | none | set from `spec.nodeName` |
+
+A Go program writes a core file only with `GOTRACEBACK=crash`, and only if it is not
+PID 1 in its container.
+
+The agent also sets `kernel.core_pipe_limit` to 16 if it is 0. Then the kernel waits for
+the helper, and the helper can read `/proc/<pid>` before the process is removed.
+
+To uninstall, delete the DaemonSet. Then, on each node, write the content of
+`/var/lib/corectx/core_pattern.orig` back to `/proc/sys/kernel/core_pattern`. If
+`core_pipe_limit.orig` exists, write it back to `/proc/sys/kernel/core_pipe_limit`. If you
+do not, the kernel keeps sending cores to the helper.
+
+## Demo
+
+You need Docker, `kind`, and `kubectl`.
+
+```sh
+make demo        # kind cluster, crash two jobs, print the two cards
+make demo-down   # delete the cluster and restore core_pattern and core_pipe_limit
+```
+
+The demo changes `kernel.core_pattern` and `kernel.core_pipe_limit` for the whole Docker
+host until `make demo-down`.
 
 ## Development
 
@@ -37,11 +87,13 @@ make test   # unit tests and golden crash cards
 make e2e    # crash the demo programs in Docker, then print their cards
 ```
 
-If you change the card format on purpose, run `go test ./internal/analyse -update` to
-rewrite the golden files.
+`make e2e` needs `kernel.core_pattern=core`, so run `make demo-down` first. If you change
+the card format on purpose, run `go test ./internal/analyse -update` to rewrite the
+golden files.
 
 ## Limits
 
 - Linux 64-bit core files only.
-- Go programs write a core file only with `GOTRACEBACK=crash`.
-- No JSON output, redaction, token budget, or deadlock detection yet. These come in later milestones.
+- The agent runs gdb on untrusted cores in a privileged pod.
+- No JSON output, redaction, token budget, deadlock detection, or MCP server yet. These
+  come in later milestones.

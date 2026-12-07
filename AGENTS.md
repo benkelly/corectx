@@ -1,10 +1,18 @@
 # corectx agent guide
 
-- Design and milestones: `docs/design.md`.
-- CLI entry point: `cmd/corectx`. Analysis, parsing, and card rendering: `internal/analyse`.
+- Design, milestones, and M2 findings: `docs/design.md`. Read the findings before you
+  change capture code.
+- CLI entry point: `cmd/corectx`, with the subcommands `analyse`, `collect`, and `agent`.
+- Analysis, parsing, and card rendering: `internal/analyse`.
+- Kernel helper, node agent, and pod lookup: `internal/capture`.
 - `make test` runs unit tests. Golden cards are in `internal/analyse/testdata/*.card.md`.
   The inputs are real `gdb` and `dlv` outputs in the same folder.
-- `make e2e` needs Docker. It builds the image, crashes the programs in
-  `testdata/crashers`, and prints the cards.
+- `make e2e` needs Docker and `kernel.core_pattern=core`. It builds the image, crashes the
+  programs in `testdata/crashers`, and prints the cards.
+- `make demo` needs Docker, `kind`, and `kubectl`. It changes `kernel.core_pattern` for the
+  whole Docker host. Always run `make demo-down` when you finish.
+- Use `kubectl --context kind-corectx` for the demo cluster. Never rely on the current context.
 - If you change the card format, run `go test ./internal/analyse -update`, then review the diff of the golden files.
 - Add a new debugger output format as a fixture `.txt` file and a case in `TestCards`.
+- The collect helper runs as root on the host. Read files of the crashed process only through
+  `/proc/<pid>/exe` and `/proc/<pid>/map_files`, never through `/proc/<pid>/root`.

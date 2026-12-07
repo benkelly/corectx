@@ -1,0 +1,232 @@
+package capture
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
+)
+
+const (
+	corePatternFile   = "/proc/sys/kernel/core_pattern"
+	corePipeLimitFile = "/proc/sys/kernel/core_pipe_limit"
+)
+
+// Agent runs on each node. It installs the collect helper, then uploads each spooled crash.
+type Agent struct {
+	Dir     string // node directory as mounted in the agent pod
+	HostDir string // the same directory as the kernel sees it
+	Node    string
+	Bucket  string
+	S3      *minio.Client
+	Kube    *kube // nil outside a cluster
+
+	bucketReady bool
+}
+
+func AgentFromEnv() (*Agent, error) {
+	env := func(k, def string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		return def
+	}
+	a := &Agent{Dir: env("CORECTX_DIR", "/var/lib/corectx"), Node: os.Getenv("NODE_NAME"), Bucket: env("S3_BUCKET", "corectx")}
+	a.HostDir = env("CORECTX_HOST_DIR", a.Dir)
+	endpoint := os.Getenv("S3_ENDPOINT")
+	if endpoint == "" {
+		return nil, errors.New("S3_ENDPOINT is not set")
+	}
+	var err error
+	a.S3, err = minio.New(endpoint, &minio.Options{
+		Creds:  credentials.NewStaticV4(os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), ""),
+		Secure: os.Getenv("S3_SECURE") == "true",
+	})
+	if err != nil {
+		return nil, err
+	}
+	if a.Kube, err = newKube(); err != nil {
+		log.Printf("pod lookup off: %v", err)
+	}
+	return a, nil
+}
+
+// Install copies this binary to the node and points kernel.core_pattern at it.
+// The first original values are kept in core_pattern.orig and core_pipe_limit.orig.
+func (a *Agent) Install() error {
+	pattern := "|" + filepath.Join(a.HostDir, "bin", "corectx") + " collect %P %s %t"
+	if len(pattern) >= 128 {
+		return fmt.Errorf("core_pattern %q is longer than the kernel limit of 127 bytes", pattern)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	bin := filepath.Join(a.Dir, "bin", "corectx")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		return err
+	}
+	if err := copyFile(exe, bin+".tmp"); err != nil {
+		return err
+	}
+	if err := os.Chmod(bin+".tmp", 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(bin+".tmp", bin); err != nil {
+		return err
+	}
+
+	// With core_pipe_limit 0, the kernel does not wait for the helper, so /proc/<pid>
+	// can be gone before collect reads it. A positive value that is set already stays.
+	limit, err := os.ReadFile(corePipeLimitFile)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(limit)) == "0" {
+		if err := a.setKernel(corePipeLimitFile, "16"); err != nil {
+			return err
+		}
+	}
+	return a.setKernel(corePatternFile, pattern)
+}
+
+// setKernel writes a /proc/sys file. The first original value goes to <name>.orig in
+// a.Dir, so that uninstall can restore it.
+func (a *Agent) setKernel(file, value string) error {
+	old, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(old)) != value {
+		f, err := os.OpenFile(filepath.Join(a.Dir, filepath.Base(file)+".orig"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, err = f.Write(old)
+			f.Close()
+		}
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	if err := os.WriteFile(file, []byte(value), 0o644); err != nil {
+		return err
+	}
+	log.Printf("%s: %s", filepath.Base(file), value)
+	return nil
+}
+
+// Run uploads spooled crashes every two seconds until ctx ends.
+func (a *Agent) Run(ctx context.Context) error {
+	spool := filepath.Join(a.Dir, "spool")
+	if err := os.MkdirAll(spool, 0o700); err != nil {
+		return err
+	}
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		entries, err := os.ReadDir(spool)
+		if err != nil {
+			log.Print(err)
+		}
+		for _, e := range entries {
+			if e.IsDir() && !strings.HasSuffix(e.Name(), ".tmp") {
+				if err := a.ship(ctx, filepath.Join(spool, e.Name())); err != nil {
+					log.Printf("%s: %v (retry later)", e.Name(), err)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+	}
+}
+
+// ship enriches and analyses one crash once, uploads it, then deletes the local copy.
+func (a *Agent) ship(ctx context.Context, dir string) error {
+	cardPath := filepath.Join(dir, "card.md")
+	if _, err := os.Stat(cardPath); errors.Is(err, os.ErrNotExist) {
+		m, err := readMeta(dir)
+		if err != nil {
+			return err
+		}
+		a.enrich(ctx, m)
+		if err := os.WriteFile(cardPath, []byte(card(dir, m)), 0o600); err != nil {
+			return err
+		}
+		if err := writeMeta(dir, m); err != nil {
+			return err
+		}
+	}
+	m, err := readMeta(dir)
+	if err != nil {
+		return err
+	}
+
+	if !a.bucketReady {
+		ok, err := a.S3.BucketExists(ctx, a.Bucket)
+		if err == nil && !ok {
+			err = a.S3.MakeBucket(ctx, a.Bucket, minio.MakeBucketOptions{})
+		}
+		if err != nil {
+			return fmt.Errorf("bucket %s: %w", a.Bucket, err)
+		}
+		a.bucketReady = true
+	}
+	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		_, err = a.S3.FPutObject(ctx, a.Bucket, m.ID+"/"+filepath.ToSlash(rel), path, minio.PutObjectOptions{})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	c, _ := os.ReadFile(cardPath)
+	log.Printf("uploaded s3://%s/%s/\n%s", a.Bucket, m.ID, c)
+	return os.RemoveAll(dir)
+}
+
+func (a *Agent) enrich(ctx context.Context, m *Meta) {
+	m.Node = a.Node
+	// The helper knows only the time and the PID, and both can repeat on other nodes.
+	if a.Node != "" {
+		m.ID += "-" + a.Node
+	}
+	if a.Kube == nil || m.ContainerID == "" {
+		return
+	}
+	pods, err := a.Kube.podsOnNode(ctx, a.Node)
+	if err != nil {
+		m.Errors = append(m.Errors, err.Error())
+	} else if !pods.fill(m) {
+		m.Errors = append(m.Errors, "no pod on this node has container "+m.ContainerID)
+	}
+}
+
+func card(dir string, m *Meta) string {
+	c, err := analyse.Run(filepath.Join(dir, "core"), filepath.Join(dir, "binary"), filepath.Join(dir, "root"))
+	if err != nil {
+		return fmt.Sprintf("# corectx crash card\n\nAnalysis failed: %v\n", err)
+	}
+	c.Time = m.Time
+	c.Node = m.Node
+	if m.Pod != "" {
+		c.Pod = fmt.Sprintf("%s/%s (container %s)", m.Namespace, m.Pod, m.Container)
+		c.Image = m.ImageID
+	}
+	return c.Card()
+}

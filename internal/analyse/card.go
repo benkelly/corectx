@@ -142,6 +142,18 @@ func (c *Crash) Card() string {
 	var b strings.Builder
 	b.WriteString("# corectx crash card\n\n```text\n")
 	fmt.Fprintf(&b, "CRASH    %s in %s (%s)\n", c.Signal, c.Process, c.Runtime)
+	if !c.Time.IsZero() {
+		fmt.Fprintf(&b, "WHEN     %s\n", c.Time.UTC().Format("2006-01-02 15:04:05 UTC"))
+	}
+	if c.Pod != "" {
+		fmt.Fprintf(&b, "POD      %s\n", c.Pod)
+	}
+	if c.Node != "" {
+		fmt.Fprintf(&b, "NODE     %s\n", c.Node)
+	}
+	if c.Image != "" {
+		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
+	}
 	fmt.Fprintf(&b, "WHERE    %s\n", c.where())
 	fmt.Fprintf(&b, "THREADS  %d total → %d unique stacks\n", len(c.Threads), len(groups))
 	for _, g := range groups[:min(len(groups), maxGroups)] {

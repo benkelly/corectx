@@ -9,7 +9,7 @@ import (
 var (
 	gdbThread  = regexp.MustCompile(`^Thread (\d+) \(`)
 	gdbCurrent = regexp.MustCompile(`^\[Current thread is (\d+) `)
-	gdbFrame   = regexp.MustCompile(`^#\d+\s+(?:0x[0-9a-f]+ in )?(.+?) \(`)
+	gdbFrame   = regexp.MustCompile(`^#\d+\s+(?:0x[0-9a-f]+ (?:\[PAC\] )?in )?(.+?) \(`)
 	gdbAt      = regexp.MustCompile(`.* at (.+):(\d+)$`) // last " at ": paths can contain spaces
 
 	ansi       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
