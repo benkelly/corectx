@@ -49,9 +49,25 @@ func TestCards(t *testing.T) {
 }
 
 func TestParseGDBPointerAuth(t *testing.T) {
-	th := parseGDB("Thread 1 (LWP 7):\n#0  0x0000aaaae1d70994 [PAC] in lock_waiter (arg=0x0) at uaf.c:17\n")
-	if f := th[0].Frames[0]; f.Func != "lock_waiter" || f.File != "uaf.c" || f.Line != 17 {
+	th := parseGDB("Thread 1 (LWP 7):\n#3  0x0000aaaae1d70994 [PAC] in lock_waiter (arg=0x0) at uaf.c:17\n")
+	if f := th[0].Frames[0]; f.Index != 3 || f.Func != "lock_waiter" || f.File != "uaf.c" || f.Line != 17 {
 		t.Errorf("frame = %+v", f)
+	}
+}
+
+func TestFrameVarsRejectsBadInput(t *testing.T) {
+	for _, tc := range []struct {
+		thread string
+		frame  int
+		what   string
+	}{
+		{"1\nshell id", 0, "locals"},
+		{"1", -1, "locals"},
+		{"1", 0, "registers"},
+	} {
+		if _, err := FrameVars(t.Context(), "core", "binary", "", tc.thread, tc.frame, tc.what); err == nil {
+			t.Errorf("FrameVars(%q, %d, %q) returned no error", tc.thread, tc.frame, tc.what)
+		}
 	}
 }
 

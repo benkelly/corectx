@@ -9,12 +9,12 @@ import (
 var (
 	gdbThread  = regexp.MustCompile(`^Thread (\d+) \(`)
 	gdbCurrent = regexp.MustCompile(`^\[Current thread is (\d+) `)
-	gdbFrame   = regexp.MustCompile(`^#\d+\s+(?:0x[0-9a-f]+ (?:\[PAC\] )?in )?(.+?) \(`)
+	gdbFrame   = regexp.MustCompile(`^#(\d+)\s+(?:0x[0-9a-f]+ (?:\[PAC\] )?in )?(.+?) \(`)
 	gdbAt      = regexp.MustCompile(`.* at (.+):(\d+)$`) // last " at ": paths can contain spaces
 
 	ansi       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	dlvRoutine = regexp.MustCompile(`^(\*?)\s*Goroutine (\d+) - .*?(?:\[([^\]]*)\])?$`)
-	dlvFrame   = regexp.MustCompile(`^\d+\s+0x[0-9a-f]+ in (.+)$`)
+	dlvFrame   = regexp.MustCompile(`^(\d+)\s+0x[0-9a-f]+ in (.+)$`)
 	dlvAt      = regexp.MustCompile(`^at (.+):(\d+)$`)
 	goWrapper  = regexp.MustCompile(`\.gowrap\d+$`)
 )
@@ -29,7 +29,8 @@ func parseGDB(out string) []Thread {
 		} else if m := gdbThread.FindStringSubmatch(line); m != nil {
 			threads = append(threads, Thread{ID: m[1]})
 		} else if m := gdbFrame.FindStringSubmatch(line); m != nil && len(threads) > 0 {
-			f := Frame{Func: m[1]}
+			n, _ := strconv.Atoi(m[1])
+			f := Frame{Index: n, Func: m[2]}
 			if at := gdbAt.FindStringSubmatch(line); at != nil {
 				f.File = at[1]
 				f.Line, _ = strconv.Atoi(at[2])
@@ -59,7 +60,8 @@ func parseDLV(out string) []Thread {
 			continue
 		} else if m := dlvFrame.FindStringSubmatch(line); m != nil {
 			t := &threads[len(threads)-1]
-			t.Frames = append(t.Frames, Frame{Func: m[1]})
+			n, _ := strconv.Atoi(m[1])
+			t.Frames = append(t.Frames, Frame{Index: n, Func: m[2]})
 		} else if m := dlvAt.FindStringSubmatch(line); m != nil {
 			t := &threads[len(threads)-1]
 			if n := len(t.Frames); n > 0 {

@@ -1,4 +1,4 @@
-.PHONY: build test e2e demo demo-down
+.PHONY: build test e2e demo demo-mcp demo-ask demo-down
 
 build:
 	go build -o bin/corectx ./cmd/corectx
@@ -13,6 +13,12 @@ e2e:
 
 demo:
 	scripts/demo
+
+demo-mcp:
+	scripts/demo mcp
+
+demo-ask:
+	scripts/demo ask
 
 demo-down:
 	scripts/demo down

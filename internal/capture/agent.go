@@ -2,6 +2,7 @@ package capture
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -32,25 +33,32 @@ type Agent struct {
 	bucketReady bool
 }
 
-func AgentFromEnv() (*Agent, error) {
-	env := func(k, def string) string {
-		if v := os.Getenv(k); v != "" {
-			return v
-		}
-		return def
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
 	}
-	a := &Agent{Dir: env("CORECTX_DIR", "/var/lib/corectx"), Node: os.Getenv("NODE_NAME"), Bucket: env("S3_BUCKET", "corectx")}
-	a.HostDir = env("CORECTX_HOST_DIR", a.Dir)
+	return def
+}
+
+// S3FromEnv returns the S3 client and bucket from S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY,
+// S3_SECRET_KEY, and S3_SECURE.
+func S3FromEnv() (*minio.Client, string, error) {
 	endpoint := os.Getenv("S3_ENDPOINT")
 	if endpoint == "" {
-		return nil, errors.New("S3_ENDPOINT is not set")
+		return nil, "", errors.New("S3_ENDPOINT is not set")
 	}
-	var err error
-	a.S3, err = minio.New(endpoint, &minio.Options{
+	c, err := minio.New(endpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), ""),
 		Secure: os.Getenv("S3_SECURE") == "true",
 	})
-	if err != nil {
+	return c, env("S3_BUCKET", "corectx"), err
+}
+
+func AgentFromEnv() (*Agent, error) {
+	a := &Agent{Dir: env("CORECTX_DIR", "/var/lib/corectx"), Node: os.Getenv("NODE_NAME")}
+	a.HostDir = env("CORECTX_HOST_DIR", a.Dir)
+	var err error
+	if a.S3, a.Bucket, err = S3FromEnv(); err != nil {
 		return nil, err
 	}
 	if a.Kube, err = newKube(); err != nil {
@@ -159,7 +167,17 @@ func (a *Agent) ship(ctx context.Context, dir string) error {
 			return err
 		}
 		a.enrich(ctx, m)
-		if err := os.WriteFile(cardPath, []byte(card(dir, m)), 0o600); err != nil {
+		md, crash := card(dir, m)
+		if crash != nil {
+			b, err := json.Marshal(crash)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(dir, "crash.json"), b, 0o600); err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(cardPath, []byte(md), 0o600); err != nil {
 			return err
 		}
 		if err := writeMeta(dir, m); err != nil {
@@ -217,10 +235,11 @@ func (a *Agent) enrich(ctx context.Context, m *Meta) {
 	}
 }
 
-func card(dir string, m *Meta) string {
+// card returns the Markdown card, and the parsed crash if the analysis worked.
+func card(dir string, m *Meta) (string, *analyse.Crash) {
 	c, err := analyse.Run(filepath.Join(dir, "core"), filepath.Join(dir, "binary"), filepath.Join(dir, "root"))
 	if err != nil {
-		return fmt.Sprintf("# corectx crash card\n\nAnalysis failed: %v\n", err)
+		return fmt.Sprintf("# corectx crash card\n\nAnalysis failed: %v\n", err), nil
 	}
 	c.Time = m.Time
 	c.Node = m.Node
@@ -228,5 +247,5 @@ func card(dir string, m *Meta) string {
 		c.Pod = fmt.Sprintf("%s/%s (container %s)", m.Namespace, m.Pod, m.Container)
 		c.Image = m.ImageID
 	}
-	return c.Card()
+	return c.Card(), c
 }

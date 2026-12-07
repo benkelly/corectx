@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -13,12 +14,15 @@ import (
 
 	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/benkelly/corectx/internal/capture"
+	"github.com/benkelly/corectx/internal/mcpserver"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const usage = `usage:
   corectx analyse <core> <binary> [sysroot] print the crash card
   corectx collect <pid> <signal> <time>    kernel core_pattern helper (core on stdin)
-  corectx agent                            node agent (configuration from environment)`
+  corectx agent                            node agent (configuration from environment)
+  corectx mcp                              MCP server over HTTP at $CORECTX_MCP_ADDR/mcp`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -51,9 +55,33 @@ func main() {
 		if err := a.Run(ctx); err != nil {
 			log.Fatal(err)
 		}
+	case cmd == "mcp" && len(args) == 0:
+		serveMCP()
 	default:
 		fail(usage)
 	}
+}
+
+func serveMCP() {
+	client, bucket, err := capture.S3FromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cache := os.Getenv("CORECTX_CACHE")
+	if cache == "" {
+		cache = filepath.Join(os.TempDir(), "corectx-cache")
+	}
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		log.Fatal(err)
+	}
+	addr := os.Getenv("CORECTX_MCP_ADDR")
+	if addr == "" {
+		addr = ":8080"
+	}
+	srv := mcpserver.New(mcpserver.S3Store{Client: client, Bucket: bucket}, cache)
+	http.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	log.Printf("MCP server on %s/mcp, bucket %s", addr, bucket)
+	log.Fatal(http.ListenAndServe(addr, nil))
 }
 
 // collect has no terminal, so it writes errors to collect.log next to the spool.

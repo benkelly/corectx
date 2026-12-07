@@ -5,12 +5,17 @@
 - CLI entry point: `cmd/corectx`, with the subcommands `analyse`, `collect`, and `agent`.
 - Analysis, parsing, and card rendering: `internal/analyse`.
 - Kernel helper, node agent, and pod lookup: `internal/capture`.
+- MCP server and its tools: `internal/mcpserver`. `server_test.go` calls the tools through a
+  real MCP client. Add a case there for each tool change.
+- Tool inputs come from a model. Check every crash ID, thread, and frame before it reaches
+  an S3 key, a path, or a debugger command.
 - `make test` runs unit tests. Golden cards are in `internal/analyse/testdata/*.card.md`.
   The inputs are real `gdb` and `dlv` outputs in the same folder.
 - `make e2e` needs Docker and `kernel.core_pattern=core`. It builds the image, crashes the
   programs in `testdata/crashers`, and prints the cards.
 - `make demo` needs Docker, `kind`, and `kubectl`. It changes `kernel.core_pattern` for the
-  whole Docker host. Always run `make demo-down` when you finish.
+  whole Docker host. Always run `make demo-down` when you finish. `make demo-ask` starts
+  OpenCode and uses a model, so it costs tokens.
 - Use `kubectl --context kind-corectx` for the demo cluster. Never rely on the current context.
 - If you change the card format, run `go test ./internal/analyse -update`, then review the diff of the golden files.
 - Add a new debugger output format as a fixture `.txt` file and a case in `TestCards`.

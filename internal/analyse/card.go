@@ -22,6 +22,7 @@ const (
 // Group is a set of threads with the same stack.
 type Group struct {
 	Count int
+	IDs   []string // thread numbers for C, goroutine IDs for Go
 	Rank  int
 	Role  string
 	Stack string
@@ -101,11 +102,12 @@ func (c *Crash) Groups() []Group {
 		key := fmt.Sprint(t.Crashing, t.State, t.Frames)
 		if i, ok := index[key]; ok {
 			groups[i].Count++
+			groups[i].IDs = append(groups[i].IDs, t.ID)
 			continue
 		}
 		rank, role := c.rank(t)
 		index[key] = len(groups)
-		groups = append(groups, Group{Count: 1, Rank: rank, Role: role, Stack: c.summary(t)})
+		groups = append(groups, Group{Count: 1, IDs: []string{t.ID}, Rank: rank, Role: role, Stack: c.summary(t)})
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
 		if groups[i].Rank != groups[j].Rank {
@@ -116,7 +118,8 @@ func (c *Crash) Groups() []Group {
 	return groups
 }
 
-func (c *Crash) where() string {
+// Where names the crash site: the first application frame of the crashing thread.
+func (c *Crash) Where() string {
 	for _, t := range c.Threads {
 		if !t.Crashing || len(t.Frames) == 0 {
 			continue
@@ -154,18 +157,25 @@ func (c *Crash) Card() string {
 	if c.Image != "" {
 		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
 	}
-	fmt.Fprintf(&b, "WHERE    %s\n", c.where())
+	fmt.Fprintf(&b, "WHERE    %s\n", c.Where())
 	fmt.Fprintf(&b, "THREADS  %d total → %d unique stacks\n", len(c.Threads), len(groups))
 	for _, g := range groups[:min(len(groups), maxGroups)] {
 		count := fmt.Sprint(g.Count)
 		if g.Count > 1 {
 			count = "×" + count
 		}
-		fmt.Fprintf(&b, "  %-5s %-22s %s\n", count, g.Role, g.Stack)
+		fmt.Fprintf(&b, "  %-5s %-22s %s  [ids: %s]\n", count, g.Role, g.Stack, shortIDs(g.IDs))
 	}
 	if n := len(groups) - maxGroups; n > 0 {
 		fmt.Fprintf(&b, "  … %d more unique stacks\n", n)
 	}
 	b.WriteString("```\n")
 	return b.String()
+}
+
+func shortIDs(ids []string) string {
+	if len(ids) <= 3 {
+		return strings.Join(ids, " ")
+	}
+	return fmt.Sprintf("%s +%d", strings.Join(ids[:3], " "), len(ids)-3)
 }

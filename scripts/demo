@@ -1,5 +1,7 @@
 #!/bin/sh
 # Start a kind cluster with corectx, crash the demo programs, and print their crash cards.
+# "scripts/demo mcp" forwards the MCP server to localhost:8080 until you stop it.
+# "scripts/demo ask" asks OpenCode to explain the newest crash through the MCP server.
 # "scripts/demo down" deletes the cluster and restores kernel.core_pattern and core_pipe_limit.
 set -eu
 cd "$(dirname "$0")/.."
@@ -17,11 +19,28 @@ restore_kernel() {
 	done
 }
 
-if [ "${1:-}" = down ]; then
+forward() { k -n corectx port-forward svc/corectx-mcp 8080:8080; }
+
+case "${1:-}" in
+down)
 	kind delete cluster --name "$CLUSTER"
 	restore_kernel
 	exit 0
-fi
+	;;
+mcp)
+	forward
+	exit 0
+	;;
+ask)
+	# Start kubectl itself in the background, so that $! is its PID and the trap stops it.
+	kubectl --context "kind-$CLUSTER" -n corectx port-forward svc/corectx-mcp 8080:8080 >/dev/null 2>&1 &
+	trap 'kill $!' EXIT
+	sleep 3
+	opencode run --archived --title "corectx demo" \
+		"Use only the corectx MCP tools. Find the newest SIGSEGV crash, read its card, and drill into the crashing thread and the thread that freed the memory. Explain the root cause in five sentences or fewer."
+	exit 0
+	;;
+esac
 
 # The kernel runs the collect helper on the Docker host, outside the kind node.
 # Docker Desktop shows the shared folder $DIR to the kernel under /run/host_virtiofs.
@@ -46,11 +65,12 @@ EOF
 fi
 kind load docker-image --name "$CLUSTER" corectx:dev corectx-crashers:dev
 
-k apply -f deploy/corectx.yaml -f deploy/kind/s3.yaml
+k apply -f deploy/corectx.yaml -f deploy/kind/s3.yaml -f deploy/mcp.yaml
 k -n corectx set env ds/corectx-agent CORECTX_HOST_DIR="$HOST_DIR"
-k -n corectx rollout restart ds/corectx-agent
+k -n corectx rollout restart ds/corectx-agent deploy/corectx-mcp
 k -n corectx rollout status deploy/s3 --timeout=180s
 k -n corectx rollout status ds/corectx-agent --timeout=180s
+k -n corectx rollout status deploy/corectx-mcp --timeout=180s
 
 k delete -f deploy/kind/crashers.yaml --ignore-not-found --wait
 k apply -f deploy/kind/crashers.yaml

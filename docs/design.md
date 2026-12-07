@@ -205,16 +205,16 @@ Real output from the kind demo. The C use-after-free, captured from a pod:
 
 ```text
 CRASH    SIGSEGV in uaf (c)
-WHEN     2026-12-07 14:27:29 UTC
-POD      demo/uaf-dcmtc (container uaf)
+WHEN     2026-12-07 18:52:42 UTC
+POD      demo/uaf-ln22z (container uaf)
 NODE     corectx-control-plane
-IMAGE    sha256:8a8b9b5e320e54be82859e2b7b7f7a3419c9f0a01754591c25f9cf8b796ab195
+IMAGE    sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559
 WHERE    uaf.c:34 apply_fill()
 THREADS  8 total → 4 unique stacks
-  1     crashing               apply_fill → main
-  ×2    lock wait              pthread_mutex_lock → lock_waiter
-  ×4    other                  pause → idle_worker
-  1     other                  pause → canceller
+  1     crashing               apply_fill → main  [ids: 1]
+  ×2    lock wait              pthread_mutex_lock → lock_waiter  [ids: 8 7]
+  ×4    other                  pause → idle_worker  [ids: 6 4 3 +1]
+  1     other                  pause → canceller  [ids: 5]
 ```
 
 The Go deadlock. A deadlock has no crashing goroutine, because the runtime aborts on
@@ -222,20 +222,20 @@ its own thread, so WHERE is unknown. M4 deadlock detection will fill this gap.
 
 ```text
 CRASH    SIGABRT in deadlock (go)
-WHEN     2026-12-07 14:25:52 UTC
-POD      demo/deadlock-wpb8h (container deadlock)
+WHEN     2026-12-07 18:52:40 UTC
+POD      demo/deadlock-szgl4 (container deadlock)
 NODE     corectx-control-plane
-IMAGE    sha256:8a8b9b5e320e54be82859e2b7b7f7a3419c9f0a01754591c25f9cf8b796ab195
+IMAGE    sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559
 WHERE    unknown: no thread or goroutine marked as crashing
 THREADS  58 total → 8 unique stacks
-  1     lock wait              sync.(*Mutex).Lock → main.waitLock
-  ×50   chan receive           runtime.chanrecv2 → main.pool
-  ×2    chan receive           runtime.chanrecv1 → main.ping
-  1     sync.WaitGroup.Wait    sync.(*WaitGroup).Wait → main.main
-  1     force gc (idle)        runtime.gopark → runtime.goparkunlock → runtime.forcegchelper
-  1     GC sweep wait          runtime.gopark → runtime.goparkunlock → runtime.bgsweep
-  1     GC scavenge wait       runtime.gopark → runtime.goparkunlock → runtime.(*scavengerState).park
-  1     GOMAXPROCS updater (idle) runtime.gopark → runtime.goparkunlock → runtime.updateMaxProcsGoroutine
+  1     lock wait              sync.(*Mutex).Lock → main.waitLock  [ids: 68]
+  ×50   chan receive           runtime.chanrecv2 → main.pool  [ids: 18 19 20 +47]
+  ×2    chan receive           runtime.chanrecv1 → main.ping  [ids: 69 70]
+  1     sync.WaitGroup.Wait    sync.(*WaitGroup).Wait → main.main  [ids: 1]
+  1     force gc (idle)        runtime.gopark → runtime.goparkunlock → runtime.forcegchelper  [ids: 2]
+  1     GC sweep wait          runtime.gopark → runtime.goparkunlock → runtime.bgsweep  [ids: 3]
+  1     GC scavenge wait       runtime.gopark → runtime.goparkunlock → runtime.(*scavengerState).park  [ids: 4]
+  1     GOMAXPROCS updater (idle) runtime.gopark → runtime.goparkunlock → runtime.updateMaxProcsGoroutine  [ids: 17]
 ```
 
 The core file is 59 MB. The card is under 1 KB.
@@ -245,6 +245,65 @@ The core file is 59 MB. The card is under 1 KB.
 Tools an agent can call: `list_crashes`, `get_card`, `get_thread`, `get_frame`,
 `get_locals`, `compare_crashes` (same root cause as last week?). All read-only,
 all redacted.
+
+M3 implements all six tools in `corectx mcp`. The server uses the MCP Streamable HTTP
+transport at `/mcp`. It runs as its own Deployment, without privileges. It reads crashes
+from S3, so it never touches the nodes.
+
+```mermaid
+sequenceDiagram
+    participant O as OpenCode
+    participant M as corectx mcp
+    participant S as S3
+    participant D as gdb or dlv
+
+    O->>M: list_crashes
+    M->>S: meta.json, card.md of each crash
+    O->>M: get_card, get_thread, compare_crashes
+    M->>S: card.md, crash.json
+    O->>M: get_frame, get_locals
+    M->>S: download core, binary, root/ (once, cached)
+    M->>D: batch command on the core
+    D-->>M: raw values
+    M-->>O: redacted, shortened values
+```
+
+| Tool | Input | Source | Debugger |
+| --- | --- | --- | --- |
+| `list_crashes` | `namespace`, `limit` | `meta.json`, `card.md` | no |
+| `get_card` | `id` | `card.md` | no |
+| `get_thread` | `id`, `thread` | `crash.json` | no |
+| `get_frame` | `id`, `thread`, `frame` | core | yes: `info args` |
+| `get_locals` | `id`, `thread`, `frame` | core | yes: `info locals` |
+| `compare_crashes` | `a`, `b` | `crash.json` | no |
+
+The agent writes `crash.json` next to the card. It holds every parsed thread and frame,
+so four tools need no debugger. Each card line now ends with `[ids: ...]`. These are gdb
+thread numbers for C, and goroutine IDs for Go. The agent passes one as `thread`.
+`get_thread` shows the frame numbers for `frame`.
+
+A real session against a demo crash:
+
+```text
+> get_thread {"id": "1796658679-4644", "thread": "1"}
+thread 1 crashing
+#0   apply_fill at /src/testdata/crashers/uaf/uaf.c:34
+#1   main at /src/testdata/crashers/uaf/uaf.c:46
+
+> get_frame {"id": "1796658679-4644", "thread": "1", "frame": 0}
+frame #0 apply_fill at /src/testdata/crashers/uaf/uaf.c:34
+args:
+f = 0xaaaaca3d00a0 <the_fill>
+```
+
+Inputs are checked before use, because they come from a model. A crash ID must match
+`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`, and a thread must be digits. Then neither one can change an S3 key, a
+cache path, or a debugger command.
+
+Redaction in M3 has two rules. A variable with `pass`, `secret`, `token`, `key`, `auth`,
+`cookie`, `credential`, or `session` in its name shows `<redacted>`. Any run of 32 or
+more token characters shows `<redacted>`. Lines stop at 200 characters and output stops
+at 100 lines. M4 replaces this with configurable redaction.
 
 ### 6. Live mode (later)
 
@@ -263,8 +322,7 @@ A `kind` cluster with four small programs that fail on purpose:
 `make demo` crashes each one, shows the crash card, and asks OpenCode to explain it
 using the MCP server.
 
-The M2 demo runs programs 1 and 2. It does not ask OpenCode yet, because that needs
-the M3 MCP server.
+The demo runs programs 1 and 2. Programs 3 and 4 come with M4.
 
 ```mermaid
 graph TB
@@ -274,6 +332,7 @@ graph TB
             subgraph ns1["namespace corectx"]
                 agent["DaemonSet corectx-agent<br/>privileged"]
                 s3["Deployment s3<br/>Versity Gateway"]
+                mcp["Deployment corectx-mcp<br/>no privileges"]
             end
             subgraph ns2["namespace demo"]
                 uaf["Job uaf"]
@@ -286,12 +345,50 @@ graph TB
     cp -- "runs .demo/bin/corectx collect" --> dir
     agent -- "reads spool<br/>(hostPath /var/lib/corectx)" --> dir
     agent -- "uploads" --> s3
+    mcp -- "reads" --> s3
+    oc["OpenCode on the Mac"] -- "port-forward :8080" --> mcp
 ```
 
 ```sh
 make demo        # build images, create the kind cluster, crash both jobs, print the cards
+make demo-ask    # OpenCode explains the newest SIGSEGV with the corectx MCP tools
+make demo-mcp    # forward the MCP server to localhost:8080 for your own OpenCode session
 make demo-down   # delete the cluster and restore kernel.core_pattern
 ```
+
+`opencode.jsonc` in the repository adds the server as `corectx`, at
+`http://localhost:8080/mcp`.
+
+A real `make demo-ask` run. OpenCode made 10 tool calls in six rounds:
+
+```text
+corectx_list_crashes
+corectx_get_card {"id":"1796669562-10321"}
+corectx_get_thread {"id":"1796669562-10321","thread":"1"}
+corectx_get_thread {"id":"1796669562-10321","thread":"5"}
+corectx_get_frame {"id":"1796669562-10321","thread":"1","frame":0}
+corectx_get_locals {"id":"1796669562-10321","thread":"1","frame":0}
+corectx_get_frame {"id":"1796669562-10321","thread":"5","frame":1}
+corectx_get_locals {"id":"1796669562-10321","thread":"5","frame":1}
+corectx_get_locals {"id":"1796669562-10321","thread":"1","frame":1}
+corectx_get_frame {"id":"1796669562-10321","thread":"1","frame":1}
+```
+
+Its answer, unchanged:
+
+> The main thread (thread 1) crashed with SIGSEGV in `apply_fill()` at `uaf.c:34`, which
+> `main()` called at `uaf.c:46`. Its argument `f` is `0xaaaabb7900a0 <the_fill>`, a global
+> object. A global is never freed, so the bad address must come from a pointer stored
+> inside `the_fill`. The most likely candidate is the `canceller` thread (thread 5), the
+> only thread with unique work. It is now in `pause()` at `uaf.c:30`, which means it
+> finished its earlier lines before the crash, and those lines most likely freed or reset
+> that pointer. The root cause is probably a race. `canceller` frees memory that
+> `the_fill` still points to, and `main` then uses that pointer in `apply_fill` with no
+> lock and no check that the memory is still valid.
+
+This is the real bug in `testdata/crashers/uaf/uaf.c`. The model also said what it could
+not prove: the tools do not show the fields inside `the_fill`. M4 can add struct
+members to `get_frame`.
 
 The demo prints the agent log. Each crash shows as `uploaded s3://corectx/<id>/`, then
 the card.
@@ -304,17 +401,22 @@ the card.
 - GitHub Actions: build, run the demo crashes, check the cards don't change unexpectedly (golden files).
 - `AGENTS.md` so OpenCode can work on the repo.
 
-Code layout after M2:
+Code layout after M3:
 
 ```mermaid
 graph LR
-    main["cmd/corectx<br/>analyse · collect · agent"]
-    analyse["internal/analyse<br/>Run, parseGDB, parseDLV,<br/>readCore, Groups, Card"]
-    capture["internal/capture<br/>Collect, Agent, kube"]
+    main["cmd/corectx<br/>analyse · collect · agent · mcp"]
+    analyse["internal/analyse<br/>Run, FrameVars, parseGDB, parseDLV,<br/>readCore, Groups, Card"]
+    capture["internal/capture<br/>Collect, Agent, kube, S3FromEnv"]
+    mcpserver["internal/mcpserver<br/>six tools, Store, redact"]
     main --> analyse
     main --> capture
+    main --> mcpserver
     capture --> analyse
+    mcpserver --> analyse
     capture --> minio["minio-go<br/>(any S3 store)"]
+    mcpserver --> minio
+    mcpserver --> sdk["MCP Go SDK"]
 ```
 
 ## Milestones
@@ -323,7 +425,7 @@ graph LR
 2. **M2 (done):** Kubernetes capture (DaemonSet, core_pattern, MinIO) and the `kind` demo.
    The demo uses Versity Gateway instead of MinIO, because the public MinIO images are
    no longer available. The agent works with any S3 store.
-3. **M3:** MCP server and the OpenCode demo.
+3. **M3 (done):** MCP server and the OpenCode demo.
 4. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
 
 ## Findings from M2
@@ -354,12 +456,24 @@ These facts changed the design. Each one has a test or a demo step that shows it
 - gdb 16 on arm64 writes `[PAC]` (pointer authentication) in some frames. The parser
   accepts it.
 
+## Findings from M3
+
+- dlv shortens each source path. It replaces the first match of its working
+  directory in the path with `.`. With the working directory `/src`, the path
+  `/usr/local/go/src/runtime/proc.go` became `/usr/local/go./runtime/proc.go`. corectx
+  runs the debugger in the crash folder, which no source path contains.
+- dlv writes a warning about its history file when the user has no home folder. The
+  MCP pod runs as user 65534, so corectx removes that line from the output.
+
 ## Open questions
 
 - Best way to get the exact binary and debug symbols for an image (debuginfod?).
   M2 copies the binary and its shared libraries at crash time. This gives exact files,
   but no debug symbols if the image strips them.
-- The agent runs gdb on untrusted cores in a privileged pod. Move analysis to a
-  separate pod without privileges before production use.
+- The agent runs gdb on untrusted cores in a privileged pod. M3 runs the drill-down
+  debugger in a pod without privileges, but the agent still makes the first card.
+  Move that step to the MCP pod or a similar pod before production use.
+- The MCP server has no authentication. Anyone who can reach the Service can read every
+  crash. Add OAuth or a token before you expose it outside the cluster.
 - How much of each local variable is safe and useful to include.
 - Streaming partial cores versus waiting for the full file.

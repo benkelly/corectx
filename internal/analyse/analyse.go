@@ -3,19 +3,22 @@ package analyse
 
 import (
 	"bytes"
+	"context"
 	"debug/buildinfo"
 	"fmt"
 	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
 
 type Frame struct {
-	Func string
-	File string
-	Line int
+	Index int // frame number in the debugger
+	Func  string
+	File  string
+	Line  int
 }
 
 type Thread struct {
@@ -46,38 +49,86 @@ func Run(core, binary, sysroot string) (*Crash, error) {
 		return nil, err
 	}
 	c := &Crash{Runtime: "c", Process: comm, Signal: signalName(sig)}
-	if _, err := buildinfo.ReadFile(binary); err == nil {
-		c.Runtime = "go"
+	cmd, parse := "thread apply all bt", parseGDB
+	if isGo(binary) {
+		c.Runtime, cmd, parse = "go", "goroutines -t 50", parseDLV
 	}
+	out, err := debug(context.Background(), c.Runtime == "go", core, binary, sysroot, cmd)
+	if err != nil {
+		return nil, err
+	}
+	if c.Threads = parse(out); len(c.Threads) == 0 {
+		return nil, fmt.Errorf("the debugger returned no stacks:\n%s", out)
+	}
+	return c, nil
+}
 
+var digits = regexp.MustCompile(`^[0-9]+$`)
+
+// FrameVars returns the "args" or the "locals" of one frame. thread is the gdb thread
+// number, or the goroutine ID for Go. The values are raw: callers must redact them.
+func FrameVars(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error) {
+	if !digits.MatchString(thread) || frame < 0 || (what != "args" && what != "locals") {
+		return "", fmt.Errorf("bad request: thread %q, frame %d, %q", thread, frame, what)
+	}
+	if isGo(binary) {
+		out, err := debug(ctx, true, core, binary, sysroot, fmt.Sprintf("goroutine %s frame %d %s", thread, frame, what))
+		if err != nil {
+			return "", err
+		}
+		var lines []string
+		for _, l := range strings.Split(ansi.ReplaceAllString(out, ""), "\n") {
+			l = strings.TrimPrefix(l, "(dlv) ")
+			if l != "" && l != "(dlv)" && !strings.HasPrefix(l, "Type 'help'") && !strings.Contains(l, "history file") {
+				lines = append(lines, l)
+			}
+		}
+		return strings.Join(lines, "\n"), nil
+	}
+	const marker = "--- corectx ---"
+	out, err := debug(ctx, false, core, binary, sysroot,
+		"thread "+thread, fmt.Sprintf("frame %d", frame), `echo `+marker+`\n`, "info "+what)
+	if err != nil {
+		return "", err
+	}
+	_, after, ok := strings.Cut(out, marker+"\n")
+	if !ok {
+		return "", fmt.Errorf("gdb: %s", strings.TrimSpace(out))
+	}
+	return strings.TrimSpace(after), nil
+}
+
+func isGo(binary string) bool {
+	_, err := buildinfo.ReadFile(binary)
+	return err == nil
+}
+
+// debug runs debugger commands on a core in batch mode and returns the combined output.
+func debug(ctx context.Context, goRuntime bool, core, binary, sysroot string, cmds ...string) (string, error) {
 	var cmd *exec.Cmd
-	if c.Runtime == "go" {
-		cmd = exec.Command("dlv", "core", binary, core, "--allow-non-terminal-interactive=true")
-		cmd.Stdin = strings.NewReader("goroutines -t 50\nexit\n")
+	if goRuntime {
+		cmd = exec.CommandContext(ctx, "dlv", "core", binary, core, "--allow-non-terminal-interactive=true")
+		cmd.Stdin = strings.NewReader(strings.Join(cmds, "\n") + "\nexit\n")
 	} else {
 		// auto-load off: never run scripts or libthread_db from the crashed program's files.
 		args := []string{"-batch", "-nx", "-iex", "set auto-load off"}
 		if sysroot != "" {
 			args = append(args, "-iex", "set sysroot "+sysroot, "-iex", "set solib-search-path "+libDirs(sysroot))
 		}
-		args = append(args, "-ex", "set pagination off", "-ex", "set width 0", "-ex", "thread apply all bt", binary, core)
-		cmd = exec.Command("gdb", args...)
+		args = append(args, "-ex", "set pagination off", "-ex", "set width 0")
+		for _, c := range cmds {
+			args = append(args, "-ex", c)
+		}
+		cmd = exec.CommandContext(ctx, "gdb", append(args, binary, core)...)
 	}
+	// dlv replaces the first match of its working directory in every source path with ".".
+	cmd.Dir = filepath.Dir(core)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%s: %w\n%s", cmd.Args[0], err, out.String())
+		return "", fmt.Errorf("%s: %w\n%s", cmd.Args[0], err, out.String())
 	}
-
-	if c.Runtime == "go" {
-		c.Threads = parseDLV(out.String())
-	} else {
-		c.Threads = parseGDB(out.String())
-	}
-	if len(c.Threads) == 0 {
-		return nil, fmt.Errorf("%s returned no stacks:\n%s", cmd.Args[0], out.String())
-	}
-	return c, nil
+	return out.String(), nil
 }
 
 // libDirs lists every folder under sysroot. The loader can name a library by a path that
