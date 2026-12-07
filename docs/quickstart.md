@@ -33,7 +33,7 @@ host. Always run `make demo-down` when you finish.
 3. Install the chart from GitHub Packages. Replace the version with the latest release:
 
    ```sh
-   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.4.0 \
+   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.4.1 \
      -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
    ```
 
