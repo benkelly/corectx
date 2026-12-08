@@ -18,6 +18,9 @@
   real MCP client. Add a case there for each tool change.
 - Tool inputs come from a model. Check every crash ID, thread, and frame before it reaches
   an S3 key, a path, or a debugger command.
+- Text from a target process, such as its name in `/proc/<pid>/comm`, is model input for
+  the agent that reads the card. Clean it before it reaches a card: no control or format
+  characters, and a limit on the number of lines.
 - `make test` runs unit tests. Golden cards are in `internal/analyse/testdata/*.card.md`.
   The inputs are real `gdb` and `dlv` outputs in the same folder.
 - `make e2e` needs Docker and `kernel.core_pattern=core`. It builds the image, crashes the

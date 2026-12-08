@@ -1065,6 +1065,10 @@ L1b decided these points:
   after how many seconds.
 - `get_live` without a namespace, for a user who cannot list across the cluster, says
   to pass the namespace (a note from the review of L1a-3).
+- From the review of L1b: a process name is text from the target, so `ReadProc` replaces
+  its control and format characters with `?`. A card and an error name 20 processes at
+  most, with the chosen one always in. The controller picks the container only after the
+  pod runs, so a request for a starting pod waits.
 
 L1a-3 decided these points:
 

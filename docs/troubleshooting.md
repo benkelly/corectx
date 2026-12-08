@@ -126,3 +126,11 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
   logs a warning at start and lists none.
 - In stdio mode, the server reads your kubeconfig at start. If it cannot reach the API
   server, it stops with the error.
+
+## A stats request fails with "no process in the container"
+
+- The container restarted after the controller built the Job, so the container ID is
+  old. Ask again.
+- `/proc` on the node is mounted with `hidepid`. Then the Job, which runs as user 65534
+  for `stats` without `full`, cannot see other processes. Use `full: true`, which runs as
+  root with two capabilities and needs an approval, or remove `hidepid` on the node.
