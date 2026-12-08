@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help build fmt lint test cover e2e demo demo-mcp demo-ask demo-down dev
+.PHONY: help build fmt lint test cover e2e e2e-kind demo demo-mcp demo-ask demo-down dev
 
 help: ## Show the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -16,10 +16,13 @@ fmt: ## Format the Go and Terraform files
 lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "Run make fmt." >&2; exit 1; }
 	go vet ./...
-	shellcheck scripts/demo scripts/e2e
+	shellcheck scripts/demo scripts/e2e scripts/e2e-kind
 	helm lint deploy/helm/corectx --set s3.endpoint=lint.example:9000
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set mcp.existingSecret=mcp-token | grep -A3 'name: CORECTX_MCP_TOKEN' | grep -q 'name: "mcp-token"'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q CORECTX_MCP_TOKEN
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true | grep -cE '^kind: (CustomResourceDefinition|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding|ClusterRole)$$')" = 5
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -qE 'inspectrequests|ValidatingAdmissionPolicy'
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/agent.yaml | grep -q hostPID
 	terraform fmt -check -recursive deploy/terraform
 	terraform -chdir=deploy/terraform init -backend=false -input=false >/dev/null
 	terraform -chdir=deploy/terraform validate
@@ -35,6 +38,9 @@ cover: ## Write coverage.out and print the total coverage
 e2e: ## Crash the demo programs in Docker and print their cards
 	docker build -t corectx .
 	docker run --rm --ulimit core=-1 corectx /src/scripts/e2e
+
+e2e-kind: ## Check the InspectRequest schema, admission policy, and RBAC in a kind cluster
+	scripts/e2e-kind
 
 demo: ## Create the kind cluster, install the chart, crash two jobs, print the cards
 	scripts/demo

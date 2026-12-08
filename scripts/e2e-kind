@@ -1,0 +1,121 @@
+#!/bin/sh
+# Check the InspectRequest schema, the admission policy, and the RBAC roles in kind.
+# It applies only the live.enabled objects of the chart, never the node agent, so it
+# does not change kernel settings. KEEP=1 keeps the cluster for the next run.
+set -eu
+cd "$(dirname "$0")/.."
+CLUSTER=corectx-e2e
+k() { kubectl --context "kind-$CLUSTER" "$@"; }
+fails=0
+
+# expect allow|deny <name> <command...>: run the command, and compare the result.
+expect() {
+	want=$1 name=$2
+	shift 2
+	if out=$("$@" 2>&1); then got=allow; else got=deny; fi
+	if [ "$got" = "$want" ]; then
+		echo "ok    $name"
+	else
+		echo "FAIL  $name: want $want, got $got: $out"
+		fails=$((fails + 1))
+	fi
+}
+
+# as <user> [group]: kubectl as one user, impersonated.
+as() {
+	user=$1
+	shift
+	case $user in
+	carol) k --as carol --as-group corectx:oncall --as-group system:authenticated "$@" ;;
+	*) k --as "$user" --as-group system:authenticated "$@" ;;
+	esac
+}
+
+# request <user> <name> <requester> [more spec lines]: create a request as user. The
+# spec has pod web-0 and kind ping, unless the extra lines set them.
+request() {
+	extra=${4:-}
+	case $extra in *"pod:"*) ;; *) extra="$extra
+  pod: web-0" ;; esac
+	case $extra in *"kind:"*) ;; *) extra="$extra
+  kind: ping" ;; esac
+	printf 'apiVersion: corectx.dev/v1alpha1\nkind: InspectRequest\nmetadata: {name: %s}\nspec:\n  requester: %s\n%s\n' \
+		"$2" "$3" "$extra" | as "$1" -n demo create -f -
+}
+
+# pod_uid <name> <uid>: the controller's part, done by the cluster admin.
+pod_uid() {
+	k -n demo patch inspectrequest "$1" --subresource=status --type merge -p "{\"status\":{\"podUID\":\"$2\"}}" >/dev/null
+}
+
+# approve <user> <name> <by> <podUID> [breakGlass]
+approve() {
+	as "$1" -n demo patch inspectrequest "$2" --type merge \
+		-p "{\"spec\":{\"approval\":{\"by\":\"$3\",\"podUID\":\"$4\",\"breakGlass\":${5:-false}}}}"
+}
+
+kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --wait 120s
+[ "${KEEP:-}" = 1 ] || trap 'kind delete cluster --name "$CLUSTER"' EXIT
+
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 \
+	--set live.enabled=true --show-only templates/live.yaml | k apply -f -
+k wait --for condition=established crd/inspectrequests.corectx.dev --timeout=60s
+k create namespace demo --dry-run=client -o yaml | k apply -f -
+k -n demo delete inspectrequests --all >/dev/null
+k -n demo create rolebinding requesters --clusterrole corectx-requester \
+	--user alice --user carol --user dave --dry-run=client -o yaml | k apply -f -
+k -n demo create rolebinding approvers --clusterrole corectx-approver \
+	--user bob --user dave --group corectx:oncall --dry-run=client -o yaml | k apply -f -
+
+# The API server loads a new policy after a few seconds.
+for _ in $(seq 30); do
+	if ! request alice policy-probe bob >/dev/null 2>&1; then break; fi
+	k -n demo delete inspectrequest policy-probe >/dev/null
+	sleep 2
+done
+
+echo "== policy"
+expect allow "1 a user creates a request for itself" request alice r1 alice
+expect deny "2 a user creates a request for another user" request alice r2 bob
+expect deny "3 a request is created with an approval" request alice r3 alice "  approval: {by: bob, podUID: u1}"
+request dave r4 dave >/dev/null && pod_uid r4 u4
+expect deny "4 an approver approves its own request" approve dave r4 dave u4
+expect deny "5 break-glass outside corectx:oncall" approve dave r4 dave u4 true
+pod_uid r1 u1
+expect deny "6 approval.by is not the caller" approve bob r1 carol u1
+expect allow "7 another person approves" approve bob r1 bob u1
+request carol r8 carol >/dev/null && pod_uid r8 u8
+expect allow "8 break-glass in corectx:oncall" approve carol r8 carol u8 true
+expect deny "an approval cannot change" approve bob r1 bob u9
+request alice r10 alice >/dev/null && pod_uid r10 u10
+expect deny "an approval with the wrong pod UID" approve bob r10 bob other-uid
+expect deny "break-glass when the approver is another person" approve bob r10 bob u10 true
+expect deny "an approval cannot change other fields" as bob -n demo patch inspectrequest r10 --type merge \
+	-p '{"spec":{"pod":"db-0","approval":{"by":"bob","podUID":"u10","breakGlass":false}}}'
+expect deny "a user writes status" as alice -n demo patch inspectrequest r10 --subresource=status --type merge -p '{"status":{"phase":"Done"}}'
+expect deny "an approver writes status" as bob -n demo patch inspectrequest r10 --subresource=status --type merge -p '{"status":{"phase":"Done"}}'
+expect deny "a user deletes a request" as alice -n demo delete inspectrequest r10
+expect deny "an approver deletes a request" as bob -n demo delete inspectrequest r10
+
+echo "== schema"
+reason500=$(printf '%500s' '' | tr ' ' x)
+expect allow "a valid profile request" request alice s0 alice "  kind: profile
+  seconds: 10
+  container: app
+  process: java
+  reason: $reason500"
+expect deny "a bad kind" request alice s1 alice "  kind: shell"
+expect deny "seconds for a kind without a length" request alice s2 alice "  kind: stacks
+  seconds: 5"
+expect deny "seconds over the range" request alice s3 alice "  kind: profile
+  seconds: 1000"
+expect deny "a pod name with a space" request alice s4 alice "  pod: web 0"
+expect deny "a container name with a slash" request alice s5 alice "  container: a/b"
+expect deny "a process name with a slash" request alice s6 alice "  process: ../x"
+expect deny "a reason over 500 characters" request alice s7 alice "  reason: ${reason500}x"
+
+[ "$fails" = 0 ] || {
+	echo "$fails checks failed" >&2
+	exit 1
+}
+echo "all checks passed"
