@@ -148,6 +148,9 @@ To use the server in the cluster over HTTP instead:
 | `@corectx:corectx://crash/<id>/card` | adds the card of one crash to your message. Since 0.7.0, the resource list names the 20 newest |
 
 Claude can read the card of an older crash too, as the resource `corectx://crash/<id>/card`.
+The server sends no notice when a new crash arrives. A client shows the new card the next
+time it asks for the resource list. A crash without a card, for example after a failed
+analysis, is not in the resource list. `list_crashes` shows it as "no card".
 
 To skip the permission prompt for each tool, add `"mcp__corectx"` to `permissions.allow`
 in `.claude/settings.json`. All six tools are read-only.

@@ -620,6 +620,13 @@ Decisions:
 - The server reads the store on each list request. It keeps no list in memory, so a
   new crash shows without a restart.
 - The template stays, so an agent can still read an older card by ID.
+- A crash without a card is not in the list, because each listed URI must be readable.
+  `list_crashes` still shows it as "no card".
+- The process name in the CRASH line comes from the crashed program. Titles and
+  `list_crashes` lines replace control characters with spaces, and a title has 120
+  characters at most.
+- The server reads 8 crashes at a time. It sends no `list_changed` notice, so a client
+  sees a new crash the next time it asks for the list.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
