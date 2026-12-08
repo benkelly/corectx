@@ -115,6 +115,8 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
 - `live.maxPause ... is more than half the liveness budget`: a stop of that length could
   fail the liveness probe, and the kubelet would restart the container. Lower
   `live.maxPause`, or ask the owner of the workload for a longer liveness budget.
+- `the container is still starting`: its startup probe has not passed, so its liveness
+  probe is off. Ask again when the container is ready.
 - `the pod had a stopping inspection less than 60s ago`: wait for the time in the
   message. Each pod has a cooldown of 60 s after a stack or core snapshot.
 - `waiting: one stopping inspection on each node at a time`: another stack or core

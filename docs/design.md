@@ -1259,6 +1259,15 @@ L2-2 decided these points:
   can count them on each node.
 - The tests let the controller run `stacks` for themselves. L2-3 adds the Job, and the
   kind becomes available then.
+- From the review of L2-2: a stopping kind gets `Refused` while the chosen container is
+  still starting (`started: false`). The liveness probe is off until the startup probe
+  passes, so the budget does not show how close a restart is.
+- A request that waited for a stopping Job on the same pod gets `Refused` by the
+  cooldown when that Job ends. The message says when to try again, so it stays so.
+- `core` gets the rule of `live.maxPause` today, because it stops the process. L3
+  replaces it with the estimate from the memory size, as "Pause limits" says.
+- The controller rule helps only if the Job keeps the limit. L2-3 passes `live.maxPause`
+  to the Job, and the Job stops the debugger at that time.
 
 L2-1 decided these points:
 
