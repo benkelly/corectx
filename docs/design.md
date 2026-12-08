@@ -707,6 +707,7 @@ corectx assumes these, and the operator owns them:
 | Approval channel | It gives an object to approve | Slack, PagerDuty, a ticket system, or `kubectl` |
 | Audit log | It writes its own full log event | The Kubernetes audit log: on or off, and where it goes |
 | Cluster policy | It needs Jobs with `hostPID` and a few capabilities, in one namespace | Pod Security levels, and if such Jobs are allowed at all |
+| The file system of the target | The copy of the mapped files needs the device and inode of `fstat` to equal `/proc/<pid>/maps`. Else it skips the file, and the card names the reason | On some file systems, such as btrfs, the two devices differ, so the copy skips every file. The stack then has no function names |
 | The admission policy | Before each Job, it checks that the policy has validations and `failurePolicy: Fail`, and that the binding denies and leaves out no request. It refuses an owner reference, a finalizer, and a self-approval without `breakGlass` itself | Who can edit the policy. A person who can edit the policy, for example its expressions, can pass it |
 | Number of requests | Its MCP server keeps at most `live.maxOpenRequests` open in each namespace | A `ResourceQuota` on `count/inspectrequests.corectx.dev` for all other clients |
 
@@ -1235,6 +1236,33 @@ shows the pause time.
 | 14 | The copy skips a file whose device and inode differ from `/proc/<pid>/maps`, a file that is not regular, and a `(deleted)` mapping, and the card names each one. This holds on overlayfs in kind | `TestCopyMappedFileChecksInode` |
 
 Docs: the quickstart section, and the tool table in section 5.
+
+L2 is three PRs:
+
+| PR | Result | Criteria |
+| --- | --- | --- |
+| L2-1 | the safe copy of the mapped files, with `openat2` and the inode check | 14 |
+| L2-2 | the pause rules of the controller: the liveness budget, the cooldown, one stopping request for each node | 7, 8, 9 |
+| L2-3 | the snapshot Job and the tool: gdb and dlv, the time limit, the PID check, the card, `get_thread` | 1 to 6, 10 to 13 |
+
+L2-1 decided these points:
+
+- `ParseMaps` returns each file of `/proc/<pid>/maps` once. A path can hold spaces, so it
+  is the rest of the line after the inode.
+- `CopyMapped` puts each copy at its path in the container, inside the output folder,
+  for any path in `maps`. The card of L2-3 names each skipped file and the reason.
+- `corectx inspect copy <pid> <dir>` runs the copy. `make e2e-kind` runs it on `spin` with
+  the capabilities of `stacks`: on overlayfs it copied the executable and libc, and
+  skipped nothing. perf then named `hot_inner` with the copy as its symbol folder.
+- The test for the copy runs on Linux only: in CI, and on macOS in Docker as user
+  `nobody`, so that root does not hide a missing permission.
+- From the review of L2-1: the copy takes only files with an executable mapping, so a
+  mapped database or key file never reaches S3. It has limits for one file (1 GiB), for
+  all files (2 GiB), and for the number of files (512). It opens each file with `O_PATH`
+  first, and opens only the checked regular file for reading.
+- For L2-3: the paths and the skip reasons are text from the target, so the card cleans
+  them like process names. The snapshot Job gets an `emptyDir` with a `sizeLimit` and an
+  `ephemeral-storage` limit, as a second line after the limits of the copy.
 
 ### L3: core snapshot
 
