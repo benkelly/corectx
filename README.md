@@ -84,7 +84,8 @@ debugger and redact the values.
 > `kubectl port-forward`. The token is shared, so it gives no identity for each user.
 
 The server also has two prompts, `explain_crash` and `triage_crashes`, and two resources:
-the crash list at `corectx://crashes` and each card at `corectx://crash/<id>/card`.
+the crash list at `corectx://crashes` and each card at `corectx://crash/<id>/card`. The
+resource list names the cards of the 20 newest crashes.
 
 An agent connects in one of two ways:
 

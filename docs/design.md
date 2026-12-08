@@ -311,7 +311,7 @@ command `/mcp__corectx__<name>` and a resource as an `@` mention.
 | prompt | `explain_crash` | `id` (optional) | steps to find the root cause of one crash |
 | prompt | `triage_crashes` | `namespace` (optional) | steps to group the recent crashes |
 | resource | `corectx://crashes` | none | the 20 newest crashes |
-| resource | `corectx://crash/{id}/card` | `id` | the crash card |
+| resource | `corectx://crash/{id}/card` | `id` | the crash card. `resources/list` names the 20 newest (M3.5 S3) |
 
 Prompt arguments and resource URIs get the same checks as tool inputs. Each tool has a
 title and the hints read-only, idempotent, and closed world.
@@ -620,6 +620,14 @@ Decisions:
 - The server reads the store on each list request. It keeps no list in memory, so a
   new crash shows without a restart.
 - The template stays, so an agent can still read an older card by ID.
+- A crash without a card is not in the list, because each listed URI must be readable.
+  `list_crashes` still shows it as "no card".
+- The process name in the CRASH line comes from the crashed program. Titles and
+  `list_crashes` lines replace control and format characters with spaces, and a title
+  has 120 characters at most.
+- `list_crashes` returns 100 crashes at most, because a model sets `limit`.
+- The server reads 8 crashes at a time. It sends no `list_changed` notice, so a client
+  sees a new crash the next time it asks for the list.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |

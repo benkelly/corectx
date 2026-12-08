@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -73,7 +74,7 @@ func New(store Store, cache string) *mcp.Server {
 
 type listArgs struct {
 	Namespace string `json:"namespace,omitempty" jsonschema:"only crashes from this Kubernetes namespace"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"maximum number of crashes, default 20"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"maximum number of crashes, default 20, at most 100"`
 }
 
 type idArgs struct {
@@ -115,48 +116,95 @@ func (h *handlers) listCrashes(ctx context.Context, _ *mcp.CallToolRequest, a li
 	return text(out), nil, nil
 }
 
-// list returns one line for each crash, newest first.
-func (h *handlers) list(ctx context.Context, namespace string, limit int) (string, error) {
+type entry struct {
+	id, time, namespace, pod, line string
+	card                           bool
+}
+
+// entries returns the newest crashes, newest first. It skips folders with a bad crash ID.
+// It reads 8 crashes at a time, so that a slow store does not slow each request 40 times.
+func (h *handlers) entries(ctx context.Context, namespace string, limit int) ([]entry, error) {
 	if limit <= 0 {
 		limit = 20
 	}
+	limit = min(limit, 100) // limit comes from a model
 	ids, err := h.store.IDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return checkID(id) != nil })
+	slices.Sort(ids)
+	slices.Reverse(ids)
+	var es []entry
+	for len(ids) > 0 && len(es) < limit {
+		chunk := ids[:min(len(ids), 8, limit-len(es))]
+		ids = ids[len(chunk):]
+		got := make([]entry, len(chunk))
+		var wg sync.WaitGroup
+		for i, id := range chunk {
+			wg.Go(func() { got[i] = h.entry(ctx, id) })
+		}
+		wg.Wait()
+		for _, e := range got {
+			if namespace == "" || e.namespace == namespace {
+				es = append(es, e)
+			}
+		}
+	}
+	return es, nil
+}
+
+// entry reads the meta data and the CRASH line of one crash. The process name in the
+// CRASH line comes from the crashed program, so clean removes control characters.
+func (h *handlers) entry(ctx context.Context, id string) entry {
+	var m struct {
+		Time      string `json:"time"`
+		Namespace string `json:"namespace"`
+		Pod       string `json:"pod"`
+	}
+	if raw, err := h.store.Get(ctx, id, "meta.json"); err == nil {
+		json.Unmarshal(raw, &m)
+	}
+	e := entry{id: id, time: clean(m.Time, 64), namespace: clean(m.Namespace, 64), pod: clean(m.Pod, 64), line: "no card"}
+	if card, err := h.store.Get(ctx, id, "card.md"); err == nil {
+		e.card = true
+		for l := range strings.Lines(string(card)) {
+			if rest, ok := strings.CutPrefix(l, "CRASH"); ok {
+				e.line = clean(strings.TrimSpace(rest), 80)
+				break
+			}
+		}
+	}
+	return e
+}
+
+// clean replaces control and format characters, such as a right-to-left override, with
+// spaces, and cuts s to at most n runes.
+func clean(s string, n int) string {
+	r := []rune(strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
+			return ' '
+		}
+		return c
+	}, s))
+	if len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return string(r)
+}
+
+// list returns one line for each crash, newest first.
+func (h *handlers) list(ctx context.Context, namespace string, limit int) (string, error) {
+	es, err := h.entries(ctx, namespace, limit)
 	if err != nil {
 		return "", err
 	}
-	slices.Sort(ids)
-	slices.Reverse(ids)
-	var b strings.Builder
-	n := 0
-	for _, id := range ids {
-		if n == limit {
-			break
-		}
-		var m struct {
-			Time      string `json:"time"`
-			Namespace string `json:"namespace"`
-			Pod       string `json:"pod"`
-		}
-		if raw, err := h.store.Get(ctx, id, "meta.json"); err == nil {
-			json.Unmarshal(raw, &m)
-		}
-		if namespace != "" && m.Namespace != namespace {
-			continue
-		}
-		line := "no card"
-		if card, err := h.store.Get(ctx, id, "card.md"); err == nil {
-			for l := range strings.Lines(string(card)) {
-				if rest, ok := strings.CutPrefix(l, "CRASH"); ok {
-					line = strings.TrimSpace(rest)
-					break
-				}
-			}
-		}
-		fmt.Fprintf(&b, "%s  %s  %s/%s  %s\n", id, m.Time, m.Namespace, m.Pod, line)
-		n++
-	}
-	if n == 0 {
+	if len(es) == 0 {
 		return "No crashes found.", nil
+	}
+	var b strings.Builder
+	for _, e := range es {
+		fmt.Fprintf(&b, "%s  %s  %s/%s  %s\n", e.id, e.time, e.namespace, e.pod, e.line)
 	}
 	return b.String(), nil
 }
