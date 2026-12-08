@@ -50,3 +50,8 @@ type Request struct {
 	Spec              Spec   `json:"spec"`
 	Status            Status `json:"status,omitempty"`
 }
+
+// ParseAutoApprove reads CORECTX_LIVE_AUTO_APPROVE.
+func ParseAutoApprove(value string, set bool) ([]string, error) {
+	return nil, nil
+}

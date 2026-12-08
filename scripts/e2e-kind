@@ -184,7 +184,21 @@ for target in spin serve; do
 		k -n demo run "$target" --image corectx-crashers:e2e --image-pull-policy Never \
 			--annotations corectx.dev/inspect=true --command -- "$target" >/dev/null
 done
-k -n demo wait --for condition=ready pod/spin pod/serve --timeout=120s >/dev/null
+# hardened runs as root with every capability dropped, and has a secret in its environment.
+k apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: hardened, namespace: demo, annotations: {corectx.dev/inspect: "true"}}
+spec:
+  containers:
+    - name: app
+      image: corectx-crashers:e2e
+      imagePullPolicy: Never
+      command: [sh, -c, 'cp /usr/local/bin/spin /tmp/hardened && exec /tmp/hardened']
+      env: [{name: SECRET, value: hunter2}]
+      securityContext: {runAsUser: 0, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+EOF
+k -n demo wait --for condition=ready pod/spin pod/serve pod/hardened --timeout=120s >/dev/null
 k -n corectx rollout status deploy/corectx-controller --timeout=120s >/dev/null
 
 # phase <name>: wait up to 90 s for a final phase, then print the phase and the message.
@@ -215,10 +229,13 @@ expect allow "a finished request keeps status.finishedAt" sh -c \
 expect allow "the target still runs, with no restart" running spin
 
 echo "== capabilities"
-# probe <name> <capabilities> <script>: run the script in a pod on the node, with hostPID,
-# RuntimeDefault seccomp, and only these capabilities, as the controller builds a Job.
-# The script can call pid <comm> to find a target process.
+# probe <name> <capabilities> <script> [uid]: run the script in a pod on the node, with
+# hostPID, RuntimeDefault seccomp, and only these capabilities, as the controller builds a
+# Job. With a uid, the pod runs as that user and group. The script can call pid <comm> to
+# find a target process.
 probe() {
+	user=""
+	[ -z "${4:-}" ] || user="runAsUser: $4, runAsGroup: $4, runAsNonRoot: true, "
 	k -n corectx delete pod "$1" --ignore-not-found --wait >/dev/null
 	# shellcheck disable=SC2016
 	script=$(printf '%s\n%s\n' \
@@ -240,9 +257,7 @@ spec:
       workingDir: /tmp
       env: [{name: HOME, value: /tmp}]
       command: [sh, /probe/script]
-      securityContext:
-        allowPrivilegeEscalation: false
-        capabilities: {drop: [ALL], add: $2}
+      securityContext: {${user}allowPrivilegeEscalation: false, capabilities: {drop: [ALL], add: $2}}
       volumeMounts: [{name: probe, mountPath: /probe}]
   volumes: [{name: probe, configMap: {name: $1}}]
 EOF
@@ -274,7 +289,13 @@ expect allow "perf, C (profile)" probe cap-perf '[DAC_READ_SEARCH, SYS_PTRACE, P
 	'P=$(pid spin); perf record -q -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2 >/dev/null 2>&1 &&
 mkdir -p /tmp/sym/usr/local/bin && cp /proc/$P/exe /tmp/sym/usr/local/bin/spin &&
 echo "$(perf script -i /tmp/p.data --symfs /tmp/sym 2>/dev/null | grep -c hot_inner) samples in hot_inner" | grep -v "^0 "'
-expect allow "the targets still run, with no restart" running spin serve
+# A process can read /proc/<pid>/environ of a process with the same uid and no more
+# capabilities. So uid 0 with no capabilities reads a root target with drop: [ALL].
+# shellcheck disable=SC2016
+environ='P=$(pid hardened); tr "\\0" "\\n" < /proc/$P/environ | grep SECRET='
+expect allow "uid 0, no capabilities, reads the environment of a root target with drop ALL" probe env-root '[]' "$environ"
+expect deny "uid 65534, no capabilities (ping, stats), cannot read it" probe env-nobody '[]' "$environ" 65534
+expect allow "the targets still run, with no restart" running spin serve hardened
 
 [ "$fails" = 0 ] || {
 	echo "$fails checks failed" >&2
