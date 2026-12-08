@@ -276,6 +276,16 @@ ping_mcp() {
 expect allow "ping_pod over MCP returns the card from S3" ping_mcp
 expect allow "the request names the user of the kubeconfig" sh -c \
 	"kubectl --context kind-$CLUSTER -n demo get inspectrequests -o jsonpath='{.items[*].spec.requester}' | grep -qw kubernetes-admin"
+stats_mcp() {
+	ans=$(mcp_call process_stats '{"namespace":"demo","pod":"spin","seconds":3}')
+	echo "$ans" | grep -o 'STATS  [^\\]*'
+	echo "$ans" | grep -o 'CPU      avg [0-9.]*%' | head -1
+	# spin keeps one CPU busy, so the average is near 100 percent.
+	echo "$ans" | grep -qE 'CPU      avg ([5-9][0-9]|1[0-9][0-9])\.[0-9]%'
+}
+expect allow "process_stats over MCP returns the CPU of spin" stats_mcp
+full_waits() { mcp_call process_stats '{"namespace":"demo","pod":"spin","seconds":1,"full":true}' | grep -q "waits for approval"; }
+expect allow "process_stats with full waits for approval" full_waits
 # shellcheck disable=SC2016
 live_ok() { mcp_call list_live '{}' | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}  [^\\]*ping[^\\]*' | head -2; }
 expect allow "list_live lists the ping results" live_ok

@@ -317,3 +317,51 @@ func TestPingPodCreateErrorCut(t *testing.T) {
 		t.Errorf("isError %t, %d characters; want the start of the error, 400 characters at most", isErr, len(got))
 	}
 }
+
+func TestProcessStats(t *testing.T) {
+	cs, dyn := liveEnv(t, t.TempDir(), &Live{Requester: "alice", MaxOpen: 20, Wait: 50 * time.Millisecond, Poll: 10 * time.Millisecond})
+	for _, seconds := range []int{-1, 31, 60} {
+		got, isErr := call(t, cs, "process_stats", map[string]any{"namespace": "shop", "pod": "web-0", "seconds": seconds})
+		if !isErr || !strings.Contains(got, "1 to 30") {
+			t.Errorf("seconds %d: isError %t, %q; want an error that names 1 to 30", seconds, isErr, got)
+		}
+	}
+	if n := len(requests(t, dyn, "shop")); n != 0 {
+		t.Fatalf("%d requests after bad input, want 0", n)
+	}
+	got, isErr := call(t, cs, "process_stats", map[string]any{"namespace": "shop", "pod": "web-0", "container": "app", "process": "java", "full": true})
+	rs := requests(t, dyn, "shop")
+	if isErr || len(rs) != 1 {
+		t.Fatalf("isError %t, %d requests:\n%s", isErr, len(rs), got)
+	}
+	if s := rs[0].Spec; s.Kind != "stats" || s.Seconds != 10 || !s.Full || s.Container != "app" || s.Process != "java" || s.Requester != "alice" {
+		t.Errorf("request spec %+v; want stats for 10 s, full, app, java", s)
+	}
+	if !strings.HasPrefix(rs[0].Name, "stats-") {
+		t.Errorf("request name %q, want stats-...", rs[0].Name)
+	}
+}
+
+func TestLiveToolWrongKind(t *testing.T) {
+	root := t.TempDir()
+	statsID, pingID := "1796731200-"+liveUID, "1796731100-"+liveUID
+	writeLive(t, root, statsID, "stats", "java 50.0% CPU")
+	writeLive(t, root, pingID, "ping", "node n1, 46 processes")
+	cs, _ := liveEnv(t, root, nil)
+	for _, tt := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"get_thread", map[string]any{"id": statsID, "thread": "1"}, "a stats result has no stacks"},
+		{"get_frame", map[string]any{"id": statsID, "thread": "1", "frame": 0}, "a stats result has no stacks"},
+		{"get_locals", map[string]any{"id": statsID, "thread": "1", "frame": 0}, "a stats result has no stacks"},
+		{"get_thread", map[string]any{"id": pingID, "thread": "1"}, "a ping result has no stacks"},
+		{"compare_crashes", map[string]any{"a": statsID, "b": "1796653023-10255"}, "a stats result has no stacks"},
+	} {
+		got, isErr := call(t, cs, tt.tool, tt.args)
+		if !isErr || !strings.Contains(got, tt.want) {
+			t.Errorf("%s %v: isError %t, %q; want %q", tt.tool, tt.args, isErr, got, tt.want)
+		}
+	}
+}
