@@ -112,8 +112,9 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
 - `waiting: limit of ...`: other inspection Jobs run. The request starts when one ends, or
   it expires after `live.requestTTL`.
 - `pod is not opted in`: the pod needs the annotation `corectx.dev/inspect: "true"`.
-- `the admission policy ... is missing`, or `does not deny`: install the chart again with
-  `live.enabled`. The controller starts no Job without the policy.
+- `the admission policy ...` is missing, has no validations, does not deny, or has
+  `matchResources`: install the chart again with `live.enabled`. The controller starts no
+  Job without the policy.
 - No status at all: the controller does not run. Read its log with
   `kubectl -n corectx logs deploy/corectx-controller`. If the Job pods do not start, the
   release namespace needs the Pod Security level `privileged`.

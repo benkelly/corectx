@@ -707,6 +707,7 @@ corectx assumes these, and the operator owns them:
 | Approval channel | It gives an object to approve | Slack, PagerDuty, a ticket system, or `kubectl` |
 | Audit log | It writes its own full log event | The Kubernetes audit log: on or off, and where it goes |
 | Cluster policy | It needs Jobs with `hostPID` and a few capabilities, in one namespace | Pod Security levels, and if such Jobs are allowed at all |
+| The admission policy | Before each Job, it checks that the policy has validations and `failurePolicy: Fail`, and that the binding denies and leaves out no request. It refuses an owner reference, a finalizer, and a self-approval without `breakGlass` itself | Who can edit the policy. A person who can edit the policy, for example its expressions, can pass it |
 | Number of requests | Its MCP server keeps at most `live.maxOpenRequests` open in each namespace | A `ResourceQuota` on `count/inspectrequests.corectx.dev` for all other clients |
 
 The first assumption matters most. An AI agent often has a shell with the user's
@@ -1058,8 +1059,21 @@ L1a-2 decided these points:
 - The `ping` Job writes "node <name>, <n> processes" to its termination message, and the
   controller copies it to `status.message`. Writing results to `live/<id>/` in S3 moves
   to L1a-3, with `get_live`, which reads them.
-- `live.autoApprove` counts only for kinds with no capabilities. A kind that needs
-  capabilities always needs an approval, even if an operator lists it.
+- `live.autoApprove` lists only `ping` and `stats`. Another name stops the controller at
+  start. An empty list turns auto-approval off. `stats` with `full: true` needs
+  capabilities, so it always needs an approval.
+- Kinds with no capabilities run as user and group 65534. As root with no capabilities,
+  a Job could read `/proc/<pid>/environ` of each root container on the node that dropped
+  all capabilities. `make e2e-kind` proves both sides.
+- The break-glass Event comes when the Job starts, so the pod owner sees the access when
+  it happens. A failed create is tried again on the next reconcile. A break-glass
+  request that is refused starts no Job, so it gets the log event at `ERROR` but no
+  Event.
+- The controller cuts each status message to 1000 characters, and replaces control
+  characters. A Job message can have 4096 bytes.
+- The node label of a Job holds a hash of the node name, because a label value can have
+  63 characters and a node name 253.
+- No watch sees a pod start, so a request that waits for its pod wakes after 10 s.
 - The controller refuses a kind that this version cannot run yet, after the approval.
 - The Job name comes from the UID of the request, so a controller restart finds the Job
   and does not start a second one.

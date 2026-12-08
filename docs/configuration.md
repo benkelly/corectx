@@ -27,7 +27,7 @@ from chart values. The Terraform module sets the chart values.
 | `mcp.cacheSizeLimit` | `2Gi` | size limit of the crash download cache |
 | `mcp.resources` | `{}` | MCP server resources |
 | `live.enabled` | `false` | install the `InspectRequest` resource, its admission policy, the roles `corectx-requester` and `corectx-approver`, and the controller. Preview: this version runs only the kind `ping` |
-| `live.autoApprove` | `[ping, stats]` | kinds that run with no approval. A kind that needs capabilities always needs an approval |
+| `live.autoApprove` | `[ping, stats]` | kinds that run with no approval: `ping`, `stats`, or both. `[]` means every request needs an approval. Another name stops the controller at start |
 | `live.requestTTL` | `15m` | a request expires this long after its creation |
 | `live.keepRequests` | `24h` | the controller deletes a finished request after this time |
 | `live.maxJobsPerNode` | `2` | running inspection Jobs on one node |
@@ -67,8 +67,10 @@ every other pod. It runs each inspection as a Job in the release namespace, with
 kubectl label namespace corectx pod-security.kubernetes.io/enforce=privileged
 ```
 
-The controller starts no Job if the admission policy or its binding is missing, or if the
-binding does not deny. The request then gets `Refused`, with the reason.
+The controller starts no Job if the admission policy or its binding is missing, if the
+policy has no validations, or if the binding does not deny or has `matchResources`. The
+request then gets `Refused`, with the reason. Jobs of `ping` and `stats` run as user
+65534. Jobs of the other kinds run as root with only the capabilities of their kind.
 
 If you set `live.enabled` to `false`, or uninstall the chart, Helm deletes the resource
 type. Kubernetes then deletes every `InspectRequest` object in the cluster. You lose the
@@ -137,7 +139,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_MCP_ADDR` | mcp | `:8080` | listen address |
 | `POD_NAMESPACE` | controller | none (required) | namespace of the inspection Jobs. The chart sets it |
 | `CORECTX_LIVE_IMAGE` | controller | none (required) | image of the inspection Jobs. The chart sets the corectx image |
-| `CORECTX_LIVE_AUTO_APPROVE` | controller | `ping,stats` | `live.autoApprove` |
+| `CORECTX_LIVE_AUTO_APPROVE` | controller | `ping,stats` | `live.autoApprove`. Set but empty means none |
 | `CORECTX_LIVE_REQUEST_TTL` | controller | `15m` | `live.requestTTL` |
 | `CORECTX_LIVE_KEEP_REQUESTS` | controller | `24h` | `live.keepRequests` |
 | `CORECTX_LIVE_MAX_JOBS_PER_NODE` | controller | `2` | `live.maxJobsPerNode` |
