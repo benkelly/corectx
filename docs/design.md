@@ -1045,6 +1045,19 @@ L1a builds the whole path with the kind `ping`. The Job answers with its node na
 the number of processes that it can see. This tests the object, the policy, the
 controller, and the Job before any tool reads a target process.
 
+L1a is three PRs:
+
+| PR | Result | Criteria |
+| --- | --- | --- |
+| L1a-1 | the custom resource, the admission policy, the two roles, and the chart value `live.enabled` | 1, 2, 23 |
+| L1a-2 | the controller and the `ping` Job, with client-go | 3 to 13, 17 |
+| L1a-3 | the live MCP tools | 14 to 16, 18 to 22, 24 |
+
+L1a-1 decided the schema: `seconds` is only for `stats` and `profile`, from 1 to 60, and
+`full` is only for `stats`. `make e2e-kind` uses its own cluster, `corectx-e2e`, and applies
+only `templates/live.yaml`, so it never changes kernel settings. Criterion 23 checks the
+node agent in L1a-1. It checks the controller in L1a-2.
+
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
 | 1 | The admission policy and RBAC give the eight results of the kind check, and refuse: a change to an approval, an approval with the wrong pod UID, a user write to `status`, and a user delete | `make e2e-kind`: `policy` |

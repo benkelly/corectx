@@ -73,6 +73,12 @@ variable "mcp_existing_secret" {
   default     = ""
 }
 
+variable "live_enabled" {
+  description = "Install the InspectRequest resource, its admission policy, and the requester and approver roles."
+  type        = bool
+  default     = false
+}
+
 variable "kernel_dir" {
   description = "Node folder as the host kernel sees it. Empty on normal nodes."
   type        = string
