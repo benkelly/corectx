@@ -18,7 +18,7 @@ rules:
     verbs: [get, list, watch, delete]
   - apiGroups: [corectx.dev]
     resources: [inspectrequests/status]
-    verbs: [update, patch]
+    verbs: [update]
   # The annotation, the UID, the node, and the probes of each target pod.
   - apiGroups: [""]
     resources: [pods]
@@ -46,7 +46,8 @@ subjects:
     name: {{ .Release.Name }}-controller
     namespace: {{ .Release.Namespace }}
 ---
-# Jobs only in this namespace, and the pods of those Jobs for their result.
+# Jobs only in this namespace, and the pods of those Jobs for their result. The TTL of each
+# Job deletes it.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -55,7 +56,7 @@ metadata:
 rules:
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [create, get, list, watch, delete]
+    verbs: [create, get, list, watch]
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]

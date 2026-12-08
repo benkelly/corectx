@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -107,6 +106,14 @@ func main() {
 
 // runController reads the configuration from CORECTX_LIVE_* and runs the controller.
 func runController(ctx context.Context, events *slog.Logger) {
+	autoApprove, err := live.ParseAutoApprove(os.LookupEnv("CORECTX_LIVE_AUTO_APPROVE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	namespace, image := os.Getenv("POD_NAMESPACE"), os.Getenv("CORECTX_LIVE_IMAGE")
+	if namespace == "" || image == "" {
+		log.Fatal("POD_NAMESPACE and CORECTX_LIVE_IMAGE must be set")
+	}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		log.Fatal(err)
@@ -120,16 +127,13 @@ func runController(ctx context.Context, events *slog.Logger) {
 		log.Fatal(err)
 	}
 	c := &live.Controller{Kube: kube, Dyn: dyn, Events: events, Now: time.Now,
-		Namespace:         os.Getenv("POD_NAMESPACE"),
-		Image:             os.Getenv("CORECTX_LIVE_IMAGE"),
-		AutoApprove:       strings.Split(envOr("CORECTX_LIVE_AUTO_APPROVE", "ping,stats"), ","),
+		Namespace:         namespace,
+		Image:             image,
+		AutoApprove:       autoApprove,
 		RequestTTL:        envDuration("CORECTX_LIVE_REQUEST_TTL", 15*time.Minute),
 		KeepRequests:      envDuration("CORECTX_LIVE_KEEP_REQUESTS", 24*time.Hour),
 		MaxJobsPerNode:    envInt("CORECTX_LIVE_MAX_JOBS_PER_NODE", 2),
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
-	}
-	if c.Namespace == "" || c.Image == "" {
-		log.Fatal("POD_NAMESPACE and CORECTX_LIVE_IMAGE must be set")
 	}
 	log.Printf("live controller: Jobs in namespace %s with image %s", c.Namespace, c.Image)
 	if err := c.Run(ctx); err != nil && ctx.Err() == nil {

@@ -1,6 +1,8 @@
 package live
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -20,6 +22,23 @@ var (
 	processName   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._+-]*$`)
 	kinds         = []string{"ping", "stats", "stacks", "core", "profile"}
 )
+
+// check refuses what the admission policy refuses and the controller can see itself. The
+// policy may have been missing when the request was admitted.
+func (r *Request) check() error {
+	if err := r.Spec.validate(); err != nil {
+		return err
+	}
+	switch a := r.Spec.Approval; {
+	case len(r.OwnerReferences) > 0:
+		return errors.New("a request cannot have an owner reference")
+	case len(r.Finalizers) > 0:
+		return errors.New("a request cannot have a finalizer")
+	case a != nil && a.By == r.Spec.Requester && !a.BreakGlass:
+		return errors.New("the requester approved the request without breakGlass")
+	}
+	return nil
+}
 
 func (s Spec) validate() error {
 	switch {
@@ -74,12 +93,19 @@ func deadline(s Spec) int64 {
 func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 	no, yes := false, true
 	zero, ttl, dl := int32(0), int32(3600), deadline(r.Spec)
+	podSec := &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+	if len(capabilities(r.Spec)) == 0 {
+		// As root with no capabilities, a Job could still read /proc/<pid>/environ of each
+		// root container on the node that dropped all capabilities.
+		nobody := int64(65534)
+		podSec.RunAsNonRoot, podSec.RunAsUser, podSec.RunAsGroup = &yes, &nobody, &nobody
+	}
 	labels := map[string]string{
 		"app.kubernetes.io/name":      "corectx",
 		"app.kubernetes.io/component": "inspect",
 		labelRequest:                  string(r.UID),
 		labelPod:                      string(pod.UID),
-		labelNode:                     pod.Spec.NodeName,
+		labelNode:                     nodeKey(pod.Spec.NodeName),
 	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "corectx-inspect-" + string(r.UID), Namespace: c.Namespace, Labels: labels,
@@ -96,7 +122,7 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 					RestartPolicy:                corev1.RestartPolicyNever,
 					AutomountServiceAccountToken: &no,
 					EnableServiceLinks:           &no,
-					SecurityContext:              &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
+					SecurityContext:              podSec,
 					Tolerations:                  []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
 					Containers: []corev1.Container{{
 						Name:  "inspect",
@@ -118,4 +144,11 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 			},
 		},
 	}
+}
+
+// nodeKey is the label value for a node. A node name can have 253 characters, and a label
+// value 63, so the label holds a hash of the name.
+func nodeKey(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:16])
 }

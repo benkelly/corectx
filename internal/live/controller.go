@@ -8,7 +8,9 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -102,9 +104,12 @@ func cmpString(a, b string) int {
 // one acts on one request. jobs holds the inspection Jobs, and grows when one is created.
 func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (time.Duration, error) {
 	now := c.Now()
+	if r.DeletionTimestamp != nil {
+		return 0, nil
+	}
 	switch r.Status.Phase {
 	case Done, Failed, Refused:
-		end := now
+		end := r.CreationTimestamp.Time
 		if r.Status.FinishedAt != nil {
 			end = r.Status.FinishedAt.Time
 		}
@@ -124,7 +129,7 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 	if left <= 0 {
 		return 0, c.finish(ctx, r, Refused, "the request expired after "+c.RequestTTL.String())
 	}
-	if err := r.Spec.validate(); err != nil {
+	if err := r.check(); err != nil {
 		return 0, c.finish(ctx, r, Refused, "bad request: "+err.Error())
 	}
 	pod, err := c.Kube.CoreV1().Pods(r.Namespace).Get(ctx, r.Spec.Pod, metav1.GetOptions{})
@@ -150,7 +155,7 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 		return left, c.pending(ctx, r, fmt.Sprintf("waiting for approval: a person with the approver role must approve request %s in namespace %s", r.Name, r.Namespace))
 	}
 	if j := jobFor(*jobs, r); j != nil {
-		return 0, c.setStatus(ctx, r, func(s *Status) { s.Phase, s.JobName = Running, j.Name })
+		return 0, c.started(ctx, r, j)
 	}
 	if err := c.policyActive(ctx); err != nil {
 		return 0, c.finish(ctx, r, Refused, err.Error())
@@ -159,7 +164,8 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 		return 0, c.finish(ctx, r, Refused, "kind "+r.Spec.Kind+" is not available in this version")
 	}
 	if pod.Spec.NodeName == "" || pod.Status.Phase != corev1.PodRunning {
-		return left, c.pending(ctx, r, "waiting for the pod to run")
+		// No watch sees the pod start, so wake again soon.
+		return min(left, 10*time.Second), c.pending(ctx, r, "waiting for the pod to run")
 	}
 	if msg := c.overLimit(*jobs, pod); msg != "" {
 		return left, c.pending(ctx, r, "waiting: "+msg)
@@ -172,7 +178,20 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 		return left, err
 	}
 	*jobs = append(*jobs, *j)
-	return 0, c.setStatus(ctx, r, func(s *Status) { s.Phase, s.JobName, s.Message = Running, j.Name, "" })
+	return 0, c.started(ctx, r, j)
+}
+
+// started sets Running. For a break-glass request it first adds an Event to the pod, so
+// that the pod owner sees the access when it happens. A failed Event stops here, and the
+// next reconcile finds the Job and tries again.
+func (c *Controller) started(ctx context.Context, r *Request, j *batchv1.Job) error {
+	if a := r.Spec.Approval; a != nil && a.BreakGlass {
+		msg := fmt.Sprintf("break-glass inspection %s (%s), approved by %s, runs as Job %s", r.Name, r.Spec.Kind, a.By, j.Name)
+		if err := c.podEvent(ctx, r, msg); err != nil {
+			return err
+		}
+	}
+	return c.setStatus(ctx, r, func(s *Status) { s.Phase, s.JobName, s.Message = Running, j.Name, "" })
 }
 
 // needsApproval: a kind that needs capabilities always needs an approval, even if an
@@ -244,7 +263,7 @@ func (c *Controller) overLimit(jobs []batchv1.Job, pod *corev1.Pod) string {
 		if jobs[i].Labels[labelPod] == string(pod.UID) {
 			forPod++
 		}
-		if jobs[i].Labels[labelNode] == pod.Spec.NodeName {
+		if jobs[i].Labels[labelNode] == nodeKey(pod.Spec.NodeName) {
 			onNode++
 		}
 	}
@@ -270,6 +289,9 @@ func (c *Controller) policyActive(ctx context.Context) error {
 	if p.Spec.FailurePolicy != nil && *p.Spec.FailurePolicy != admissionv1.Fail {
 		return fmt.Errorf("the admission policy %s has failurePolicy %s, not Fail", policyName, *p.Spec.FailurePolicy)
 	}
+	if len(p.Spec.Validations) == 0 {
+		return fmt.Errorf("the admission policy %s has no validations", policyName)
+	}
 	b, err := adm.ValidatingAdmissionPolicyBindings().Get(ctx, policyName, metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("the binding of the admission policy %s is missing: %w", policyName, err)
@@ -277,7 +299,20 @@ func (c *Controller) policyActive(ctx context.Context) error {
 	if b.Spec.PolicyName != policyName || !slices.Contains(b.Spec.ValidationActions, admissionv1.Deny) {
 		return fmt.Errorf("the binding of the admission policy %s does not deny", policyName)
 	}
+	if !matchesAll(b.Spec.MatchResources) {
+		return fmt.Errorf("the binding of the admission policy %s has matchResources, so it can leave out requests", policyName)
+	}
 	return nil
+}
+
+// matchesAll is true for no matchResources, or for one with empty selectors and rules, as
+// the API server can fill in.
+func matchesAll(m *admissionv1.MatchResources) bool {
+	empty := func(s *metav1.LabelSelector) bool {
+		return s == nil || (len(s.MatchLabels) == 0 && len(s.MatchExpressions) == 0)
+	}
+	return m == nil || (empty(m.NamespaceSelector) && empty(m.ObjectSelector) &&
+		len(m.ResourceRules) == 0 && len(m.ExcludeResourceRules) == 0)
 }
 
 func (c *Controller) pending(ctx context.Context, r *Request, msg string) error {
@@ -308,10 +343,7 @@ func (c *Controller) finish(ctx context.Context, r *Request, phase, msg string) 
 	}
 	events.Log(ctx, level, "live request", "namespace", r.Namespace, "request", r.Name, "requester", r.Spec.Requester,
 		"approver", approver, "breakGlass", breakGlass, "pod", r.Spec.Pod, "podUID", r.Status.PodUID, "kind", r.Spec.Kind,
-		"reason", r.Spec.Reason, "result", phase, "message", msg)
-	if breakGlass {
-		return c.podEvent(ctx, r, fmt.Sprintf("break-glass inspection %s by %s: %s, %s", r.Name, approver, phase, msg))
-	}
+		"reason", r.Spec.Reason, "result", phase, "message", r.Status.Message)
 	return nil
 }
 
@@ -336,6 +368,7 @@ func (c *Controller) podEvent(ctx context.Context, r *Request, msg string) error
 // concurrent change fails instead of being lost.
 func (c *Controller) setStatus(ctx context.Context, r *Request, change func(*Status)) error {
 	change(&r.Status)
+	r.Status.Message = cleanMessage(r.Status.Message)
 	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(r)
 	if err != nil {
 		return err
@@ -415,4 +448,20 @@ func (c *Controller) wait(ctx context.Context) error {
 	case <-timer:
 	}
 	return nil
+}
+
+// cleanMessage fits a message to the schema: 1000 characters at most, with each control
+// character except a newline replaced by a space. Job messages can have 4096 bytes, and
+// from L1b they hold text from the target.
+func cleanMessage(s string) string {
+	r := []rune(strings.Map(func(c rune) rune {
+		if c != '\n' && (unicode.IsControl(c) || unicode.Is(unicode.Cf, c)) {
+			return ' '
+		}
+		return c
+	}, strings.ToValidUTF8(s, "?")))
+	if len(r) > 1000 {
+		r = append(r[:999], '…')
+	}
+	return string(r)
 }

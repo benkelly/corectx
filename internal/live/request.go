@@ -2,6 +2,9 @@
 package live
 
 import (
+	"fmt"
+	"strings"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -51,7 +54,23 @@ type Request struct {
 	Status            Status `json:"status,omitempty"`
 }
 
-// ParseAutoApprove reads CORECTX_LIVE_AUTO_APPROVE.
+// ParseAutoApprove reads CORECTX_LIVE_AUTO_APPROVE. Not set means ping and stats. Set but
+// empty means no kind runs without an approval. Other kinds need capabilities, so a name
+// other than ping or stats is an error.
 func ParseAutoApprove(value string, set bool) ([]string, error) {
-	return nil, nil
+	if !set {
+		return []string{"ping", "stats"}, nil
+	}
+	var kinds []string
+	for k := range strings.SplitSeq(value, ",") {
+		k = strings.TrimSpace(k)
+		switch k {
+		case "":
+		case "ping", "stats":
+			kinds = append(kinds, k)
+		default:
+			return nil, fmt.Errorf("CORECTX_LIVE_AUTO_APPROVE: %q is not ping or stats. Other kinds always need an approval", k)
+		}
+	}
+	return kinds, nil
 }
