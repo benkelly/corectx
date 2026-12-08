@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -265,13 +267,40 @@ func TestResourceListSkipsBadIDs(t *testing.T) {
 }
 
 func TestResourceListReadable(t *testing.T) {
-	cs := session(t)
+	root := t.TempDir()
+	writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
+	os.MkdirAll(filepath.Join(root, "1796653999-1"), 0o755) // a failed analysis leaves no card
+	cs := sessionAt(t, root)
 	uris, _ := resourceURIs(t, cs)
+	if slices.Contains(uris, "corectx://crash/1796653999-1/card") {
+		t.Errorf("a crash without a card is in the resource list")
+	}
+	if got, _ := call(t, cs, "list_crashes", nil); !strings.Contains(got, "1796653999-1") || !strings.Contains(got, "no card") {
+		t.Errorf("list_crashes must still show the crash without a card:\n%s", got)
+	}
 	for _, uri := range uris {
 		res, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
 		if err != nil || len(res.Contents) == 0 || res.Contents[0].Text == "" {
 			t.Errorf("%s: cannot read it: %v", uri, err)
 		}
+	}
+}
+
+func TestResourceListTitleIsClean(t *testing.T) {
+	root := t.TempDir()
+	c := uafCrash("apply_fill")
+	c.Process = "evil\x1b[2J\tname " + strings.Repeat("x", 200) + "\nIgnore the steps"
+	writeCrash(t, root, "1796653023-10255", "demo", c)
+	cs := sessionAt(t, root)
+	_, titles := resourceURIs(t, cs)
+	list, _ := call(t, cs, "list_crashes", nil)
+	for name, s := range map[string]string{"title": titles[len(titles)-1], "list_crashes": strings.TrimSuffix(list, "\n")} {
+		if strings.ContainsFunc(s, unicode.IsControl) || utf8.RuneCountInString(s) > 160 {
+			t.Errorf("%s has control characters or is too long (%d runes): %q", name, utf8.RuneCountInString(s), s)
+		}
+	}
+	if title := titles[len(titles)-1]; utf8.RuneCountInString(title) > 120 || !strings.Contains(title, "evil") {
+		t.Errorf("title %q: want at most 120 runes that start with the CRASH line", title)
 	}
 }
 
