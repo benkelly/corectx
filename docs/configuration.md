@@ -26,11 +26,37 @@ from chart values. The Terraform module sets the chart values.
 | `mcp.port` | `8080` | MCP server port |
 | `mcp.cacheSizeLimit` | `2Gi` | size limit of the crash download cache |
 | `mcp.resources` | `{}` | MCP server resources |
+| `live.enabled` | `false` | install the `InspectRequest` resource, its admission policy, and the roles `corectx-requester` and `corectx-approver`. Preview: the controller follows in a later release |
 | `extraEnv` | `[]` | more environment variables for both containers |
 
 Leave `agent.kernelDir` empty on normal nodes. Set it only when the kernel sees the node
 folder under another path. kind on Docker Desktop is one such case. Read
 [troubleshooting](troubleshooting.md#the-helper-never-runs).
+
+## Live inspection roles
+
+With `live.enabled`, the chart installs two cluster roles. Bind them in each namespace with
+pods to inspect:
+
+- `corectx-requester` can create, get, list, and watch `InspectRequest` objects.
+- `corectx-approver` can also update them, to approve a request.
+
+Neither role can delete a request or write its status. Neither role can set an owner
+reference or add a finalizer. A user name can have 512 characters at most. An admission
+policy enforces the approval rules: the approver must be another person, and only a
+member of the group `corectx:oncall` can approve their own request, with
+`breakGlass: true`. Give approver rights only to people, never to an identity that an AI
+agent can use.
+
+```sh
+kubectl -n shop create rolebinding corectx-requesters --clusterrole corectx-requester --group dev-team
+kubectl -n shop create rolebinding corectx-approvers --clusterrole corectx-approver --group sre-team
+```
+
+If you set `live.enabled` to `false`, or uninstall the chart, Helm deletes the resource
+type. Kubernetes then deletes every `InspectRequest` object in the cluster. You lose the
+open requests and the finished requests of the last 24 hours. From the release with the
+controller, the lasting record of each inspection is its "live request" log event.
 
 ## Terraform variables
 
@@ -45,6 +71,7 @@ configure the provider. The module needs these variables:
 | `otel_endpoint` | `otel.endpoint` |
 | `kernel_dir` | `agent.kernelDir` |
 | `mcp_existing_secret` | `mcp.existingSecret` |
+| `live_enabled` | `live.enabled` |
 | `extra_values` | any other value, deep-merged |
 
 `release_name`, `namespace`, and `create_namespace` control the release. The outputs give

@@ -1045,9 +1045,35 @@ L1a builds the whole path with the kind `ping`. The Job answers with its node na
 the number of processes that it can see. This tests the object, the policy, the
 controller, and the Job before any tool reads a target process.
 
+L1a is three PRs:
+
+| PR | Result | Criteria |
+| --- | --- | --- |
+| L1a-1 | the custom resource, the admission policy, the two roles, and the chart value `live.enabled` | 1, 2, 23 |
+| L1a-2 | the controller and the `ping` Job, with client-go | 3 to 13, 17, 25 |
+| L1a-3 | the live MCP tools | 14 to 16, 18 to 22, 24 |
+
+L1a-1 decided the schema: `seconds` is only for `stats` and `profile`, from 1 to 60, and
+`full` is only for `stats`. `make e2e-kind` uses its own cluster, `corectx-e2e`, and applies
+only `templates/live.yaml`, so it never changes kernel settings. Criterion 23 checks the
+node agent in L1a-1. It checks the controller in L1a-2.
+
+The review of L1a-1 found two ways around the approval rules. Both are closed in layers:
+
+- The schema holds each rule that needs no user name: a new request has no approval, only
+  `spec.approval` can change, and an approval cannot change. These rules apply when the
+  policy is missing. `make e2e-kind` fails if a field of `spec` is not in the rule.
+- The policy holds the rules that need the user name of the caller. The controller trusts
+  these rules, so it checks before each Job that the policy is active (criterion 25).
+- The policy refuses an owner reference and a finalizer on create. On update, the owner
+  references cannot change and no finalizer can be added. With an owner reference, the
+  garbage collector deletes the request, which clears the cooldown, the single use, and
+  the record. A finalizer can go away, because a foreground delete sets one and the
+  garbage collector removes it with an update.
+
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
-| 1 | The admission policy and RBAC give the eight results of the kind check, and refuse: a change to an approval, an approval with the wrong pod UID, a user write to `status`, and a user delete | `make e2e-kind`: `policy` |
+| 1 | The admission policy and RBAC give the eight results of the kind check, and refuse: a change to an approval, an approval with the wrong pod UID or before `status.podUID` is set, an owner reference, a new finalizer, a user write to `status`, and a user delete | `make e2e-kind`: `policy` |
 | 2 | The API server refuses a bad kind, bad `seconds`, a name with a space or a slash, and a `reason` over 500 characters | `make e2e-kind`: `schema` |
 | 3 | The controller checks the fields again, and refuses a request that the schema did not stop | `TestControllerRevalidates` |
 | 4 | The controller creates no Job for a request without an approval, except for a kind in `live.autoApprove` | `TestControllerWaitsForApproval` |
@@ -1071,6 +1097,7 @@ controller, and the Job before any tool reads a target process.
 | 22 | `list_live` lists live results, newest first | `TestListLive` |
 | 23 | The chart installs the custom resource, the policy, the controller, and the RBAC only with `live.enabled`, and the node agent stays without `hostPID` | `helm template` check in `make lint` |
 | 24 | The quickstart and `scripts/demo` allow the read-only tools by name, not `mcp__corectx` | check in `make lint` |
+| 25 | Before each Job, the controller checks that the admission policy and its binding exist, and that the action of the binding is `Deny`. If not, it sets `Refused` with that reason | `TestControllerRefusesWithoutPolicy` |
 
 Docs: `docs/configuration.md` (the `live.*` values, the annotation, and the two roles),
 a quickstart section "Approve an inspection" with the deny rule for Claude Code, and

@@ -43,5 +43,10 @@ mcp:
   cacheSizeLimit: 2Gi
   resources: {}
 
+live:
+  # Install the InspectRequest resource, its admission policy, and the roles
+  # corectx-requester and corectx-approver. These are cluster-wide objects.
+  enabled: false
+
 # Extra environment variables for both containers, for example OTEL_RESOURCE_ATTRIBUTES.
 extraEnv: []
