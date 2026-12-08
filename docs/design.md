@@ -677,7 +677,7 @@ corectx guarantees these, and tests each one:
 | --- | --- |
 | Model input is checked before use | The schema of the custom resource checks each field. The controller checks again before it builds the Job |
 | Jobs have a limit | One running Job for each pod, and a maximum for each node and for the cluster |
-| Each kind runs with the least privilege | No Job is privileged. Each kind gets only the Linux capabilities that it needs |
+| No Job has more capabilities than its kind needs | No Job is privileged. Each kind gets only the Linux capabilities that it needs. This does not make a Job harmless: see "The controller" |
 | Only the controller writes `status` | The status subresource, and RBAC. The controller also deletes old requests |
 | An approval covers one pod, not one pod name | The approval holds the pod UID. The controller refuses when the UID changed |
 | The HTTP live tools need a token | The MCP server lists them only with a token (M3.5 S2) and `live.enabled` |
@@ -693,6 +693,7 @@ corectx assumes these, and the operator owns them:
 | Approval channel | It gives an object to approve | Slack, PagerDuty, a ticket system, or `kubectl` |
 | Audit log | It writes its own full log event | The Kubernetes audit log: on or off, and where it goes |
 | Cluster policy | It needs Jobs with `hostPID` and a few capabilities, in one namespace | Pod Security levels, and if such Jobs are allowed at all |
+| Number of requests | Its MCP server keeps at most `live.maxOpenRequests` open in each namespace | A `ResourceQuota` on `count/inspectrequests.corectx.dev` for all other clients |
 
 The first assumption matters most. An AI agent often has a shell with the user's
 kubeconfig. If that identity has approver rights, the agent can approve a request
@@ -773,6 +774,12 @@ inspector had `--pid=host`, all capabilities dropped, then only the ones in the 
 | `DAC_READ_SEARCH`, `SYS_PTRACE`, `PERFMON` | yes | yes | yes | yes, 99 of 99 | no |
 
 `map_files` needs `SYS_ADMIN`, which is close to full root. So the Job does not use it.
+A later check on the same overlayfs compared the device and inode from `fstat` of each
+copied file with `/proc/<pid>/maps`: all six files of a C and a Go target matched. The
+same check showed that `dlv attach` works with `DAC_READ_SEARCH` and `SYS_PTRACE`, and
+the Go service kept running. gdb's `gcore` command also saved the core, but gdb could not
+open `/proc/<pid>/mem`, because it opens it for read and write, so it used slower ptrace
+reads. L3 measures the dump time with and without `DAC_OVERRIDE`.
 It opens `/proc/<pid>/root` as a directory, and opens each mapped file inside it with
 `openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`. An absolute symlink then
 resolves inside the container, not on the host. With the three capabilities above,
@@ -850,8 +857,10 @@ Other rules, in the controller:
   request once.
 - A request expires `live.requestTTL` (default 15 minutes) after its creation, approved
   or not.
-- `ping` and `stats` read `/proc` only, so the controller runs them with no approval.
-  The chart value `live.autoApprove` (default `[ping, stats]`) lists these kinds.
+- `ping` and `stats` read `/proc` only, so the controller runs them with no approval and
+  with no capabilities. The chart value `live.autoApprove` (default `[ping, stats]`)
+  lists these kinds. `stats` with `full: true` also reads open files and I/O. That needs
+  two capabilities, so it always needs an approval.
 - The controller logs one "live request" event for each request. It holds the
   requester, the approver, the break-glass flag, the pod UID, the kind, the result, and
   the pause time, so it is a full record without the Kubernetes audit log. Managed
@@ -881,6 +890,10 @@ approval is the consent for each use.
   it checks the fields, the expiry, the single use, the pod annotation, the pod UID, the
   pause limits, and the Job limits. Then it creates one Job, or sets `Refused` with the
   reason.
+- The Job limits do not limit the number of `InspectRequest` objects. The MCP server
+  refuses a new request when `live.maxOpenRequests` (default 20) requests are open in the
+  namespace. Other clients are the operator's part: a `ResourceQuota` on
+  `count/inspectrequests.corectx.dev`.
 - Job limits: one running Job for each pod, `live.maxJobsPerNode` (default 2), and
   `live.maxJobsPerCluster` (default 10). A request over a limit stays `Pending` until a
   Job ends, or until it expires. This covers `ping` and `stats` too, which need no
@@ -893,11 +906,24 @@ approval is the consent for each use.
 - No Job is privileged. Each kind drops all capabilities, then adds only these, from
   the check above:
 
-  | Kind | Capabilities |
-  | --- | --- |
-  | `ping` | none |
-  | `stats`, `stacks`, `core` | `DAC_READ_SEARCH`, `SYS_PTRACE` |
-  | `profile` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `PERFMON` |
+  | Kind | Capabilities | Approval |
+  | --- | --- | --- |
+  | `ping` | none | no |
+  | `stats` | none | no |
+  | `stats` with `full: true` | `DAC_READ_SEARCH`, `SYS_PTRACE` | yes |
+  | `stacks` | `DAC_READ_SEARCH`, `SYS_PTRACE` | yes |
+  | `core` | `DAC_READ_SEARCH`, `SYS_PTRACE`, and maybe `DAC_OVERRIDE` (L3 decides) | yes |
+  | `profile` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `PERFMON` | yes |
+
+- A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its node. It can attach
+  to any process of the node and run code in it, and with `DAC_READ_SEARCH` it can read
+  any file of the node through `/proc/1/root`. The capability lists reduce the kernel
+  surface. They do not make these Jobs safe. So the kinds that need these capabilities
+  need an approval, and the namespace needs the `privileged` Pod Security level.
+- Even with no capabilities, a Job with `hostPID` can read `/proc/<pid>/cmdline` of every
+  process on the node, and command lines can hold secrets. The Job reads only the
+  processes in the cgroup of the target container, never `cmdline` or `environ`, and the
+  card shows only those processes.
 
 - The controller gives the Job its parameters as arguments: the container ID, the kind,
   the limits, and the result ID. The Job reads S3 credentials from the agent's Secret,
@@ -939,7 +965,13 @@ still only reads S3.
   agent keeps its present settings.
 - The debugger gets `/proc/<pid>/exe` as the executable, and a sysroot of the mapped
   files. The Job copies them with `openat2` and `RESOLVE_IN_ROOT` inside
-  `/proc/<pid>/root`, because `map_files` needs `SYS_ADMIN`. An absolute symlink then
+  `/proc/<pid>/root`, because `map_files` needs `SYS_ADMIN`. A path is not always the
+  mapped file: an image update in place, or a hostile container, can put another file
+  at that path. So the Job opens each file with `O_NONBLOCK`, accepts only regular files,
+  skips mappings marked `(deleted)`, and compares the device and inode from `fstat` with
+  the ones in `/proc/<pid>/maps`. It skips a file when they differ, and the card names
+  each skipped file. Without this check, `DAC_READ_SEARCH` could read a file that the
+  target process itself cannot read. An absolute symlink then
   resolves inside the container, so the M2 risk does not come back. This needs Linux 5.6
   or later.
 
@@ -1012,18 +1044,19 @@ controller, and the Job before any tool reads a target process.
 | 9 | The Job limits for each pod, node, and cluster hold. A request over a limit stays `Pending` | `TestControllerJobLimits` |
 | 10 | The controller deletes finished requests after `live.keepRequests` | `TestControllerDeletesOldRequests` |
 | 11 | The Job has `nodeName`, `hostPID`, `backoffLimit: 0`, a deadline, a TTL, no token, the `corectx` namespace, `RuntimeDefault` seccomp, no `privileged`, and the capabilities of its kind | `TestControllerJobSpec` |
-| 12 | Each kind works in kind with only its capabilities, under `RuntimeDefault` | `make e2e-kind`: `capabilities` |
+| 12 | Each kind works in kind with only its capabilities, under `RuntimeDefault`, for C and for Go: gdb attach, gdb `gcore`, dlv attach, and perf | `make e2e-kind`: `capabilities` |
 | 13 | A `ping` returns the node name and the process count | `make e2e-kind`: `ping` |
 | 14 | The MCP server creates the request with all fields, waits, and returns the request name and the text for a person, with no command | `TestMCPCreatesRequest` |
-| 15 | In stdio mode, the request carries the user name of the kubeconfig | `TestStdioRequestIdentity` |
-| 16 | The "live request" event holds the requester, the approver, the break-glass flag, the pod UID, the kind, and the result. A break-glass approval logs at level ERROR and adds an Event to the pod | `TestLiveRequestEvent` |
-| 17 | Without `live.enabled`, or in HTTP mode without a token, the MCP server lists no live tools | `TestLiveToolsNeedToken` |
-| 18 | `list_crashes` does not show `live/` | `TestListCrashesSkipsLive` |
-| 19 | A live ID with a bad pattern or a path trick fails | `TestLiveIDChecked` |
-| 20 | After a timeout, the tool returns the request name, and `get_live` returns the result later | `TestGetLiveAfterTimeout` |
-| 21 | `list_live` lists live results, newest first | `TestListLive` |
-| 22 | The chart installs the custom resource, the policy, the controller, and the RBAC only with `live.enabled`, and the node agent stays without `hostPID` | `helm template` check in `make lint` |
-| 23 | The quickstart and `scripts/demo` allow the read-only tools by name, not `mcp__corectx` | check in `make lint` |
+| 15 | The MCP server refuses a new request when `live.maxOpenRequests` are open in the namespace | `TestMCPOpenRequestLimit` |
+| 16 | In stdio mode, the request carries the user name of the kubeconfig | `TestStdioRequestIdentity` |
+| 17 | The "live request" event holds the requester, the approver, the break-glass flag, the pod UID, the kind, and the result. A break-glass approval logs at level ERROR and adds an Event to the pod | `TestLiveRequestEvent` |
+| 18 | Without `live.enabled`, or in HTTP mode without a token, the MCP server lists no live tools | `TestLiveToolsNeedToken` |
+| 19 | `list_crashes` does not show `live/` | `TestListCrashesSkipsLive` |
+| 20 | A live ID with a bad pattern or a path trick fails | `TestLiveIDChecked` |
+| 21 | After a timeout, the tool returns the request name, and `get_live` returns the result later | `TestGetLiveAfterTimeout` |
+| 22 | `list_live` lists live results, newest first | `TestListLive` |
+| 23 | The chart installs the custom resource, the policy, the controller, and the RBAC only with `live.enabled`, and the node agent stays without `hostPID` | `helm template` check in `make lint` |
+| 24 | The quickstart and `scripts/demo` allow the read-only tools by name, not `mcp__corectx` | check in `make lint` |
 
 Docs: `docs/configuration.md` (the `live.*` values, the annotation, and the two roles),
 a quickstart section "Approve an inspection" with the deny rule for Claude Code, and
@@ -1031,11 +1064,12 @@ troubleshooting.
 
 ### L1b: process statistics, and the choice of container and process
 
-`process_stats(namespace, pod, container, process, seconds)` reads `/proc` once each
-second, for 1 to 30 seconds (default 10). The card lists the processes of the container,
-then shows for the chosen one: CPU percent (average and maximum), resident memory (start,
-end, and maximum), threads, open files, process states, and context switches. It reads
-`/proc` only, so the process never stops.
+`process_stats(namespace, pod, container, process, seconds, full)` reads `/proc` once
+each second, for 1 to 30 seconds (default 10). The card lists the processes of the
+container, then shows for the chosen one: CPU percent (average and maximum), resident
+memory (start, end, and maximum), threads, process states, and context switches. With
+`full: true`, it also shows open files and I/O, and needs an approval. It reads `/proc`
+only, so the process never stops.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
@@ -1045,9 +1079,11 @@ end, and maximum), threads, open files, process states, and context switches. It
 | 4 | With `shareProcessNamespace`, the choice never picks the pause container | `TestPickProcessSharedNamespace` |
 | 5 | `process_stats` lists the processes and returns the statistics for 1 to 30 s. Other values fail | `TestProcessStats` |
 | 6 | `get_thread`, `get_frame`, and `get_locals` on a kind without stacks give the errors in the table above | `TestLiveToolWrongKind` |
+| 7 | `stats` without `full` runs with no capabilities and no approval. `stats` with `full: true` waits for an approval and gets its two capabilities | `TestProcessStatsFull` |
+| 8 | The Job reads only the processes of the target container, never `cmdline` or `environ`, and the card shows only those | `TestStatsOnlyTargetProcesses` |
 
-`process_stats` needs no approval, because it reads `/proc` only. The controller still
-checks the annotation, and records the request.
+`process_stats` without `full` needs no approval, because it reads `/proc` only. The
+controller still checks the annotation, and records the request.
 
 Docs: a quickstart section "Inspect a running service", and the README tool list.
 
@@ -1076,6 +1112,7 @@ shows the pause time.
 | 11 | On a Go service with 1000 goroutines and a large binary, the pause stays under `live.maxPause` | `TestSnapshotPauseLargeTarget` |
 | 12 | `get_thread` works with a snapshot ID | `TestGetThreadLive` |
 | 13 | A stripped binary, such as busybox, gives addresses and the module name, and no error | `TestSnapshotStripped` |
+| 14 | The copy skips a file whose device and inode differ from `/proc/<pid>/maps`, a file that is not regular, and a `(deleted)` mapping, and the card names each one. This holds on overlayfs in kind | `TestCopyMappedFileChecksInode` |
 
 Docs: the quickstart section, and the tool table in section 5.
 
@@ -1093,6 +1130,10 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   twice the size, or when the pause estimate is over the liveness rule above.
 - L3 needs M4 redaction, because `get_locals` on a live core shows current values of a
   healthy service.
+- gdb opens `/proc/<pid>/mem` for read and write. Without `DAC_OVERRIDE`, it cannot, and
+  it falls back to ptrace reads, which make the pause longer. L3 measures both on a large
+  target, and adds `DAC_OVERRIDE` to this kind only if the faster dump is needed to stay
+  within the pause limits.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
@@ -1161,8 +1202,9 @@ kind to the demo.
 "What corectx guarantees, and what it assumes" above lists the limits that the operator
 owns. These risks remain after the fixes:
 
-- The controller can create pods with `hostPID`. A bug in its checks is a path to any
-  opted-in pod. Its tests come first in L1a.
+- A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its node, and the
+  controller can create such Jobs. A bug in its checks is a path to root on any node with
+  an opted-in pod. Its tests come first in L1a.
 - gdb, dlv, and perf parse ELF files that the target container controls, as root with
   `SYS_PTRACE` in a Job. This is the same risk as the open question about gdb in the
   agent.

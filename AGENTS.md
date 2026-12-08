@@ -34,4 +34,6 @@
 - The collect helper runs as root on the host. Read files of the crashed process only through
   `/proc/<pid>/exe` and `/proc/<pid>/map_files`, never through a path under `/proc/<pid>/root`.
   The M5 inspection Jobs have no `SYS_ADMIN` for `map_files`. They open files inside
-  `/proc/<pid>/root` only with `openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`.
+  `/proc/<pid>/root` only with `openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`, with
+  `O_NONBLOCK`, regular files only, and a check that the device and inode from `fstat`
+  match `/proc/<pid>/maps`.
