@@ -112,4 +112,20 @@ func TestStdioStdoutIsOnlyJSON(t *testing.T) {
 		}
 	}
 	stdin.Close()
+	cmd.Wait()
+
+	// The start line must reach stderr as JSON. If the logs go to stdout, the loop above
+	// fails on it, because it has no jsonrpc field.
+	found := false
+	for _, l := range strings.Split(stderr.String(), "\n") {
+		var rec struct {
+			Msg string `json:"msg"`
+		}
+		if json.Unmarshal([]byte(l), &rec) == nil && strings.Contains(rec.Msg, "MCP server on stdio") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("stderr has no JSON start line. stderr:\n%s", stderr.String())
+	}
 }
