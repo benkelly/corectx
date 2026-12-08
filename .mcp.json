@@ -2,7 +2,10 @@
   "mcpServers": {
     "corectx": {
       "type": "http",
-      "url": "http://localhost:8080/mcp"
+      "url": "http://localhost:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer ${CORECTX_MCP_TOKEN:-none}"
+      }
     }
   }
 }

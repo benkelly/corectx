@@ -56,8 +56,22 @@ Go programs need `GOTRACEBACK=crash`, and they must not run as PID 1. Read
 ## Connect an agent
 
 > [!WARNING]
-> The MCP server has no authentication. Reach it only through `kubectl port-forward`,
-> and do not expose its Service outside the cluster.
+> Without a token, the HTTP MCP server accepts every request. Reach it only through
+> `kubectl port-forward`, and do not expose its Service outside the cluster.
+
+To require a token, create a Secret with a token of 32 characters or more, and set the
+chart value `mcp.existingSecret`:
+
+```sh
+kubectl -n corectx create secret generic corectx-mcp-token --from-literal=token="$(openssl rand -hex 32)"
+helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.5.0 -n corectx \
+  --reuse-values --set mcp.existingSecret=corectx-mcp-token
+export CORECTX_MCP_TOKEN="$(kubectl -n corectx get secret corectx-mcp-token -o jsonpath='{.data.token}' | base64 -d)"
+```
+
+`.mcp.json` and `opencode.jsonc` in this repository send `CORECTX_MCP_TOKEN` as a bearer
+token. Export it before you start Claude Code or OpenCode. To change the token, change
+the Secret and restart the `corectx-mcp` Deployment.
 
 ```sh
 kubectl -n corectx port-forward svc/corectx-mcp 8080:8080

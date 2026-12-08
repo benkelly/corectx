@@ -3,11 +3,15 @@
   "mcp": {
     "servers": {
       // Run `make demo-mcp` first. It forwards the in-cluster server to this port.
+      // If the server has a token, export CORECTX_MCP_TOKEN before you start OpenCode.
       "corectx": {
         "type": "remote",
         "url": "http://localhost:8080/mcp",
         "oauth": false,
         "codemode": false,
+        "headers": {
+          "Authorization": "Bearer {env:CORECTX_MCP_TOKEN}",
+        },
       },
     },
   },

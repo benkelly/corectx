@@ -82,6 +82,16 @@ The kind demo still owns the pattern. Run `make demo-down` first.
 keeps sending cores to a helper that no longer exists. Follow
 [Uninstall](quickstart.md#uninstall) to restore both settings on each node.
 
+## The MCP server returns 401
+
+The server has a token, and the request did not send the same one.
+
+- Export `CORECTX_MCP_TOKEN` in the shell that starts Claude Code or OpenCode. `.mcp.json`
+  sends `Bearer none` when it is not set.
+- Read the token from the Secret that `mcp.existingSecret` names. After a change of the
+  Secret, restart the `corectx-mcp` Deployment.
+- The header must be `Authorization: Bearer <token>`. Other schemes get 401.
+
 ## No crash events reach the log backend
 
 - With `logFormat: text`, stdout has readable lines only. Set `logFormat: json`.

@@ -569,8 +569,10 @@ Decisions:
   default stays without a token in 0.x, so that an upgrade breaks nothing.
 - stdio mode ignores the token. The process already runs as the user.
 - To change the token, change the Secret and restart the Deployment.
-- The SDK has `auth.RequireBearerToken`. Use it, with a verifier that compares to the
-  one token.
+- The server uses its own small middleware, not the SDK's `auth.RequireBearerToken`.
+  The SDK sends `WWW-Authenticate` only when OAuth metadata or scopes are set, so it
+  could not meet criterion 2, and it needs an expiry for each token. Changed in the S2
+  PR, as "How we build each stage" allows.
 
 `.mcp.json` and `opencode.jsonc` send the token from the user's environment. Each tool
 has its own syntax for an environment variable:
@@ -1281,8 +1283,8 @@ These facts changed the design. Each one has a test or a demo step that shows it
 - The agent runs gdb on untrusted cores in a privileged pod. M3 runs the drill-down
   debugger in a pod without privileges, but the agent still makes the first card.
   Move that step to the MCP pod or a similar pod before production use.
-- The MCP server has no authentication. Anyone who can reach the Service can read every
-  crash. Add OAuth or a token before you expose it outside the cluster. Stage S2 of M3.5
-  adds a shared token. An identity for each user stays open.
+- The HTTP MCP server has a shared token since M3.5 S2. Without it, anyone who can reach
+  the Service can read every crash. An identity for each user, for example with OAuth,
+  stays open.
 - How much of each local variable is safe and useful to include.
 - Streaming partial cores versus waiting for the full file.
