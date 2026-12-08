@@ -1,6 +1,9 @@
 {{- if .Values.live.enabled }}
 # InspectRequest: one request to inspect a running pod. The schema checks each field that
 # comes from a model. Only the controller writes status, through the status subresource.
+# The schema also holds the approval rules that need no user name, so they apply when the
+# admission policy is missing. A new field of spec must go into the rule "only
+# spec.approval can change". scripts/e2e-kind checks that.
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
@@ -41,11 +44,26 @@ spec:
                   message: "seconds is only for stats and profile, from 1 to 60"
                 - rule: "!has(self.full) || self.kind == 'stats'"
                   message: "full is only for stats"
+                - rule: "oldSelf.hasValue() || !has(self.approval)"
+                  optionalOldSelf: true
+                  message: "a new request cannot have an approval"
+                - rule: >-
+                    self.requester == oldSelf.requester &&
+                    self.pod == oldSelf.pod &&
+                    self.kind == oldSelf.kind &&
+                    has(self.container) == has(oldSelf.container) && (!has(self.container) || self.container == oldSelf.container) &&
+                    has(self.process) == has(oldSelf.process) && (!has(self.process) || self.process == oldSelf.process) &&
+                    has(self.seconds) == has(oldSelf.seconds) && (!has(self.seconds) || self.seconds == oldSelf.seconds) &&
+                    has(self.full) == has(oldSelf.full) && (!has(self.full) || self.full == oldSelf.full) &&
+                    has(self.reason) == has(oldSelf.reason) && (!has(self.reason) || self.reason == oldSelf.reason)
+                  message: "only spec.approval can change"
+                - rule: "!has(oldSelf.approval) || self == oldSelf"
+                  message: "an approval cannot change"
               properties:
                 requester:
                   type: string
                   minLength: 1
-                  maxLength: 253
+                  maxLength: 512
                 pod:
                   type: string
                   maxLength: 253
@@ -75,7 +93,7 @@ spec:
                     by:
                       type: string
                       minLength: 1
-                      maxLength: 253
+                      maxLength: 512
                     breakGlass:
                       type: boolean
                     podUID:
@@ -97,8 +115,11 @@ spec:
                   type: string
                   maxLength: 1000
 ---
-# The approval rules. Status writes go through the status subresource, which this policy
-# does not match, and which only the controller can write.
+# The approval rules that need the user name of the caller, and the metadata rules. An
+# owner reference lets the garbage collector delete a request, and a finalizer keeps it
+# for ever. A finalizer can go away, because a foreground delete sets one and the garbage
+# collector removes it with an update. Status writes go through the status subresource,
+# which this policy does not match, and which only the controller can write.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -122,24 +143,23 @@ spec:
       expression: "has(object.spec.approval) && object.spec.approval.by == object.spec.requester"
     - name: breakGlass
       expression: "has(object.spec.approval) && object.spec.approval.?breakGlass.orValue(false)"
+    - name: owners
+      expression: "object.metadata.?ownerReferences.orValue([])"
+    - name: finalizers
+      expression: "object.metadata.?finalizers.orValue([])"
   validations:
     - expression: "!variables.create || object.spec.requester == request.userInfo.username"
       message: "spec.requester must be your own user name"
-    - expression: "!variables.create || !has(object.spec.approval)"
-      message: "a new request cannot have an approval"
     - expression: >-
-        variables.create || (
-        object.spec.requester == oldObject.spec.requester &&
-        object.spec.pod == oldObject.spec.pod &&
-        object.spec.kind == oldObject.spec.kind &&
-        object.spec.?container == oldObject.spec.?container &&
-        object.spec.?process == oldObject.spec.?process &&
-        object.spec.?seconds == oldObject.spec.?seconds &&
-        object.spec.?full == oldObject.spec.?full &&
-        object.spec.?reason == oldObject.spec.?reason)
-      message: "only spec.approval can change"
-    - expression: "variables.create || !has(oldObject.spec.approval) || (has(object.spec.approval) && object.spec.approval == oldObject.spec.approval)"
-      message: "an approval cannot change"
+        variables.create
+        ? variables.owners.size() == 0
+        : variables.owners == oldObject.metadata.?ownerReferences.orValue([])
+      message: "metadata.ownerReferences must be empty, and cannot change"
+    - expression: >-
+        variables.create
+        ? variables.finalizers.size() == 0
+        : variables.finalizers.all(f, f in oldObject.metadata.?finalizers.orValue([]))
+      message: "metadata.finalizers must be empty, and no finalizer can be added"
     - expression: "!variables.approving || object.spec.approval.by == request.userInfo.username"
       message: "spec.approval.by must be your own user name"
     - expression: "!variables.approving || (variables.self ? variables.breakGlass && 'corectx:oncall' in request.userInfo.groups : !variables.breakGlass)"

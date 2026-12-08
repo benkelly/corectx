@@ -153,7 +153,7 @@ expect deny "an approval.by over 512 characters" approve bob s10 "${name512}u" u
 rules=$(k get crd inspectrequests.corectx.dev -o go-template='{{range index (index .spec.versions 0).schema.openAPIV3Schema.properties.spec "x-kubernetes-validations"}}{{.rule}}{{"\n"}}{{end}}')
 # shellcheck disable=SC2016
 fields=$(k get crd inspectrequests.corectx.dev -o go-template='{{range $k, $v := (index .spec.versions 0).schema.openAPIV3Schema.properties.spec.properties}}{{$k}} {{end}}')
-names_field() { echo "$rules" | grep -qE "oldSelf\.\??$1([^A-Za-z]|\$)"; }
+names_field() { echo "$rules" | grep -qE "self\.$1 == oldSelf\.$1([^A-Za-z]|\$)"; }
 for f in $fields; do
 	[ "$f" = approval ] && continue
 	expect allow "the schema rule \"only spec.approval can change\" names spec.$f" names_field "$f"
