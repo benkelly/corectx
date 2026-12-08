@@ -98,7 +98,7 @@ func newEnv(t *testing.T, kubeObjs []runtime.Object, reqs ...*unstructured.Unstr
 	}
 	e.c = &Controller{Kube: e.kube, Dyn: e.dyn, Namespace: "corectx", Image: "corectx:test",
 		AutoApprove: []string{"ping", "stats"}, RequestTTL: 15 * time.Minute, KeepRequests: 24 * time.Hour,
-		MaxJobsPerNode: 2, MaxJobsPerCluster: 10, Events: slog.New(slog.NewJSONHandler(logs, nil)),
+		MaxJobsPerNode: 2, MaxJobsPerCluster: 10, MaxPause: 5 * time.Second, Events: slog.New(slog.NewJSONHandler(logs, nil)),
 		Now: func() time.Time { return now }}
 	return e
 }
@@ -660,6 +660,125 @@ func TestControllerStatsWaitsForPodToStart(t *testing.T) {
 	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stats"))
 	e.reconcile(t)
 	wantPhase(t, e.get(t, "r1"), Pending, "waiting for the pod to run")
+}
+
+// withStacks lets the controller run stacks for one test. L2-3 adds the Job for it.
+func withStacks(t *testing.T) {
+	old := available
+	available = append(slices.Clone(available), "stacks")
+	t.Cleanup(func() { available = old })
+}
+
+// stackPod is a running pod with one container, and a liveness probe if probe is set.
+func stackPod(name, node, uid string, probe *corev1.Probe) *corev1.Pod {
+	p := pod(name, node, uid, true)
+	p.Spec.Containers[0].LivenessProbe = probe
+	p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://" + cid}}
+	return p
+}
+
+func TestSnapshotProbeBudget(t *testing.T) {
+	withStacks(t)
+	exec := corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}
+	for _, tt := range []struct {
+		name  string
+		probe *corev1.Probe
+		want  string // phase
+		msg   string
+	}{
+		{"no probe", nil, Running, ""},
+		{"defaults: budget 21 s", &corev1.Probe{ProbeHandler: exec}, Running, ""},
+		{"failureThreshold 1: budget 1 s", &corev1.Probe{ProbeHandler: exec, FailureThreshold: 1, TimeoutSeconds: 1, PeriodSeconds: 10}, Refused, "liveness budget of 1s"},
+		{"budget 5 s", &corev1.Probe{ProbeHandler: exec, FailureThreshold: 2, PeriodSeconds: 4, TimeoutSeconds: 1}, Refused, "liveness budget of 5s"},
+		{"budget 10 s", &corev1.Probe{ProbeHandler: exec, FailureThreshold: 2, PeriodSeconds: 9, TimeoutSeconds: 1}, Running, ""},
+	} {
+		e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", tt.probe)), req("r1", "web-0", "stacks", approvedBy("bob", "u1")))
+		e.reconcile(t)
+		r := e.get(t, "r1")
+		if r.Status.Phase != tt.want || !strings.Contains(r.Status.Message, tt.msg) {
+			t.Errorf("%s: phase %q, message %q; want %q with %q", tt.name, r.Status.Phase, r.Status.Message, tt.want, tt.msg)
+		}
+		if tt.want == Refused && !strings.Contains(r.Status.Message, "live.maxPause of 5s") {
+			t.Errorf("%s: message %q, want it to name live.maxPause", tt.name, r.Status.Message)
+		}
+	}
+}
+
+func TestSnapshotCooldown(t *testing.T) {
+	withStacks(t)
+	finished := func(kind string, ago time.Duration) func(*Request) {
+		return func(r *Request) {
+			at := metav1.NewTime(now.Add(-ago))
+			r.Spec.Kind = kind
+			r.Spec.Approval = &Approval{By: "bob", PodUID: "u1"}
+			r.Status = Status{Phase: Done, PodUID: "u1", FinishedAt: &at}
+		}
+	}
+	for _, tt := range []struct {
+		name string
+		prev func(*Request)
+		want string
+		msg  string
+	}{
+		{"stacks 20 s ago", finished("stacks", 20*time.Second), Refused, "40s"},
+		{"stacks 61 s ago", finished("stacks", 61*time.Second), Running, ""},
+		{"stats 5 s ago", finished("stats", 5*time.Second), Running, ""},
+		{"refused stacks 5 s ago", func(r *Request) {
+			finished("stacks", 5*time.Second)(r)
+			r.Status.Phase = Refused // it never ran, so it never stopped the process
+		}, Running, ""},
+	} {
+		e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)),
+			req("old", "web-0", "stacks", tt.prev), req("r1", "web-0", "stacks", approvedBy("bob", "u1")))
+		e.reconcile(t)
+		r := e.get(t, "r1")
+		if r.Status.Phase != tt.want || !strings.Contains(r.Status.Message, tt.msg) {
+			t.Errorf("%s: phase %q, message %q; want %q with %q", tt.name, r.Status.Phase, r.Status.Message, tt.want, tt.msg)
+		}
+	}
+}
+
+// TestSnapshotProbeOfOtherContainer: only the probe of the chosen container counts.
+func TestSnapshotProbeOfOtherContainer(t *testing.T) {
+	withStacks(t)
+	p := stackPod("web-0", "n1", "u1", nil)
+	strict := &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}, FailureThreshold: 1, TimeoutSeconds: 1}
+	p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: "side", LivenessProbe: strict})
+	p.Status.ContainerStatuses = append(p.Status.ContainerStatuses, corev1.ContainerStatus{Name: "side", ContainerID: "containerd://" + sandbox})
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stacks", approvedBy("bob", "u1"), func(r *Request) { r.Spec.Container = "app" }))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Running, "")
+}
+
+// TestSnapshotContainerStarting: while the startup probe runs, the liveness probe is off,
+// so the budget cannot see the risk. A stopping kind waits for no container that starts.
+func TestSnapshotContainerStarting(t *testing.T) {
+	withStacks(t)
+	p := stackPod("web-0", "n1", "u1", nil)
+	no := false
+	p.Status.ContainerStatuses[0].Started = &no
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stacks", approvedBy("bob", "u1")), req("r2", "web-0", "stats"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "the container is still starting")
+	wantPhase(t, e.get(t, "r2"), Running, "") // stats never stops the process
+}
+
+func TestSnapshotOnePerNode(t *testing.T) {
+	withStacks(t)
+	statsPod := stackPod("web-3", "n1", "u4", nil)
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil), stackPod("web-1", "n1", "u2", nil), stackPod("web-2", "n2", "u3", nil), statsPod),
+		req("a", "web-0", "stacks", approvedBy("bob", "u1")),
+		req("b", "web-1", "stacks", approvedBy("bob", "u2")),
+		req("c", "web-2", "stacks", approvedBy("bob", "u3")),
+		req("d", "web-3", "stats"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "a"), Running, "")
+	wantPhase(t, e.get(t, "b"), Pending, "one stopping inspection")
+	wantPhase(t, e.get(t, "c"), Running, "") // another node
+	wantPhase(t, e.get(t, "d"), Running, "") // stats does not stop the process
+	e.finishJob(t, "a", "done", true)
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "b"), Running, "")
 }
 
 func TestPing(t *testing.T) {

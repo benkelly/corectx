@@ -30,6 +30,7 @@ const (
 	labelRequest = "corectx.dev/request-uid"
 	labelPod     = "corectx.dev/pod-uid"
 	labelNode    = "corectx.dev/node"
+	labelStops   = "corectx.dev/stops"
 	component    = "app.kubernetes.io/component=inspect"
 )
 
@@ -47,6 +48,7 @@ type Controller struct {
 	KeepRequests      time.Duration
 	MaxJobsPerNode    int
 	MaxJobsPerCluster int
+	MaxPause          time.Duration // the time limit of a kind that stops the process
 	S3                S3Config
 	Events            *slog.Logger
 	Now               func() time.Time
@@ -81,7 +83,7 @@ func (c *Controller) Reconcile(ctx context.Context) (time.Duration, error) {
 	})
 	var next time.Duration
 	for _, r := range reqs {
-		wake, err := c.one(ctx, r, &jobs.Items)
+		wake, err := c.one(ctx, r, &jobs.Items, reqs)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s/%s: %w", r.Namespace, r.Name, err))
 		}
@@ -103,7 +105,7 @@ func cmpString(a, b string) int {
 }
 
 // one acts on one request. jobs holds the inspection Jobs, and grows when one is created.
-func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (time.Duration, error) {
+func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, reqs []*Request) (time.Duration, error) {
 	now := c.Now()
 	if r.DeletionTimestamp != nil {
 		return 0, nil
@@ -170,11 +172,24 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 	}
 	// A starting pod has no container ID yet, so the choice comes after the check above.
 	if r.Spec.Kind != "ping" {
-		if _, _, err := PickContainer(pod, r.Spec.Container); err != nil {
+		name, _, err := PickContainer(pod, r.Spec.Container)
+		if err != nil {
 			return 0, c.finish(ctx, r, Refused, err.Error())
 		}
+		if stops(r.Spec.Kind) {
+			if starting(pod, name) {
+				return 0, c.finish(ctx, r, Refused, "the container is still starting: its liveness probe is off until the startup probe passes, so a pause could restart it. Try again later")
+			}
+			if budget, ok := livenessBudget(pod, name); ok && 2*c.MaxPause > budget {
+				return 0, c.finish(ctx, r, Refused, fmt.Sprintf("live.maxPause of %s is more than half the liveness budget of %s of container %s, so a pause could restart it",
+					c.MaxPause, budget, name))
+			}
+			if wait := cooldown(reqs, r, now); wait > 0 {
+				return 0, c.finish(ctx, r, Refused, fmt.Sprintf("the pod had a stopping inspection less than %s ago. Try again in %s", stopCooldown, wait.Round(time.Second)))
+			}
+		}
 	}
-	if msg := c.overLimit(*jobs, pod); msg != "" {
+	if msg := c.overLimit(*jobs, pod, r); msg != "" {
 		return left, c.pending(ctx, r, "waiting: "+msg)
 	}
 	j, err := c.Kube.BatchV1().Jobs(c.Namespace).Create(ctx, c.job(r, pod), metav1.CreateOptions{})
@@ -259,9 +274,9 @@ func (c *Controller) terminationMessage(ctx context.Context, j *batchv1.Job) str
 	return ""
 }
 
-// overLimit returns why a new Job for pod must wait, or "".
-func (c *Controller) overLimit(jobs []batchv1.Job, pod *corev1.Pod) string {
-	var forPod, onNode, total int
+// overLimit returns why a new Job for r on pod must wait, or "".
+func (c *Controller) overLimit(jobs []batchv1.Job, pod *corev1.Pod, r *Request) string {
+	var forPod, onNode, stopping, total int
 	for i := range jobs {
 		if _, done := finished(&jobs[i]); done {
 			continue
@@ -272,11 +287,16 @@ func (c *Controller) overLimit(jobs []batchv1.Job, pod *corev1.Pod) string {
 		}
 		if jobs[i].Labels[labelNode] == nodeKey(pod.Spec.NodeName) {
 			onNode++
+			if jobs[i].Labels[labelStops] == "true" {
+				stopping++
+			}
 		}
 	}
 	switch {
 	case forPod > 0:
 		return "limit of one running Job for each pod"
+	case stopping > 0 && stops(r.Spec.Kind):
+		return "one stopping inspection on each node at a time"
 	case onNode >= c.MaxJobsPerNode:
 		return fmt.Sprintf("limit of %d running Jobs for each node", c.MaxJobsPerNode)
 	case total >= c.MaxJobsPerCluster:
@@ -486,4 +506,59 @@ func cleanMessage(s string) string {
 // namespace of the Jobs, with the keys access-key and secret-key.
 type S3Config struct {
 	Endpoint, Bucket, Secure, Secret string
+}
+
+// stopCooldown is the time after a stopping inspection before the next one on the pod.
+const stopCooldown = 60 * time.Second
+
+// stops is true for the kinds that stop the process while they run.
+func stops(kind string) bool { return kind == "stacks" || kind == "core" }
+
+// livenessBudget is the shortest time to a restart when a pause starts just before a
+// probe: (failureThreshold - 1) x periodSeconds + timeoutSeconds, with the defaults of
+// Kubernetes. A container with no liveness probe has no budget.
+func livenessBudget(pod *corev1.Pod, container string) (time.Duration, bool) {
+	for _, ct := range pod.Spec.Containers {
+		if ct.Name != container || ct.LivenessProbe == nil {
+			continue
+		}
+		p := ct.LivenessProbe
+		failures, period, timeout := p.FailureThreshold, p.PeriodSeconds, p.TimeoutSeconds
+		if failures == 0 {
+			failures = 3
+		}
+		if period == 0 {
+			period = 10
+		}
+		if timeout == 0 {
+			timeout = 1
+		}
+		return time.Duration((failures-1)*period+timeout) * time.Second, true
+	}
+	return 0, false
+}
+
+// cooldown returns the time left before the pod of r can have another stopping
+// inspection. It reads the finished requests, so a restart of the controller keeps it.
+func cooldown(reqs []*Request, r *Request, now time.Time) time.Duration {
+	var wait time.Duration
+	for _, o := range reqs {
+		if o == r || o.Status.PodUID != r.Status.PodUID || !stops(o.Spec.Kind) || o.Status.FinishedAt == nil ||
+			(o.Status.Phase != Done && o.Status.Phase != Failed) {
+			continue
+		}
+		wait = max(wait, stopCooldown-now.Sub(o.Status.FinishedAt.Time))
+	}
+	return wait
+}
+
+// starting is true while the startup probe of the container runs. The liveness probe is
+// off then, so the budget does not show how close a restart is.
+func starting(pod *corev1.Pod, container string) bool {
+	for _, s := range pod.Status.ContainerStatuses {
+		if s.Name == container && s.Started != nil && !*s.Started {
+			return true
+		}
+	}
+	return false
 }
