@@ -47,6 +47,7 @@ type Controller struct {
 	KeepRequests      time.Duration
 	MaxJobsPerNode    int
 	MaxJobsPerCluster int
+	MaxPause          time.Duration // the time limit of a kind that stops the process
 	S3                S3Config
 	Events            *slog.Logger
 	Now               func() time.Time
