@@ -521,7 +521,7 @@ AWS credentials file through a read-only mount:
 ```sh
 claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
   -- docker run -i --rm -e S3_ENDPOINT -e S3_SECURE -v "$HOME/.aws:/root/.aws:ro" \
-  ghcr.io/benkelly/corectx:0.4.1 corectx mcp --stdio
+  ghcr.io/benkelly/corectx:0.5.0 corectx mcp --stdio
 ```
 
 Decisions:
@@ -1225,7 +1225,7 @@ owns. These risks remain after the fixes:
      the release workflow to GitHub Packages.
    - **Claude Code (done):** `.mcp.json`, prompts, resources, and tool hints.
 4. **M3.5 (proposed):** agent access. Each stage is built test first.
-   - **S1:** stdio transport.
+   - **S1 (done):** stdio transport, the S3 credential chain, and the build version.
    - **S2:** bearer token for HTTP.
    - **S3:** crash cards in the resource list.
 5. **M4:** deadlock detection, JVM and Rust, redaction, token budget.

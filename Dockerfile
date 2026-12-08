@@ -5,4 +5,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends gdb libc6-dbg \
 RUN go install github.com/go-delve/delve/cmd/dlv@latest
 WORKDIR /src
 COPY . .
-RUN CGO_ENABLED=0 go build -o /usr/local/bin/corectx ./cmd/corectx
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -ldflags "-X github.com/benkelly/corectx/internal/mcpserver.Version=${VERSION}" \
+	-o /usr/local/bin/corectx ./cmd/corectx

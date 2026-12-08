@@ -69,6 +69,42 @@ for example: "Use the corectx tools. Explain the newest crash."
 
 ### Ask Claude Code
 
+The simplest way is stdio: Claude Code starts the server itself, and the server reads S3
+with your own credentials. Install `corectx` (`make build` gives `bin/corectx`), then:
+
+```sh
+claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
+  -- corectx mcp --stdio
+```
+
+The server finds your S3 keys itself: first `S3_ACCESS_KEY` and `S3_SECRET_KEY`, then
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, then `~/.aws/credentials`, then an IAM
+role. In the credentials file, the profile is `AWS_PROFILE`, or `default`. A profile can
+hold static keys, an AWS SSO configuration (run `aws sso login` first), or a
+`credential_process`. Do not put keys in the `claude mcp add` command, because Claude
+Code stores each `-e` value in plain text.
+
+`get_frame` and `get_locals` need gdb or dlv on your machine. Without them, run the
+image, with your AWS folder mounted read-only. `--stdio` is new in 0.5.0, so use 0.5.0
+or later:
+
+```sh
+claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
+  -e AWS_PROFILE=default \
+  -- docker run -i --rm -e S3_ENDPOINT -e S3_SECURE -e AWS_PROFILE \
+  -v "$HOME/.aws:/root/.aws:ro" ghcr.io/benkelly/corectx:0.5.0 corectx mcp --stdio
+```
+
+In the image, a `credential_process` must name a command that exists in the image.
+
+The stdio server keeps the cores that `get_frame` and `get_locals` download in your user
+cache folder: `~/Library/Caches/corectx` on macOS, and `~/.cache/corectx` on Linux. A
+core can be large. Delete the folder to free the space, or set `CORECTX_CACHE` to use
+another folder. With the image above, the cache is inside the container and goes away
+when the session ends.
+
+To use the server in the cluster over HTTP instead:
+
 1. Keep the port-forward running. `make demo-mcp` does this for the demo cluster.
 2. Start `claude` in this repository and approve the `corectx` server. In another
    folder, add the server first:
