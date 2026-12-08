@@ -1,0 +1,183 @@
+{{- if .Values.live.enabled }}
+# InspectRequest: one request to inspect a running pod. The schema checks each field that
+# comes from a model. Only the controller writes status, through the status subresource.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: inspectrequests.corectx.dev
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+spec:
+  group: corectx.dev
+  scope: Namespaced
+  names:
+    kind: InspectRequest
+    listKind: InspectRequestList
+    plural: inspectrequests
+    singular: inspectrequest
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Kind, type: string, jsonPath: .spec.kind}
+        - {name: Pod, type: string, jsonPath: .spec.pod}
+        - {name: Requester, type: string, jsonPath: .spec.requester}
+        - {name: Approver, type: string, jsonPath: .spec.approval.by}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [requester, pod, kind]
+              x-kubernetes-validations:
+                - rule: "!has(self.seconds) || (self.kind in ['stats', 'profile'] && self.seconds >= 1 && self.seconds <= 60)"
+                  message: "seconds is only for stats and profile, from 1 to 60"
+                - rule: "!has(self.full) || self.kind == 'stats'"
+                  message: "full is only for stats"
+              properties:
+                requester:
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                pod:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                container:
+                  type: string
+                  maxLength: 63
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                process:
+                  type: string
+                  maxLength: 64
+                  pattern: '^[A-Za-z0-9_][A-Za-z0-9._+-]*$'
+                kind:
+                  type: string
+                  enum: [ping, stats, stacks, core, profile]
+                seconds:
+                  type: integer
+                full:
+                  type: boolean
+                reason:
+                  type: string
+                  maxLength: 500
+                approval:
+                  type: object
+                  required: [by, podUID]
+                  properties:
+                    by:
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                    breakGlass:
+                      type: boolean
+                    podUID:
+                      type: string
+                      maxLength: 64
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Pending, Running, Done, Failed, Refused]
+                podUID:
+                  type: string
+                  maxLength: 64
+                resultID:
+                  type: string
+                  maxLength: 128
+                message:
+                  type: string
+                  maxLength: 1000
+---
+# The approval rules. Status writes go through the status subresource, which this policy
+# does not match, and which only the controller can write.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: corectx-inspectrequest
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [corectx.dev]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [inspectrequests]
+  variables:
+    - name: create
+      expression: "request.operation == 'CREATE'"
+    - name: approving
+      expression: "request.operation == 'UPDATE' && !has(oldObject.spec.approval) && has(object.spec.approval)"
+    - name: self
+      expression: "has(object.spec.approval) && object.spec.approval.by == object.spec.requester"
+    - name: breakGlass
+      expression: "has(object.spec.approval) && object.spec.approval.?breakGlass.orValue(false)"
+  validations:
+    - expression: "!variables.create || object.spec.requester == request.userInfo.username"
+      message: "spec.requester must be your own user name"
+    - expression: "!variables.create || !has(object.spec.approval)"
+      message: "a new request cannot have an approval"
+    - expression: >-
+        variables.create || (
+        object.spec.requester == oldObject.spec.requester &&
+        object.spec.pod == oldObject.spec.pod &&
+        object.spec.kind == oldObject.spec.kind &&
+        object.spec.?container == oldObject.spec.?container &&
+        object.spec.?process == oldObject.spec.?process &&
+        object.spec.?seconds == oldObject.spec.?seconds &&
+        object.spec.?full == oldObject.spec.?full &&
+        object.spec.?reason == oldObject.spec.?reason)
+      message: "only spec.approval can change"
+    - expression: "variables.create || !has(oldObject.spec.approval) || (has(object.spec.approval) && object.spec.approval == oldObject.spec.approval)"
+      message: "an approval cannot change"
+    - expression: "!variables.approving || object.spec.approval.by == request.userInfo.username"
+      message: "spec.approval.by must be your own user name"
+    - expression: "!variables.approving || (variables.self ? variables.breakGlass && 'corectx:oncall' in request.userInfo.groups : !variables.breakGlass)"
+      message: "the approver must be another person. Only a member of corectx:oncall can approve their own request, with breakGlass: true"
+    - expression: "!variables.approving || (has(object.status) && has(object.status.podUID) && object.spec.approval.podUID == object.status.podUID)"
+      message: "spec.approval.podUID must equal status.podUID"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: corectx-inspectrequest
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+spec:
+  policyName: corectx-inspectrequest
+  validationActions: [Deny]
+---
+# Bind these roles in each namespace with pods to inspect. Neither role can delete a
+# request or write its status.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: corectx-requester
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [corectx.dev]
+    resources: [inspectrequests]
+    verbs: [create, get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: corectx-approver
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [corectx.dev]
+    resources: [inspectrequests]
+    verbs: [create, get, list, watch, update, patch]
+{{- end }}

@@ -20,7 +20,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	helm lint deploy/helm/corectx --set s3.endpoint=lint.example:9000
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set mcp.existingSecret=mcp-token | grep -A3 'name: CORECTX_MCP_TOKEN' | grep -q 'name: "mcp-token"'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q CORECTX_MCP_TOKEN
-	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true | grep -cE '^kind: (CustomResourceDefinition|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding|ClusterRole)$$')" = 5
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/live.yaml | grep -cE '^kind: (CustomResourceDefinition|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding|ClusterRole)$$')" = 5
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -qE 'inspectrequests|ValidatingAdmissionPolicy'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/agent.yaml | grep -q hostPID
 	terraform fmt -check -recursive deploy/terraform

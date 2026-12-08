@@ -13,7 +13,9 @@ expect() {
 	want=$1 name=$2
 	shift 2
 	if out=$("$@" 2>&1); then got=allow; else got=deny; fi
-	if [ "$got" = "$want" ]; then
+	if [ "$got" = "$want" ] && [ "$got" = deny ]; then
+		echo "ok    $name: $(echo "$out" | tail -1 | sed -E 's/.*(denied request|is invalid|forbidden): //' | cut -c1-110)"
+	elif [ "$got" = "$want" ]; then
 		echo "ok    $name"
 	else
 		echo "FAIL  $name: want $want, got $got: $out"
