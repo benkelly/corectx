@@ -660,14 +660,15 @@ sequenceDiagram
     M-->>O: the card
 ```
 
-M5 has four stages. Each stage is one PR.
+M5 has five stages. Each stage is one PR.
 
 | Stage | Result | Size | Needs |
 | --- | --- | --- | --- |
-| L1 | request path, safety rules, and `process_stats` | large | M3.5 S2 |
-| L2 | `snapshot_stacks`: the stacks of a running process | medium | L1 |
-| L3 | `snapshot_core`: `get_frame` and `get_locals` on a running process | medium | L1, M4 redaction |
-| L4 | `profile_cpu`: where a process spends CPU time | medium | L1 |
+| L1a | request path and safety rules, tested with a `ping` request | medium | M3.5 S2 |
+| L1b | `process_stats`, and the choice of container and process | medium | L1a |
+| L2 | `snapshot_stacks`: the stacks of a running process | medium | L1b |
+| L3 | `snapshot_core`: `get_frame` and `get_locals` on a running process | medium | L1b, M4 redaction |
+| L4 | `profile_cpu`: where a process spends CPU time | medium | L1b |
 
 The milestone list puts M5 after M4, but that is not a build order. Only L3 needs M4.
 
@@ -718,16 +719,25 @@ request file as untrusted input to a root process:
   the chart value `live.signingSecret` names, and the agent and the MCP server share it.
   The agent refuses a request with no signature or a wrong one. Then write access to the
   bucket alone is not enough to start a request.
+- The signed part holds the request ID and the time of the request. The agent refuses a
+  request when the signed time is more than 2 minutes old, when the file name is not the
+  signed ID, or when `live/<id>/` already exists. Then nobody can replay an old signed
+  request under a new file name. A small clock difference between the MCP pod and the
+  nodes is fine within the 2 minutes.
 - The agent reads the request with a strict schema. It refuses an unknown field, and it
   checks each field before any lookup: the kind, the namespace and pod names, the
   container name, the process name, and `seconds`.
 - The MCP server's S3 credentials read the bucket, and write `live/requests/` only. The
-  agent's credentials also read and delete in `live/requests/`.
+  agent's credentials also read and delete in `live/requests/`. Today the chart has one
+  Secret, `s3.existingSecret`, for both. L1a adds `mcp.s3ExistingSecret` (default: the
+  same Secret) and the Terraform variable `mcp_s3_existing_secret`. The S3 store of the
+  kind demo cannot limit a key to one prefix, so the demo uses one key, and the docs say
+  so.
 - For HTTP, the live tools exist only when `live.enabled` is `true` and the server has a
   token (M3.5 S2). In stdio mode (M3.5 S1), the server never lists them.
 - The live tools set `readOnlyHint` to false, so Claude Code and OpenCode ask before each
   call. This is a convenience, not a safety rule. Today the quickstart and
-  `scripts/demo` allow `mcp__corectx`, which allows every tool of the server. L1 changes
+  `scripts/demo` allow `mcp__corectx`, which allows every tool of the server. L1a changes
   both to name the read-only tools one by one.
 
 The safety rules are `live.enabled`, the pod annotation, `live.allowCore`, the
@@ -742,8 +752,10 @@ signature, and the S3 permissions.
   more than one container and neither names one, the request fails and lists the
   container names. The first container is often a sidecar.
 - The process: the `process` input names it. Without it, the agent takes the only
-  process of the container. If the container has more, and its first process (PID 1 in
-  the container) has exactly one child, the agent takes that child. That is the common
+  process of the container. If the container has more, and its oldest process in the
+  cgroup of the container has exactly one child, the agent takes that child. With
+  `shareProcessNamespace`, PID 1 is the pause container, so the agent uses the oldest
+  process and not PID 1. That is the common
   case with an init such as `tini`. Else it takes the process with the most CPU time.
   The card names the chosen process and the reason.
 - The agent finds the processes through `/proc/<pid>/cgroup`. It checks that the chosen
@@ -760,16 +772,27 @@ signature, and the S3 permissions.
 `snapshot_stacks` and `snapshot_core` stop the process. A long stop can fail the
 liveness probe, and then the kubelet restarts the container.
 
-- The liveness budget is `periodSeconds × failureThreshold` of the container's liveness
-  probe. The Kubernetes defaults give 30 s.
+- The liveness budget is `(failureThreshold − 1) × periodSeconds + timeoutSeconds` of the
+  container's liveness probe. A probe can start just after the pause starts, so this is
+  the shortest time to a restart. The Kubernetes defaults give 21 s. With
+  `failureThreshold: 1`, the budget is `timeoutSeconds`, 1 s by default.
+- A container with no liveness probe has no budget. Then only `live.maxPause` applies.
+- A readiness probe can also fail during a pause. Then the pod leaves the Service for a
+  short time and comes back. The card and the docs say so.
 - `live.maxPause` (default 5 s) is the time limit of `snapshot_stacks`. The agent refuses
   the request when `live.maxPause` is more than half the liveness budget.
 - For `snapshot_core`, the agent estimates the dump time from the memory size and a dump
   rate that L3 measures first. It refuses when the estimate is more than half the
   liveness budget.
+- The agent starts each debugger directly, never through a wrapper script, in its own
+  process group. A time limit kills the whole group. `gcore` is a shell script that
+  starts gdb, so L3 runs `gdb -batch -ex "gcore <file>"` itself.
 - The agent starts each debugger with `Pdeathsig: SIGKILL`. If the agent dies while the
   debugger is attached, the debugger dies too, and the kernel resumes the target. The
   check above showed that.
+- In Go, the kernel sends `Pdeathsig` when the OS thread that started the child ends, not
+  the process (Go issue 27505). The goroutine that starts and waits for the debugger
+  calls `runtime.LockOSThread`, so the Go runtime cannot end that thread early.
 - After a stopping request, the pod has a cooldown of 60 s. Each node runs one stopping
   request at a time. `process_stats` and `profile_cpu` never stop the process, so they
   have no cooldown.
@@ -780,11 +803,11 @@ liveness probe, and then the kubelet restarts the container.
 - The MCP server makes the request ID: `live-<unix time>-<8 random hex digits>`. The
   result uses the same ID, in `live/<id>/`. The PID and the node go in `meta.json`.
 - The agent reads one small object, `live/requests/.generation`, every 2 s, and lists
-  `live/requests/` only when its ETag changes. The MCP server rewrites it after each
-  request. Agents read it only when `live.enabled` is `true`. One GET every 2 s is about
+  `live/requests/` only when its ETag changes. After each request, the MCP server
+  rewrites it with the new request ID, so that its content and its ETag change. Agents read it only when `live.enabled` is `true`. One GET every 2 s is about
   1.3 million GETs a month for each node. A LIST every 2 s would cost more than ten
   times as much on AWS.
-- A request expires 2 minutes after its S3 `LastModified` time, not a time in the file.
+- A request expires 2 minutes after the signed time in the request.
 - The agent deletes the request file after it writes the result, or after it refuses.
   A bucket lifecycle rule on `live/requests/` removes what is left after one day.
 - A refusal writes `live/<id>/error.json`, and the tool returns its text.
@@ -810,7 +833,37 @@ docs give the rule, with a default of 7 days. A live core holds current secrets 
 healthy service, so it is more sensitive than a crash core. The MCP download cache also
 holds it, until the MCP pod restarts.
 
-### L1: request path, safety rules, and process statistics
+### L1a: request path and safety rules
+
+L1a builds the whole path with one request kind, `ping`. The agent on the pod's node
+answers it with its node name. This tests the queue, the signature, and the rules
+before any tool reads a process.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | A `ping` for an opted-in pod returns the node name of the pod | `TestLivePing` |
+| 2 | A request for a pod without the annotation fails with "pod is not opted in" | `TestLiveRefusesWithoutOptIn` |
+| 3 | An agent takes only the requests for pods on its own node | `TestLiveRequestOtherNode` |
+| 4 | A bad kind, name, `seconds`, or an unknown field fails before any lookup | `TestLiveRequestValidated` |
+| 5 | A request with no signature, or a wrong one, fails | `TestLiveRequestSignature` |
+| 6 | An old signed request under a new file name fails, and so does an ID that has a result | `TestLiveRequestReplay` |
+| 7 | A request expires 2 minutes after its signed time | `TestLiveRequestExpires` |
+| 8 | The agent deletes the request after a result or a refusal | `TestLiveRequestDeleted` |
+| 9 | The agent lists requests only when `.generation` changes, and each write changes it | `TestLiveQueueGeneration` |
+| 10 | Without a token, or without `live.enabled`, the HTTP server lists no live tools | `TestLiveToolsNeedToken` |
+| 11 | The stdio server never lists the live tools | `TestStdioNoLiveTools` |
+| 12 | `list_crashes` does not show `live/` | `TestListCrashesSkipsLive` |
+| 13 | A live ID with a bad pattern or a path trick fails | `TestLiveIDChecked` |
+| 14 | After a timeout, the tool returns the ID and the causes, and `get_live` returns the result later | `TestGetLiveAfterTimeout` |
+| 15 | `list_live` lists live results, newest first | `TestListLive` |
+| 16 | Each request logs one "live request" event | `TestLiveRequestLogged` |
+| 17 | The chart sets `hostPID` only when `live.enabled` is `true`, and uses `mcp.s3ExistingSecret` for the MCP server | `helm template` check in `make lint` |
+| 18 | The quickstart and `scripts/demo` allow the read-only tools by name, not `mcp__corectx` | check in `make lint` |
+
+Docs: `docs/configuration.md` (the `live.*` values, `mcp.s3ExistingSecret`, the
+annotation, the S3 permissions, and the lifecycle rules), and troubleshooting.
+
+### L1b: process statistics, and the choice of container and process
 
 `process_stats(namespace, pod, container, process, seconds)` reads `/proc` once each
 second, for 1 to 30 seconds (default 10). The card lists the processes of the container,
@@ -820,31 +873,14 @@ end, and maximum), threads, open files, process states, and context switches. It
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
-| 1 | A request for a pod without the annotation fails with "pod is not opted in" | `TestLiveRefusesWithoutOptIn` |
-| 2 | An agent takes only the requests for pods on its own node | `TestLiveRequestOtherNode` |
-| 3 | A bad kind, name, `seconds`, or an unknown field fails before any lookup | `TestLiveRequestValidated` |
-| 4 | A request with no signature, or a wrong one, fails | `TestLiveRequestSignature` |
-| 5 | A request expires 2 minutes after its `LastModified` time | `TestLiveRequestExpires` |
-| 6 | The agent deletes the request after a result or a refusal | `TestLiveRequestDeleted` |
-| 7 | The agent lists requests only when `.generation` changes | `TestLiveQueueGeneration` |
-| 8 | The agent finds the processes from the container ID in `/proc/<pid>/cgroup` | `TestFindContainerPID` |
-| 9 | The container choice follows the input, the annotation, or the only container. Else the error lists the names | `TestPickContainer` |
-| 10 | The process choice follows the input, the only process, the one child of PID 1, or the most CPU time. The card says why | `TestPickProcess` |
-| 11 | `process_stats` lists the processes and returns the statistics for 1 to 30 s. Other values fail | `TestProcessStats` |
-| 12 | Without a token, or without `live.enabled`, the HTTP server lists no live tools | `TestLiveToolsNeedToken` |
-| 13 | The stdio server never lists the live tools | `TestStdioNoLiveTools` |
-| 14 | `list_crashes` does not show `live/` | `TestListCrashesSkipsLive` |
-| 15 | A live ID with a bad pattern or a path trick fails | `TestLiveIDChecked` |
-| 16 | After a timeout, the tool returns the ID and the causes, and `get_live` returns the result later | `TestGetLiveAfterTimeout` |
-| 17 | `list_live` lists live results, newest first | `TestListLive` |
-| 18 | `get_thread`, `get_frame`, and `get_locals` on a kind without stacks give the errors in the table above | `TestLiveToolWrongKind` |
-| 19 | Each request logs one "live request" event | `TestLiveRequestLogged` |
-| 20 | The chart sets `hostPID` only when `live.enabled` is `true` | `helm template` check in `make lint` |
-| 21 | The quickstart and `scripts/demo` allow the read-only tools by name, not `mcp__corectx` | check in `make lint` |
+| 1 | The agent finds the processes from the container ID in `/proc/<pid>/cgroup` | `TestFindContainerPID` |
+| 2 | The container choice follows the input, the annotation, or the only container. Else the error lists the names | `TestPickContainer` |
+| 3 | The process choice follows the input, the only process, the one child of the oldest process, or the most CPU time. The card says why | `TestPickProcess` |
+| 4 | With `shareProcessNamespace`, the choice never picks the pause container | `TestPickProcessSharedNamespace` |
+| 5 | `process_stats` lists the processes and returns the statistics for 1 to 30 s. Other values fail | `TestProcessStats` |
+| 6 | `get_thread`, `get_frame`, and `get_locals` on a kind without stacks give the errors in the table above | `TestLiveToolWrongKind` |
 
-Docs: `docs/configuration.md` (the `live.*` values, the annotation, the S3 permissions,
-and the lifecycle rules), a quickstart section "Inspect a running service",
-troubleshooting, and the README tool list.
+Docs: a quickstart section "Inspect a running service", and the README tool list.
 
 ### L2: live stack snapshot
 
@@ -863,8 +899,8 @@ shows the pause time.
 | 3 | The target runs after the snapshot, for C and for Go | `TestSnapshotTargetSurvives` |
 | 4 | The card shows the pause time | `TestSnapshotPauseTime` |
 | 5 | At `live.maxPause`, the agent stops the debugger, and the target runs on | `TestSnapshotTimeout` |
-| 6 | If the agent dies while the debugger is attached, the target runs on | `TestSnapshotAgentDies` |
-| 7 | The agent refuses when `live.maxPause` is more than half the liveness budget | `TestSnapshotProbeBudget` |
+| 6 | If the agent dies while the debugger is attached, the target runs on, for gdb and for dlv | `TestSnapshotAgentDies` |
+| 7 | The agent refuses when `live.maxPause` is more than half the liveness budget. With no liveness probe, only `live.maxPause` applies | `TestSnapshotProbeBudget` |
 | 8 | A second stopping request for the pod within 60 s fails, and names the time left | `TestSnapshotCooldown` |
 | 9 | A node runs one stopping request at a time | `TestSnapshotOnePerNode` |
 | 10 | If the start time of the PID changes, the agent stops and reports an error | `TestSnapshotPIDReuse` |
@@ -877,7 +913,8 @@ Docs: the quickstart section, and the tool table in section 5.
 ### L3: core snapshot
 
 `snapshot_core(namespace, pod, container, process)` writes a core of the running
-process with `gcore`, for C and for Go. The agent uploads it like a crash, so
+process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use the
+`gcore` script, so that a kill reaches gdb. The agent uploads it like a crash, so
 `get_frame` and `get_locals` work on it.
 
 - The chart value `live.allowCore` (default `false`) turns this tool on, apart from the
@@ -896,6 +933,8 @@ process with `gcore`, for C and for Go. The agent uploads it like a crash, so
 | 4 | A pause estimate over the liveness rule fails before the dump | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool | `TestSnapshotCoreNeedsAllow` |
 | 6 | The card shows the dump time | `TestSnapshotCorePause` |
+| 7 | When the dump passes its time limit, the agent kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
+| 8 | If the agent dies during the dump, the target runs on | `TestSnapshotCoreAgentDies` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
@@ -969,7 +1008,8 @@ prints the cards. Each stage adds its tool to the demo.
    - **S3:** crash cards in the resource list.
 5. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
 6. **M5 (proposed):** live inspection of a running service. Each stage is built test first.
-   - **L1:** request path, safety rules, and process statistics.
+   - **L1a:** request path and safety rules.
+   - **L1b:** process statistics, and the choice of container and process.
    - **L2:** live stack snapshot.
    - **L3:** core snapshot.
    - **L4:** CPU profile.
