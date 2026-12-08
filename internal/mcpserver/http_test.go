@@ -117,6 +117,15 @@ func TestTokenTooShort(t *testing.T) {
 	}
 }
 
+func TestTokenWhitespace(t *testing.T) {
+	for _, token := range []string{goodToken + "\n", " " + goodToken, goodToken + "\r\n"} {
+		_, err := HTTPHandler(New(dirStore(t.TempDir()), t.TempDir()), token, log.New(io.Discard, "", 0))
+		if err == nil || !strings.Contains(err.Error(), "space") {
+			t.Errorf("token %q: error %v, want one that names the spaces or newline", token[len(token)-2:], err)
+		}
+	}
+}
+
 func TestNoTokenWarns(t *testing.T) {
 	url, logs := httpServer(t, "")
 	got, err := listCrashes(t, url, "")
