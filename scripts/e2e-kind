@@ -14,7 +14,7 @@ expect() {
 	shift 2
 	if out=$("$@" 2>&1); then got=allow; else got=deny; fi
 	if [ "$got" = "$want" ] && [ "$got" = deny ]; then
-		echo "ok    $name: $(echo "$out" | tail -1 | sed -E 's/.*(denied request|is invalid|forbidden): //' | cut -c1-110)"
+		echo "ok    $name: $(echo "$out" | grep -v 'some validation rules were not checked' | tail -1 | sed -E 's/.*(denied request|is invalid|forbidden): //' | cut -c1-110)"
 	elif [ "$got" = "$want" ]; then
 		echo "ok    $name"
 	else
@@ -34,7 +34,8 @@ as() {
 }
 
 # request <user> <name> <requester> [more spec lines]: create a request as user. The
-# spec has pod web-0 and kind ping, unless the extra lines set them.
+# spec has pod web-0 and kind ping, unless the extra lines set them. The name can carry
+# more metadata in flow style: "m1, finalizers: [example.com/x]".
 request() {
 	extra=${4:-}
 	case $extra in *"pod:"*) ;; *) extra="$extra
@@ -56,6 +57,15 @@ approve() {
 		-p "{\"spec\":{\"approval\":{\"by\":\"$3\",\"podUID\":\"$4\",\"breakGlass\":${5:-false}}}}"
 }
 
+# patch <user> <name> <merge patch>
+patch() {
+	as "$1" -n demo patch inspectrequest "$2" --type merge -p "$3"
+}
+
+# A service account name can have 339 characters: system:serviceaccount:<63>:<253>.
+long=system:serviceaccount:$(printf '%63s' '' | tr ' ' n):$(printf '%253s' '' | tr ' ' s)
+name512=$(printf '%512s' '' | tr ' ' u)
+
 kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --wait 120s
 [ "${KEEP:-}" = 1 ] || trap 'kind delete cluster --name "$CLUSTER"' EXIT
 
@@ -65,9 +75,9 @@ k wait --for condition=established crd/inspectrequests.corectx.dev --timeout=60s
 k create namespace demo --dry-run=client -o yaml | k apply -f -
 k -n demo delete inspectrequests --all >/dev/null
 k -n demo create rolebinding requesters --clusterrole corectx-requester \
-	--user alice --user carol --user dave --dry-run=client -o yaml | k apply -f -
+	--user alice --user carol --user dave --user "$long" --dry-run=client -o yaml | k apply -f -
 k -n demo create rolebinding approvers --clusterrole corectx-approver \
-	--user bob --user dave --group corectx:oncall --dry-run=client -o yaml | k apply -f -
+	--user bob --user dave --user "$long" --group corectx:oncall --dry-run=client -o yaml | k apply -f -
 
 # The API server loads a new policy after a few seconds.
 for _ in $(seq 30); do
@@ -94,10 +104,27 @@ expect deny "an approval with the wrong pod UID" approve bob r10 bob other-uid
 expect deny "break-glass when the approver is another person" approve bob r10 bob u10 true
 expect deny "an approval cannot change other fields" as bob -n demo patch inspectrequest r10 --type merge \
 	-p '{"spec":{"pod":"db-0","approval":{"by":"bob","podUID":"u10","breakGlass":false}}}'
+expect deny "an approver removes an approval" patch bob r1 '{"spec":{"approval":null}}'
+expect deny "an approval after any other change" patch bob r1 '{"spec":{"reason":"later"}}'
+expect deny "an approver adds a field" patch bob r10 '{"spec":{"container":"app"}}'
+request alice r11 alice >/dev/null
+expect deny "an approval before status.podUID is set" approve bob r11 bob u11
+expect deny "a user with only the requester role approves" approve alice r4 alice u4
 expect deny "a user writes status" as alice -n demo patch inspectrequest r10 --subresource=status --type merge -p '{"status":{"phase":"Done"}}'
 expect deny "an approver writes status" as bob -n demo patch inspectrequest r10 --subresource=status --type merge -p '{"status":{"phase":"Done"}}'
 expect deny "a user deletes a request" as alice -n demo delete inspectrequest r10
 expect deny "an approver deletes a request" as bob -n demo delete inspectrequest r10
+
+echo "== metadata"
+owner='ownerReferences: [{apiVersion: v1, kind: ConfigMap, name: gone, uid: 00000000-0000-0000-0000-000000000000}]'
+expect deny "a request is created with an owner reference" request alice "m1, $owner" alice
+expect deny "a request is created with a finalizer" request alice "m2, finalizers: [example.com/keep]" alice
+expect deny "an approver adds an owner reference" patch bob r10 \
+	'{"metadata":{"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"gone","uid":"00000000-0000-0000-0000-000000000000"}]}}'
+expect deny "an approver adds a finalizer" patch bob r10 '{"metadata":{"finalizers":["example.com/keep"]}}'
+expect allow "an approver adds a label" patch bob r10 '{"metadata":{"labels":{"team":"shop"}}}'
+# A foreground delete sets a finalizer, and the garbage collector removes it with an update.
+expect allow "the cluster admin deletes a request, foreground" k -n demo delete inspectrequest r11 --cascade=foreground --timeout=30s
 
 echo "== schema"
 reason500=$(printf '%500s' '' | tr ' ' x)
@@ -115,6 +142,30 @@ expect deny "a pod name with a space" request alice s4 alice "  pod: web 0"
 expect deny "a container name with a slash" request alice s5 alice "  container: a/b"
 expect deny "a process name with a slash" request alice s6 alice "  process: ../x"
 expect deny "a reason over 500 characters" request alice s7 alice "  reason: ${reason500}x"
+expect allow "a user name of 339 characters creates a request" request "$long" s8 "$long"
+pod_uid s0 us0
+expect allow "a user name of 339 characters approves" approve "$long" s0 "$long" us0
+expect deny "a requester over 512 characters" request alice s9 "${name512}u"
+request alice s10 alice >/dev/null && pod_uid s10 us10
+expect deny "an approval.by over 512 characters" approve bob s10 "${name512}u" us10
+
+# The schema holds the rules that need no user name, so they apply with no policy.
+rules=$(k get crd inspectrequests.corectx.dev -o go-template='{{range index (index .spec.versions 0).schema.openAPIV3Schema.properties.spec "x-kubernetes-validations"}}{{.rule}}{{"\n"}}{{end}}')
+# shellcheck disable=SC2016
+fields=$(k get crd inspectrequests.corectx.dev -o go-template='{{range $k, $v := (index .spec.versions 0).schema.openAPIV3Schema.properties.spec.properties}}{{$k}} {{end}}')
+names_field() { echo "$rules" | grep -qE "oldSelf\.\??$1([^A-Za-z]|\$)"; }
+for f in $fields; do
+	[ "$f" = approval ] && continue
+	expect allow "the schema rule \"only spec.approval can change\" names spec.$f" names_field "$f"
+done
+k delete validatingadmissionpolicybinding corectx-inspectrequest >/dev/null
+for _ in $(seq 30); do
+	if request alice policy-probe bob >/dev/null 2>&1; then break; fi
+	sleep 2
+done
+expect deny "with no policy, a request is created with an approval" request alice n1 alice "  approval: {by: bob, podUID: u1}"
+expect deny "with no policy, a field other than the approval changes" patch bob s10 '{"spec":{"pod":"db-0"}}'
+expect deny "with no policy, an approval changes" approve bob r1 bob u9
 
 [ "$fails" = 0 ] || {
 	echo "$fails checks failed" >&2
