@@ -1,9 +1,20 @@
 package mcpserver
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/benkelly/corectx/internal/live"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -16,7 +27,179 @@ type Live struct {
 	Poll      time.Duration // how often a tool reads the request while it waits
 }
 
-// NewWithLive returns an MCP server. With l, it also has the live inspection tools.
-func NewWithLive(store Store, cache string, l *Live) *mcp.Server {
-	return New(store, cache)
+type pingArgs struct {
+	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the pod"`
+	Pod       string `json:"pod" jsonschema:"name of a pod with the annotation corectx.dev/inspect: \"true\""`
+	Reason    string `json:"reason,omitempty" jsonschema:"why you ask, for the approver and the audit log, 500 characters at most"`
+}
+
+type liveIDArgs struct {
+	ID string `json:"id" jsonschema:"live result ID from ping_pod or list_live, such as 1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"`
+}
+
+func (h *handlers) addLive(s *mcp.Server, l *Live) {
+	h.live = l
+	closed, no := false, false
+	mcp.AddTool(s, &mcp.Tool{Name: "ping_pod", Title: "Ping a pod",
+		Description: "Ask the corectx controller to run a short Job on the node of a pod, and return the node name and its process count. " +
+			"This creates an InspectRequest. If it needs an approval, a person must approve it, and you get the request name and a live ID for get_live.",
+		Annotations: &mcp.ToolAnnotations{Title: "Ping a pod", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
+		h.pingPod)
+	read := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &closed}
+	mcp.AddTool(s, &mcp.Tool{Name: "get_live", Title: "Get live result",
+		Description: "Get the card of one live result, or the state of its request while it waits or runs.", Annotations: read}, h.getLive)
+	mcp.AddTool(s, &mcp.Tool{Name: "list_live", Title: "List live results",
+		Description: "List live results, newest first: ID, time, pod, kind, and summary.", Annotations: read}, h.listLive)
+}
+
+func (h *handlers) pingPod(ctx context.Context, _ *mcp.CallToolRequest, a pingArgs) (*mcp.CallToolResult, any, error) {
+	l := h.live
+	spec := live.Spec{Requester: l.Requester, Pod: a.Pod, Kind: "ping", Reason: a.Reason}
+	if !namespaceName.MatchString(a.Namespace) {
+		return nil, nil, fmt.Errorf("bad namespace %q", a.Namespace)
+	}
+	if err := spec.Validate(); err != nil {
+		return nil, nil, err
+	}
+	res := l.Dyn.Resource(live.Resource).Namespace(a.Namespace)
+	list, err := res.List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	open := 0
+	for _, u := range list.Items {
+		phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
+		if !slices.Contains([]string{live.Done, live.Failed, live.Refused}, phase) {
+			open++
+		}
+	}
+	if open >= l.MaxOpen {
+		return nil, nil, fmt.Errorf("%d requests are open in namespace %s, the limit is %d. Wait until some finish", open, a.Namespace, l.MaxOpen)
+	}
+	r := &live.Request{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "corectx.dev/v1alpha1", Kind: "InspectRequest"},
+		ObjectMeta: metav1.ObjectMeta{Name: "ping-" + strings.ToLower(rand.Text()[:8]), Namespace: a.Namespace},
+		Spec:       spec,
+	}
+	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	u, err := res.Create(ctx, &unstructured.Unstructured{Object: obj}, metav1.CreateOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	created, err := toRequest(u)
+	if err != nil {
+		return nil, nil, err
+	}
+	return h.wait(ctx, created)
+}
+
+// wait reads the request until it ends, waits for an approval, or l.Wait passes.
+func (h *handlers) wait(ctx context.Context, r *live.Request) (*mcp.CallToolResult, any, error) {
+	l, id := h.live, live.ResultID(r)
+	deadline := time.Now().Add(l.Wait)
+	for {
+		u, err := l.Dyn.Resource(live.Resource).Namespace(r.Namespace).Get(ctx, r.Name, metav1.GetOptions{})
+		if err != nil {
+			return nil, nil, err
+		}
+		if r, err = toRequest(u); err != nil {
+			return nil, nil, err
+		}
+		switch s := r.Status; {
+		case s.Phase == live.Done:
+			return h.result(ctx, r, id)
+		case s.Phase == live.Failed || s.Phase == live.Refused:
+			return nil, nil, fmt.Errorf("request %s in namespace %s: %s: %s", r.Name, r.Namespace, s.Phase, s.Message)
+		case s.Phase == live.Pending && strings.HasPrefix(s.Message, "waiting for approval"):
+			return text(fmt.Sprintf("Request %s in namespace %s waits for approval. A person with the approver role must approve request %s in namespace %s. "+
+				"Then call get_live with id %s.", r.Name, r.Namespace, r.Name, r.Namespace, id)), nil, nil
+		}
+		if time.Now().After(deadline) {
+			return text(fmt.Sprintf("Request %s in namespace %s is not done after %s. Call get_live with id %s later.",
+				r.Name, r.Namespace, l.Wait, id)), nil, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-time.After(l.Poll):
+		}
+	}
+}
+
+// result returns the card of a result in S3.
+func (h *handlers) result(ctx context.Context, r *live.Request, id string) (*mcp.CallToolResult, any, error) {
+	card, err := h.store.Get(ctx, "live/"+id, "card.md")
+	if err != nil {
+		return text(fmt.Sprintf("Request %s in namespace %s is done: %s. Its card is not in the store yet. Call get_live with id %s later.",
+			r.Name, r.Namespace, clean(r.Status.Message, 200), id)), nil, nil
+	}
+	return text(string(card)), nil, nil
+}
+
+func toRequest(u *unstructured.Unstructured) (*live.Request, error) {
+	r := &live.Request{}
+	return r, runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, r)
+}
+
+func checkLiveID(id string) error {
+	if !live.IDPattern.MatchString(id) {
+		return fmt.Errorf("bad live ID %q: use an ID from ping_pod or list_live", id)
+	}
+	return nil
+}
+
+func (h *handlers) getLive(ctx context.Context, _ *mcp.CallToolRequest, a liveIDArgs) (*mcp.CallToolResult, any, error) {
+	if err := checkLiveID(a.ID); err != nil {
+		return nil, nil, err
+	}
+	if card, err := h.store.Get(ctx, "live/"+a.ID, "card.md"); err == nil {
+		return text(string(card)), nil, nil
+	}
+	list, err := h.live.Dyn.Resource(live.Resource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range list.Items {
+		r, err := toRequest(&list.Items[i])
+		if err != nil || live.ResultID(r) != a.ID {
+			continue
+		}
+		phase := r.Status.Phase
+		if phase == "" {
+			phase = "new"
+		}
+		return text(fmt.Sprintf("Request %s in namespace %s is %s: %s. The result is not ready.",
+			r.Name, r.Namespace, phase, clean(r.Status.Message, 200))), nil, nil
+	}
+	return nil, nil, errors.New("no live result " + a.ID + ", and no request for it")
+}
+
+func (h *handlers) listLive(ctx context.Context, _ *mcp.CallToolRequest, a listArgs) (*mcp.CallToolResult, any, error) {
+	limit := a.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	ids, err := h.store.LiveIDs(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return checkLiveID(id) != nil })
+	slices.Sort(ids)
+	slices.Reverse(ids)
+	var b strings.Builder
+	for _, id := range ids[:min(len(ids), limit, 100)] {
+		var m live.ResultMeta
+		if raw, err := h.store.Get(ctx, "live/"+id, "meta.json"); err == nil {
+			json.Unmarshal(raw, &m)
+		}
+		fmt.Fprintf(&b, "%s  %s  %s/%s  %s  %s\n", id, clean(m.Time, 64), clean(m.Namespace, 64), clean(m.Pod, 64),
+			clean(m.Kind, 16), clean(m.Summary, 120))
+	}
+	if b.Len() == 0 {
+		return text("No live results found."), nil, nil
+	}
+	return text(b.String()), nil, nil
 }

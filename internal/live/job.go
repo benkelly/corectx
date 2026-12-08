@@ -26,7 +26,7 @@ var (
 // check refuses what the admission policy refuses and the controller can see itself. The
 // policy may have been missing when the request was admitted.
 func (r *Request) check() error {
-	if err := r.Spec.validate(); err != nil {
+	if err := r.Spec.Validate(); err != nil {
 		return err
 	}
 	switch a := r.Spec.Approval; {
@@ -40,7 +40,8 @@ func (r *Request) check() error {
 	return nil
 }
 
-func (s Spec) validate() error {
+// Validate checks the fields with the rules of the schema.
+func (s Spec) Validate() error {
 	switch {
 	case s.Requester == "" || len(s.Requester) > 512:
 		return errors.New("requester must have 1 to 512 characters")
@@ -128,8 +129,7 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 						Name:  "inspect",
 						Image: c.Image,
 						Args:  []string{"corectx", "inspect", r.Spec.Kind},
-						Env: []corev1.EnvVar{{Name: "NODE_NAME", ValueFrom: &corev1.EnvVarSource{
-							FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}}},
+						Env:   c.jobEnv(r),
 						SecurityContext: &corev1.SecurityContext{
 							Privileged:               &no,
 							AllowPrivilegeEscalation: &no,
@@ -151,4 +151,28 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 func nodeKey(name string) string {
 	sum := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(sum[:16])
+}
+
+// jobEnv tells the Job where to write its result.
+func (c *Controller) jobEnv(r *Request) []corev1.EnvVar {
+	env := []corev1.EnvVar{
+		{Name: "NODE_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}},
+		{Name: "CORECTX_LIVE_ID", Value: ResultID(r)},
+		{Name: "CORECTX_LIVE_NAMESPACE", Value: r.Namespace},
+		{Name: "CORECTX_LIVE_POD", Value: r.Spec.Pod},
+		{Name: "CORECTX_LIVE_REQUEST", Value: r.Name},
+	}
+	if c.S3.Endpoint == "" {
+		return env
+	}
+	key := func(k string) *corev1.EnvVarSource {
+		return &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: c.S3.Secret}, Key: k}}
+	}
+	return append(env,
+		corev1.EnvVar{Name: "S3_ENDPOINT", Value: c.S3.Endpoint},
+		corev1.EnvVar{Name: "S3_BUCKET", Value: c.S3.Bucket},
+		corev1.EnvVar{Name: "S3_SECURE", Value: c.S3.Secure},
+		corev1.EnvVar{Name: "S3_ACCESS_KEY", ValueFrom: key("access-key")},
+		corev1.EnvVar{Name: "S3_SECRET_KEY", ValueFrom: key("secret-key")})
 }

@@ -57,6 +57,8 @@ live:
   keepRequests: 24h
   maxJobsPerNode: 2
   maxJobsPerCluster: 10
+  # The MCP server refuses a new request when this many are open in the namespace.
+  maxOpenRequests: 20
   controller:
     resources: {}
 

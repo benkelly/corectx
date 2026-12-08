@@ -152,8 +152,15 @@ The server sends no notice when a new crash arrives. A client shows the new card
 time it asks for the resource list. A crash without a card, for example after a failed
 analysis, is not in the resource list. `list_crashes` shows it as "no card".
 
-To skip the permission prompt for each tool, add `"mcp__corectx"` to `permissions.allow`
-in `.claude/settings.json`. All six tools are read-only.
+To skip the permission prompt for the six crash tools, add them by name to
+`permissions.allow` in `.claude/settings.json`. They are read-only. Do not allow all of
+the server, because the live tool `ping_pod` creates a request in the cluster.
+
+```json
+{ "permissions": { "allow": ["mcp__corectx__list_crashes", "mcp__corectx__get_card",
+  "mcp__corectx__get_thread", "mcp__corectx__get_frame", "mcp__corectx__get_locals",
+  "mcp__corectx__compare_crashes"] } }
+```
 
 ## Analyse one core file
 

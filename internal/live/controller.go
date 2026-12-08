@@ -192,7 +192,7 @@ func (c *Controller) started(ctx context.Context, r *Request, j *batchv1.Job) er
 			return err
 		}
 	}
-	return c.setStatus(ctx, r, func(s *Status) { s.Phase, s.JobName, s.Message = Running, j.Name, "" })
+	return c.setStatus(ctx, r, func(s *Status) { s.Phase, s.JobName, s.ResultID, s.Message = Running, j.Name, ResultID(r), "" })
 }
 
 // needsApproval: a kind that needs capabilities always needs an approval, even if an
@@ -384,9 +384,18 @@ func (c *Controller) setStatus(ctx context.Context, r *Request, change func(*Sta
 
 // Ping returns the node name and the number of processes in procDir.
 func Ping(node, procDir string) (string, error) {
-	es, err := os.ReadDir(procDir)
+	n, err := CountProcesses(procDir)
 	if err != nil {
 		return "", err
+	}
+	return fmt.Sprintf("node %s, %d processes", node, n), nil
+}
+
+// CountProcesses returns the number of process folders in procDir.
+func CountProcesses(procDir string) (int, error) {
+	es, err := os.ReadDir(procDir)
+	if err != nil {
+		return 0, err
 	}
 	n := 0
 	for _, e := range es {
@@ -394,7 +403,7 @@ func Ping(node, procDir string) (string, error) {
 			n++
 		}
 	}
-	return fmt.Sprintf("node %s, %d processes", node, n), nil
+	return n, nil
 }
 
 // Run reconciles at the start, after each change of a request or an inspection Job, and

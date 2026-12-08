@@ -62,5 +62,14 @@ func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 }
 
 func (s S3Store) LiveIDs(ctx context.Context) ([]string, error) {
-	return nil, nil
+	var ids []string
+	for o := range s.Client.ListObjects(ctx, s.Bucket, minio.ListObjectsOptions{Prefix: "live/"}) {
+		if o.Err != nil {
+			return nil, o.Err
+		}
+		if id, ok := strings.CutSuffix(strings.TrimPrefix(o.Key, "live/"), "/"); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
