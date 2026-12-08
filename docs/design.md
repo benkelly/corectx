@@ -1049,6 +1049,23 @@ L1a is three PRs:
 | L1a-2 | the controller and the `ping` Job, with client-go | 3 to 13, 17, 25 |
 | L1a-3 | the live MCP tools | 14 to 16, 18 to 22, 24 |
 
+L1b decided these points:
+
+- The controller picks the container and passes its ID to the Job, because it has the
+  pod. A pod with two containers and no choice gets `Refused`, with the names.
+- The Job picks the process, because it sees `/proc`. A `process` input matches the name
+  in `/proc/<pid>/comm`. If several match, the one with the most CPU time wins.
+- The Job reads `/proc` through `fs.FS`, so a test can record each file it opens.
+- CPU percent uses 100 clock ticks each second, the value of Linux on amd64 and arm64.
+- The tool allows 1 to 30 seconds. The schema keeps 1 to 60 for `stats` and `profile`.
+- An empty or malformed container ID fails, because an empty ID is in every cgroup line.
+- `get_thread`, `get_frame`, `get_locals`, and `compare_crashes` with a live ID return
+  "a <kind> result has no stacks". L2 makes them work for `stacks`.
+- If a stats Job cannot finish, for example because the process ended, the card says
+  after how many seconds.
+- `get_live` without a namespace, for a user who cannot list across the cluster, says
+  to pass the namespace (a note from the review of L1a-3).
+
 L1a-3 decided these points:
 
 - The tool for the kind `ping` is `ping_pod(namespace, pod, reason)`.
