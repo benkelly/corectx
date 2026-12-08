@@ -34,7 +34,8 @@ const usage = `usage:
   corectx mcp --stdio                      MCP server on stdin and stdout, for an agent that starts it
   corectx controller                       live inspection controller (configuration from environment)
   corectx inspect ping                     inspection Job: print the node name and the process count
-  corectx inspect stats                    inspection Job: sample one process of a container`
+  corectx inspect stats                    inspection Job: sample one process of a container
+  corectx inspect copy <pid> <dir>         copy the files that a process maps, for a debugger`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -100,6 +101,25 @@ func main() {
 			n, err := live.CountProcesses("/proc")
 			return live.PingResult(m, n), err
 		})
+	case cmd == "inspect" && len(args) == 3 && args[0] == "copy":
+		pid, err := strconv.Atoi(args[1])
+		if err != nil || pid < 1 {
+			fail(usage)
+		}
+		maps, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
+		if err != nil {
+			log.Fatal(err)
+		}
+		copied, skipped, err := live.CopyMapped(fmt.Sprintf("/proc/%d/root", pid), live.ParseMaps(maps), args[2])
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, p := range copied {
+			fmt.Println("copied", p)
+		}
+		for _, s := range skipped {
+			fmt.Printf("skipped %s: %s\n", s.Path, s.Reason)
+		}
 	case cmd == "inspect" && len(args) == 1 && args[0] == "stats":
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			seconds, _ := strconv.Atoi(os.Getenv("CORECTX_LIVE_SECONDS"))

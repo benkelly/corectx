@@ -78,3 +78,23 @@ func TestCopyMappedFileChecksInode(t *testing.T) {
 		t.Error("the copy followed a symlink out of the root")
 	}
 }
+
+// TestCopyMappedStaysInDir: a path in maps is text from the target. With "..", the copy
+// must still land inside dir.
+func TestCopyMappedStaysInDir(t *testing.T) {
+	root, parent := t.TempDir(), t.TempDir()
+	dir := filepath.Join(parent, "a", "b")
+	os.WriteFile(filepath.Join(root, "escape2.so"), []byte("x"), 0o644)
+	m := mapOf(t, root, "/escape2.so")
+	m.Path = "/../../escape2.so"
+	copied, _, err := CopyMapped(root, []Mapping{m}, dir)
+	if err != nil || len(copied) != 1 {
+		t.Fatalf("copied %v, %v", copied, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "escape2.so")); err != nil {
+		t.Errorf("want the copy inside dir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "escape2.so")); err == nil {
+		t.Error("the copy left dir")
+	}
+}
