@@ -12,6 +12,7 @@
   test for each acceptance criterion, with the name from the table, before the code.
   Tests that need gdb, dlv, perf, or ptrace on a running process go in `make e2e-live`,
   which runs the container with `--privileged`.
+  Tests of the M5 admission policy and controller run against kind in `make e2e-kind`.
 - Run `make lint` before a commit. It checks Go, shell scripts, the chart, and Terraform.
 - MCP server and its tools: `internal/mcpserver`. `server_test.go` calls the tools through a
   real MCP client. Add a case there for each tool change.
