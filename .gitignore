@@ -4,3 +4,4 @@ bin/
 .terraform.lock.hcl
 *.tfstate*
 coverage.out
+.claude/settings.local.json
