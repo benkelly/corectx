@@ -12,6 +12,7 @@ import (
 
 	"github.com/benkelly/corectx/internal/live"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -196,6 +197,9 @@ func (h *handlers) getLive(ctx context.Context, _ *mcp.CallToolRequest, a liveID
 	}
 	// With a namespace, a user with the requester role in that namespace only can read it.
 	list, err := h.live.Dyn.Resource(live.Resource).Namespace(a.Namespace).List(ctx, metav1.ListOptions{})
+	if apierrors.IsForbidden(err) && a.Namespace == "" {
+		return nil, nil, fmt.Errorf("%s. If you can read requests in one namespace only, pass the namespace from ping_pod or process_stats", clean(err.Error(), 200))
+	}
 	if err != nil {
 		return nil, nil, err
 	}
