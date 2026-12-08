@@ -163,3 +163,94 @@ func TestControllerBadAutoApprove(t *testing.T) {
 		t.Errorf("CORECTX_LIVE_AUTO_APPROVE=pings: %v, stderr %q; want an exit with an error that names pings", err, stderr.String())
 	}
 }
+
+func TestLiveToolsNeedToken(t *testing.T) {
+	for _, tt := range []struct {
+		enabled, token string
+		stdio, want    bool
+	}{
+		{"", "", true, false},
+		{"", "0123456789abcdef0123456789abcdef", false, false},
+		{"true", "", true, true},
+		{"true", "", false, false}, // HTTP with no token
+		{"true", "0123456789abcdef0123456789abcdef", false, true},
+		{"false", "0123456789abcdef0123456789abcdef", false, false},
+	} {
+		t.Setenv("CORECTX_LIVE_ENABLED", tt.enabled)
+		t.Setenv("CORECTX_MCP_TOKEN", tt.token)
+		if got := liveEnabled(tt.stdio); got != tt.want {
+			t.Errorf("CORECTX_LIVE_ENABLED=%q, token %t, stdio %t: %t, want %t", tt.enabled, tt.token != "", tt.stdio, got, tt.want)
+		}
+	}
+}
+
+// TestStdioLiveWithoutCluster: with CORECTX_KUBE_CONTEXT, stdio mode uses that context and
+// names it. If the cluster does not answer, the crash tools still work, with a warning.
+func TestStdioLiveWithoutCluster(t *testing.T) {
+	dir := t.TempDir()
+	kubeconfig := filepath.Join(dir, "config")
+	os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+current-context: a
+clusters:
+- {name: a, cluster: {server: "https://127.0.0.1:9"}}
+- {name: b, cluster: {server: "https://127.0.0.1:7"}}
+contexts:
+- {name: a, context: {cluster: a, user: u}}
+- {name: b, context: {cluster: b, user: u}}
+users:
+- {name: u, user: {token: x}}
+`), 0o600)
+	cmd := exec.Command(corectxBinary(t), "mcp", "--stdio")
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+kubeconfig, "CORECTX_KUBE_CONTEXT=b", "CORECTX_LIVE_ENABLED=true",
+		"S3_ENDPOINT=127.0.0.1:1", "S3_ACCESS_KEY=k", "S3_SECRET_KEY=s", "CORECTX_CACHE="+t.TempDir())
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	for _, m := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+	} {
+		io.WriteString(stdin, m+"\n")
+	}
+	// Keep stdin open until the answer, so that the server does not stop first.
+	answer := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(nil, 1<<20)
+		for sc.Scan() {
+			if strings.Contains(sc.Text(), `"id":2`) {
+				answer <- sc.Text()
+				return
+			}
+		}
+		answer <- ""
+	}()
+	tools := ""
+	select {
+	case tools = <-answer:
+	case <-time.After(60 * time.Second):
+	}
+	stdin.Close()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case <-exited: // stderr is complete only after the exit
+	case <-time.After(30 * time.Second):
+		t.Fatal("no exit 30 s after stdin closed")
+	}
+	if tools == "" || !strings.Contains(tools, "list_crashes") || strings.Contains(tools, "ping_pod") {
+		t.Errorf("tools/list: want the crash tools and no live tools:\n%s\nstderr:\n%s", tools, stderr.String())
+	}
+	for _, want := range []string{"warning", "context b", "https://127.0.0.1:7"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr does not contain %q:\n%s", want, stderr.String())
+		}
+	}
+}

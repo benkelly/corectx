@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 const usage = `usage:
@@ -81,7 +83,7 @@ func main() {
 		if err != nil {
 			cache = os.TempDir()
 		}
-		srv := newMCPServer(filepath.Join(cache, "corectx"))
+		srv := newMCPServer(filepath.Join(cache, "corectx"), true)
 		log.Printf("MCP server on stdio, version %s", mcpserver.Version)
 		if err := mcpserver.ServeStdio(context.Background(), srv, os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
@@ -93,15 +95,44 @@ func main() {
 		defer shutdown(context.Background())
 		runController(ctx, events)
 	case cmd == "inspect" && len(args) == 1 && args[0] == "ping":
-		msg, err := live.Ping(os.Getenv("NODE_NAME"), "/proc")
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Println(msg)
-		os.WriteFile("/dev/termination-log", []byte(msg), 0o644)
+		inspectPing()
 	default:
 		fail(usage)
 	}
+}
+
+// inspectPing counts the processes on the node, writes the result to live/<id>/ in S3 if
+// S3_ENDPOINT is set, and writes the summary to the termination message of the Job.
+func inspectPing() {
+	n, err := live.CountProcesses("/proc")
+	if err != nil {
+		log.Fatal(err)
+	}
+	files := live.PingResult(live.ResultMeta{Time: time.Now().UTC().Format(time.RFC3339), Kind: "ping",
+		Namespace: os.Getenv("CORECTX_LIVE_NAMESPACE"), Pod: os.Getenv("CORECTX_LIVE_POD"),
+		Request: os.Getenv("CORECTX_LIVE_REQUEST"), Node: os.Getenv("NODE_NAME")}, n)
+	var m live.ResultMeta
+	json.Unmarshal(files["meta.json"], &m)
+	if os.Getenv("S3_ENDPOINT") != "" {
+		client, bucket, err := capture.S3FromEnv()
+		if err != nil {
+			log.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := live.Upload(ctx, client, bucket, os.Getenv("CORECTX_LIVE_ID"), files); err != nil {
+			os.WriteFile("/dev/termination-log", []byte("upload: "+err.Error()), 0o644)
+			log.Fatal(err)
+		}
+	}
+	fmt.Println(m.Summary)
+	os.WriteFile("/dev/termination-log", []byte(m.Summary), 0o644)
+}
+
+// liveEnabled is true if the MCP server lists the live tools: with CORECTX_LIVE_ENABLED,
+// and over HTTP only with a token.
+func liveEnabled(stdio bool) bool {
+	return os.Getenv("CORECTX_LIVE_ENABLED") == "true" && (stdio || os.Getenv("CORECTX_MCP_TOKEN") != "")
 }
 
 // runController reads the configuration from CORECTX_LIVE_* and runs the controller.
@@ -134,6 +165,8 @@ func runController(ctx context.Context, events *slog.Logger) {
 		KeepRequests:      envDuration("CORECTX_LIVE_KEEP_REQUESTS", 24*time.Hour),
 		MaxJobsPerNode:    envInt("CORECTX_LIVE_MAX_JOBS_PER_NODE", 2),
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
+		S3: live.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), Bucket: envOr("S3_BUCKET", "corectx"),
+			Secure: envOr("S3_SECURE", "false"), Secret: os.Getenv("CORECTX_LIVE_S3_SECRET")},
 	}
 	log.Printf("live controller: Jobs in namespace %s with image %s", c.Namespace, c.Image)
 	if err := c.Run(ctx); err != nil && ctx.Err() == nil {
@@ -174,7 +207,7 @@ func logging(ctx context.Context, service string, out io.Writer) (*slog.Logger, 
 
 // newMCPServer builds the MCP server from the S3_* variables. CORECTX_CACHE overrides
 // the cache folder.
-func newMCPServer(defaultCache string) *mcp.Server {
+func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 	client, bucket, err := capture.S3FromEnv()
 	if err != nil {
 		log.Fatal(err)
@@ -186,7 +219,61 @@ func newMCPServer(defaultCache string) *mcp.Server {
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		log.Fatal(err)
 	}
-	return mcpserver.New(mcpserver.S3Store{Client: client, Bucket: bucket}, cache)
+	store := mcpserver.S3Store{Client: client, Bucket: bucket}
+	if !liveEnabled(stdio) {
+		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
+			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")
+		}
+		return mcpserver.New(store, cache)
+	}
+	l, err := newLive(stdio)
+	if err != nil {
+		log.Printf("warning: the live tools are off: %v", err)
+		return mcpserver.New(store, cache)
+	}
+	return mcpserver.NewWithLive(store, cache, l)
+}
+
+// newLive connects to the Kubernetes API: in stdio mode with the kubeconfig of the user, in
+// the context CORECTX_KUBE_CONTEXT or the current one, and in the cluster with the service
+// account. It logs the context and the API server, so that a user sees which cluster.
+func newLive(stdio bool) (*mcpserver.Live, error) {
+	where := "in-cluster"
+	cfg, err := rest.InClusterConfig()
+	if stdio {
+		cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
+			&clientcmd.ConfigOverrides{CurrentContext: os.Getenv("CORECTX_KUBE_CONTEXT")})
+		raw, rawErr := cc.RawConfig()
+		if rawErr != nil {
+			return nil, rawErr
+		}
+		where = "context " + raw.CurrentContext
+		if c := os.Getenv("CORECTX_KUBE_CONTEXT"); c != "" {
+			where = "context " + c
+		}
+		cfg, err = cc.ClientConfig()
+	}
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("live tools: %s, API server %s", where, cfg.Host)
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	user, err := live.WhoAmI(ctx, kube)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("live tools: requests come from %s", user)
+	return &mcpserver.Live{Dyn: dyn, Requester: user, MaxOpen: envInt("CORECTX_LIVE_MAX_OPEN_REQUESTS", 20),
+		Wait: envDuration("CORECTX_LIVE_WAIT", 30*time.Second), Poll: time.Second}, nil
 }
 
 func serveMCP() {
@@ -194,7 +281,7 @@ func serveMCP() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"))
+	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"), false)
 	token, set := os.LookupEnv("CORECTX_MCP_TOKEN")
 	if set && token == "" {
 		log.Fatal("CORECTX_MCP_TOKEN is set but empty; set a token, or unset the variable to run without one")

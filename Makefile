@@ -27,6 +27,14 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -q "hostPID: true"
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q 'name: t-controller'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.autoApprove={}' --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_AUTO_APPROVE | grep -q 'value: ""'
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/mcp.yaml | grep -A1 CORECTX_LIVE_ENABLED | grep -q '"true"'
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --show-only templates/mcp.yaml | grep -q CORECTX_LIVE_ENABLED
+	! grep -nE 'allowedTools mcp__corectx( |$$)|"mcp__corectx"' scripts/demo docs/quickstart.md
+	! grep -nE '^[[:space:]]*UID=' README.md docs/*.md
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -c '^kind: RoleBinding$$')" = 2
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop}' --show-only templates/mcp.yaml | grep -q '^kind: ClusterRoleBinding$$'
+	grep -q mcp__corectx__get_card scripts/demo
+	grep -q mcp__corectx__get_card docs/quickstart.md
 	terraform fmt -check -recursive deploy/terraform
 	terraform -chdir=deploy/terraform init -backend=false -input=false >/dev/null
 	terraform -chdir=deploy/terraform validate

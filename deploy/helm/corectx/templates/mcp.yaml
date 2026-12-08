@@ -1,6 +1,6 @@
 {{- if .Values.mcp.enabled }}
-# The MCP server has no authentication: keep the Service internal and reach it with
-# kubectl port-forward.
+# Keep the Service internal and reach it with kubectl port-forward. With live.enabled, the
+# server creates InspectRequest objects with its own service account.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,7 +17,11 @@ spec:
         {{- include "corectx.labels" . | nindent 8 }}
         app.kubernetes.io/component: mcp
     spec:
+      {{- if .Values.live.enabled }}
+      serviceAccountName: {{ .Release.Name }}-mcp
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
@@ -39,6 +43,12 @@ spec:
               value: /tmp/cache
             - name: CORECTX_MCP_ADDR
               value: {{ printf ":%v" .Values.mcp.port | quote }}
+            {{- if .Values.live.enabled }}
+            - name: CORECTX_LIVE_ENABLED
+              value: "true"
+            - name: CORECTX_LIVE_MAX_OPEN_REQUESTS
+              value: {{ .Values.live.maxOpenRequests | quote }}
+            {{- end }}
             {{- with .Values.mcp.existingSecret }}
             - name: CORECTX_MCP_TOKEN
               valueFrom:
@@ -75,4 +85,48 @@ spec:
     - name: mcp
       port: {{ .Values.mcp.port }}
       targetPort: mcp
+{{- if .Values.live.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-mcp
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+{{- range .Values.live.namespaces }}
+---
+# The MCP server can create, get, list, and watch requests in this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-mcp-requester
+  namespace: {{ . }}
+  labels: {{- include "corectx.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: corectx-requester
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Release.Name }}-mcp
+    namespace: {{ $.Release.Namespace }}
+{{- else }}
+---
+# With no live.namespaces, the MCP server can create, get, list, and watch requests in
+# every namespace. A pod still needs the opt-in annotation, and a kind with capabilities
+# still needs a person to approve.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-mcp-requester
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: corectx-requester
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-mcp
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}
 {{- end }}

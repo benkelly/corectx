@@ -47,6 +47,7 @@ type Controller struct {
 	KeepRequests      time.Duration
 	MaxJobsPerNode    int
 	MaxJobsPerCluster int
+	S3                S3Config
 	Events            *slog.Logger
 	Now               func() time.Time
 }
@@ -152,7 +153,7 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 		return 0, c.finish(ctx, r, Refused, "pod UID changed: the pod "+r.Spec.Pod+" is not the pod that was requested or approved")
 	}
 	if r.Spec.Approval == nil && needsApproval(r.Spec, c.AutoApprove) {
-		return left, c.pending(ctx, r, fmt.Sprintf("waiting for approval: a person with the approver role must approve request %s in namespace %s", r.Name, r.Namespace))
+		return left, c.pending(ctx, r, fmt.Sprintf("%s: a person with the approver role must approve request %s in namespace %s", WaitingForApproval, r.Name, r.Namespace))
 	}
 	if j := jobFor(*jobs, r); j != nil {
 		return 0, c.started(ctx, r, j)
@@ -191,7 +192,7 @@ func (c *Controller) started(ctx context.Context, r *Request, j *batchv1.Job) er
 			return err
 		}
 	}
-	return c.setStatus(ctx, r, func(s *Status) { s.Phase, s.JobName, s.Message = Running, j.Name, "" })
+	return c.setStatus(ctx, r, func(s *Status) { s.Phase, s.JobName, s.ResultID, s.Message = Running, j.Name, ResultID(r), "" })
 }
 
 // needsApproval: a kind that needs capabilities always needs an approval, even if an
@@ -383,9 +384,18 @@ func (c *Controller) setStatus(ctx context.Context, r *Request, change func(*Sta
 
 // Ping returns the node name and the number of processes in procDir.
 func Ping(node, procDir string) (string, error) {
-	es, err := os.ReadDir(procDir)
+	n, err := CountProcesses(procDir)
 	if err != nil {
 		return "", err
+	}
+	return fmt.Sprintf("node %s, %d processes", node, n), nil
+}
+
+// CountProcesses returns the number of process folders in procDir.
+func CountProcesses(procDir string) (int, error) {
+	es, err := os.ReadDir(procDir)
+	if err != nil {
+		return 0, err
 	}
 	n := 0
 	for _, e := range es {
@@ -393,7 +403,7 @@ func Ping(node, procDir string) (string, error) {
 			n++
 		}
 	}
-	return fmt.Sprintf("node %s, %d processes", node, n), nil
+	return n, nil
 }
 
 // Run reconciles at the start, after each change of a request or an inspection Job, and
@@ -464,4 +474,10 @@ func cleanMessage(s string) string {
 		r = append(r[:999], '…')
 	}
 	return string(r)
+}
+
+// S3Config is where an inspection Job writes its result. Secret names a Secret in the
+// namespace of the Jobs, with the keys access-key and secret-key.
+type S3Config struct {
+	Endpoint, Bucket, Secure, Secret string
 }

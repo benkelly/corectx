@@ -174,9 +174,10 @@ kind load docker-image --name "$CLUSTER" corectx:e2e corectx-crashers:e2e >/dev/
 k create namespace corectx --dry-run=client -o yaml | k apply -f - >/dev/null
 # The inspection Jobs use hostPID and capabilities, so their namespace needs the privileged level.
 k label namespace corectx pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null
-k -n corectx create secret generic corectx-s3 --from-literal=access-key=k --from-literal=secret-key=s \
-	--dry-run=client -o yaml | k apply -f - >/dev/null
-helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 --set live.enabled=true \
+# The demo S3 store, for the results of the inspection Jobs.
+k apply -f deploy/kind/s3.yaml >/dev/null
+k -n corectx rollout status deploy/s3 --timeout=120s >/dev/null
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 --set live.enabled=true \
 	--set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
 	--show-only templates/live.yaml --show-only templates/controller.yaml | k -n corectx apply -f - >/dev/null
 for target in spin serve; do
@@ -224,9 +225,63 @@ running() {
 }
 expect allow "a ping returns the node name and the process count" ping_ok
 echo "      $(k -n demo get inspectrequest ping1 -o jsonpath='{.status.message}')"
+# result <name>: the card of the result in S3.
+result() {
+	id=$(k -n demo get inspectrequest "$1" -o jsonpath='{.status.resultID}')
+	[ -n "$id" ] && k -n corectx exec deploy/s3 -- cat "/data/corectx/live/$id/card.md"
+}
+card_ok() {
+	card=$(result ping1) || return 1
+	echo "$card" | head -1
+	echo "$card" | grep -q "node $CLUSTER-control-plane" && echo "$card" | grep -qE "[0-9]+ processes"
+}
+expect allow "the ping writes its card to live/<id>/ in S3, with the node and the process count" card_ok
 expect allow "a finished request keeps status.finishedAt" sh -c \
 	"[ -n \"\$(kubectl --context kind-$CLUSTER -n demo get inspectrequest ping1 -o jsonpath='{.status.finishedAt}')\" ]"
 expect allow "the target still runs, with no restart" running spin
+
+echo "== mcp"
+# corectx mcp --stdio on this machine, with a kubeconfig for the test cluster only, and S3
+# through a port-forward. It runs as the cluster admin of kind.
+tmp=$(mktemp -d)
+go build -o "$tmp/corectx" ./cmd/corectx
+kind get kubeconfig --name "$CLUSTER" >"$tmp/kubeconfig"
+k -n corectx port-forward svc/s3 17070:7070 >/dev/null 2>&1 &
+pf=$!
+sleep 3
+# mcp_call <tool> <arguments as JSON>: print the answer of one tool call. The writer reads
+# the output file on purpose: it keeps stdin open until the answer is there.
+# shellcheck disable=SC2094
+mcp_call() {
+	out=$tmp/out
+	: >"$out"
+	{
+		printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' \
+			'{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+			"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
+		for _ in $(seq 90); do
+			grep -q '"id":2' "$out" && break
+			sleep 1
+		done
+	} | KUBECONFIG=$tmp/kubeconfig CORECTX_LIVE_ENABLED=true S3_ENDPOINT=127.0.0.1:17070 \
+		S3_ACCESS_KEY=corectx-demo S3_SECRET_KEY=corectx-demo-secret CORECTX_LIVE_WAIT=60s \
+		"$tmp/corectx" mcp --stdio >"$out" 2>"$tmp/err"
+	grep '"id":2' "$out"
+}
+ping_mcp() {
+	ans=$(mcp_call ping_pod '{"namespace":"demo","pod":"spin","reason":"e2e"}')
+	echo "$ans" | grep -o 'PING  node[^\\]*'
+	echo "$ans" | grep -q "PING  node $CLUSTER-control-plane, [0-9]* processes"
+}
+expect allow "ping_pod over MCP returns the card from S3" ping_mcp
+expect allow "the request names the user of the kubeconfig" sh -c \
+	"kubectl --context kind-$CLUSTER -n demo get inspectrequests -o jsonpath='{.items[*].spec.requester}' | grep -qw kubernetes-admin"
+# shellcheck disable=SC2016
+live_ok() { mcp_call list_live '{}' | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}  [^\\]*ping[^\\]*' | head -2; }
+expect allow "list_live lists the ping results" live_ok
+kill "$pf"
+wait "$pf" 2>/dev/null || true
+rm -rf "$tmp"
 
 echo "== capabilities"
 # probe <name> <capabilities> <script> [uid]: run the script in a pod on the node, with

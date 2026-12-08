@@ -716,15 +716,10 @@ itself, and the admission policy allows it, because the identities differ. The s
 true for break-glass when the user is in `corectx:oncall`. The design makes this harder,
 because the tool gives no approval command, but it cannot stop it. So give approver
 rights only to identities that no agent session uses. For production, approve through a
-second channel, such as Slack or PagerDuty. As an extra step in Claude Code, deny the
-approval commands in `.claude/settings.json`:
-
-```json
-{ "permissions": { "deny": ["Bash(kubectl patch inspectrequest:*)",
-  "Bash(kubectl edit inspectrequest:*)", "Bash(kubectl apply:*)"] } }
-```
-
-A deny rule is a speed bump, not a control: other commands can still change the object.
+second channel, such as Slack or PagerDuty. A deny rule in Claude Code does not help: it
+matches the start of a command, and `kubectl -n <namespace> patch`, `kubectl apply`, or a
+script makes the same change. The review of L1a-3 showed this, so the quickstart has no
+deny rule.
 
 M5 has five stages. Each stage is one PR.
 
@@ -1054,6 +1049,35 @@ L1a is three PRs:
 | L1a-2 | the controller and the `ping` Job, with client-go | 3 to 13, 17, 25 |
 | L1a-3 | the live MCP tools | 14 to 16, 18 to 22, 24 |
 
+L1a-3 decided these points:
+
+- The tool for the kind `ping` is `ping_pod(namespace, pod, reason)`.
+- A live ID is `<creation time in Unix seconds>-<request UID>`. The MCP server knows it
+  from the create answer, so it returns it at once. The controller passes it to the Job,
+  and sets `status.resultID` when the Job starts.
+- The requester is the user name that a `SelfSubjectReview` returns: the kubeconfig user
+  in stdio mode, the service account of the MCP server over HTTP.
+- `ping_pod` reads the request each second for `CORECTX_LIVE_WAIT` (30 s). It returns the
+  card, a text for a person while the request waits for approval, or the request name and
+  the live ID.
+- The MCP server gets the role `corectx-requester` in every namespace. The pod annotation
+  and the approval still limit what it can start.
+- `make e2e-kind` runs `corectx mcp --stdio` against the test cluster and calls
+  `ping_pod`, so the whole path runs: the MCP server, the policy, the controller, the Job,
+  S3, and back.
+- `get_live` takes an optional `namespace`. With it, the server lists the requests of that
+  namespace only, so a stdio user with the requester role in one namespace can use it.
+  `ping_pod` names the namespace in its answer.
+- The chart value `live.namespaces` lists the namespaces where the MCP server can create
+  requests, with one RoleBinding each. Empty means every namespace, with a
+  ClusterRoleBinding.
+- In stdio mode, `CORECTX_KUBE_CONTEXT` picks the context, and the server logs the
+  context and the API server address. If the cluster does not answer, the server starts
+  without the live tools and logs a warning, as over HTTP with no token.
+- `live.WaitingForApproval` is the start of the status message of a request that waits
+  for a person. The controller writes it, and `ping_pod` reads it.
+- A create error from the API server is cut to 300 characters.
+
 L1a-2 decided these points:
 
 - The `ping` Job writes "node <name>, <n> processes" to its termination message, and the
@@ -1132,7 +1156,7 @@ The review of L1a-1 found two ways around the approval rules. Both are closed in
 | 25 | Before each Job, the controller checks that the admission policy and its binding exist, and that the action of the binding is `Deny`. If not, it sets `Refused` with that reason | `TestControllerRefusesWithoutPolicy` |
 
 Docs: `docs/configuration.md` (the `live.*` values, the annotation, and the two roles),
-a quickstart section "Approve an inspection" with the deny rule for Claude Code, and
+a quickstart section "Approve an inspection", and
 troubleshooting.
 
 ### L1b: process statistics, and the choice of container and process

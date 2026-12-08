@@ -42,12 +42,18 @@ var namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 type handlers struct {
 	store Store
 	cache string
+	live  *Live
 	mu    sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
 }
 
 // New returns an MCP server. cache is a folder for downloaded crashes.
 // NOTE: the cache is never pruned. Run with a size-limited volume.
 func New(store Store, cache string) *mcp.Server {
+	return NewWithLive(store, cache, nil)
+}
+
+// NewWithLive returns an MCP server. With l, it also has the live inspection tools.
+func NewWithLive(store Store, cache string, l *Live) *mcp.Server {
 	h := &handlers{store: store, cache: cache}
 	s := mcp.NewServer(&mcp.Implementation{Name: "corectx", Version: Version}, &mcp.ServerOptions{Instructions: instructions})
 	closed := false // the tools read only the crash store
@@ -69,6 +75,9 @@ func New(store Store, cache string) *mcp.Server {
 		"Compare two crashes: same crash site or not, and which thread stacks they share."), h.compareCrashes)
 	h.addPrompts(s)
 	h.addResources(s)
+	if l != nil {
+		h.addLive(s, l)
+	}
 	return s
 }
 

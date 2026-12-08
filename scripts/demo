@@ -40,8 +40,9 @@ ask)
 	PROMPT="Use only the corectx MCP tools. Find the newest SIGSEGV crash, read its card, and drill into the crashing thread and the thread that freed the memory. Explain the root cause in five sentences or fewer."
 	case "${AGENT:-opencode}" in
 	opencode) opencode run --archived --title "corectx demo" "$PROMPT" ;;
-	# Only the corectx server, and only its tools without a permission prompt.
-	claude) claude -p "$PROMPT" --mcp-config .mcp.json --strict-mcp-config --allowedTools mcp__corectx </dev/null ;;
+	# Only the corectx server, and only its read-only tools without a permission prompt.
+	claude) claude -p "$PROMPT" --mcp-config .mcp.json --strict-mcp-config \
+		--allowedTools mcp__corectx__list_crashes,mcp__corectx__get_card,mcp__corectx__get_thread,mcp__corectx__get_frame,mcp__corectx__get_locals,mcp__corectx__compare_crashes </dev/null ;;
 	*)
 		echo "AGENT must be opencode or claude" >&2
 		exit 1

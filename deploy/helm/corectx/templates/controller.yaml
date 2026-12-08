@@ -128,6 +128,15 @@ spec:
               value: {{ .Values.live.maxJobsPerNode | quote }}
             - name: CORECTX_LIVE_MAX_JOBS_PER_CLUSTER
               value: {{ .Values.live.maxJobsPerCluster | quote }}
+            # The Jobs write their results to live/<id>/ with these settings.
+            - name: S3_ENDPOINT
+              value: {{ required "s3.endpoint is required" .Values.s3.endpoint | quote }}
+            - name: S3_BUCKET
+              value: {{ .Values.s3.bucket | quote }}
+            - name: S3_SECURE
+              value: {{ .Values.s3.secure | quote }}
+            - name: CORECTX_LIVE_S3_SECRET
+              value: {{ .Values.s3.existingSecret | quote }}
             - name: CORECTX_LOG_FORMAT
               value: {{ .Values.logFormat | quote }}
             {{- with .Values.otel.endpoint }}

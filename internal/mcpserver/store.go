@@ -15,6 +15,7 @@ type Store interface {
 	IDs(ctx context.Context) ([]string, error)
 	Get(ctx context.Context, id, name string) ([]byte, error)
 	Fetch(ctx context.Context, id, dir string) error // copy every file of a crash to dir
+	LiveIDs(ctx context.Context) ([]string, error)   // the folders in live/
 }
 
 type S3Store struct {
@@ -58,4 +59,17 @@ func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 		}
 	}
 	return nil
+}
+
+func (s S3Store) LiveIDs(ctx context.Context) ([]string, error) {
+	var ids []string
+	for o := range s.Client.ListObjects(ctx, s.Bucket, minio.ListObjectsOptions{Prefix: "live/"}) {
+		if o.Err != nil {
+			return nil, o.Err
+		}
+		if id, ok := strings.CutSuffix(strings.TrimPrefix(o.Key, "live/"), "/"); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
