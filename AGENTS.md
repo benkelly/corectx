@@ -8,8 +8,9 @@
 - Install: the Helm chart in `deploy/helm/corectx` and the Terraform module in `deploy/terraform`.
   The kind demo installs the chart. Keep chart values, Terraform variables, and
   `docs/configuration.md` in step.
-- Build each stage in "Next: agent access (M3.5)" of `docs/design.md` test first: write a
-  failing test for each acceptance criterion, with the name from the table, before the code.
+- Build each stage of a "Next:" section in `docs/design.md` test first: write a failing
+  test for each acceptance criterion, with the name from the table, before the code.
+  Tests that need gdb, dlv, perf, or ptrace run on Linux in the `make e2e` container.
 - Run `make lint` before a commit. It checks Go, shell scripts, the chart, and Terraform.
 - MCP server and its tools: `internal/mcpserver`. `server_test.go` calls the tools through a
   real MCP client. Add a case there for each tool change.
