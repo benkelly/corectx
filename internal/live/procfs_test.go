@@ -259,3 +259,19 @@ func TestPickContainer(t *testing.T) {
 		}
 	}
 }
+
+// TestStatsProcessEnds: the process ends during the run. The card says when.
+func TestStatsProcessEnds(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "java", cgroupOf(cid), 20, 1000, 40, 100000)
+	n := 0
+	sleep := func(time.Duration) {
+		if n++; n == 2 {
+			os.Remove(filepath.Join(p.dir, "7", "stat"))
+		}
+	}
+	files, _, err := Stats(p.fs(), cid, "", StatsOptions{Seconds: 5, Sleep: sleep}, ResultMeta{})
+	if err != nil || !strings.Contains(string(files["card.md"]), "The process ended after 1 s.") {
+		t.Errorf("%v:\n%s", err, files["card.md"])
+	}
+}
