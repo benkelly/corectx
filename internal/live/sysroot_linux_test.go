@@ -18,7 +18,7 @@ func mapOf(t *testing.T, root, path string) Mapping {
 	if err := unix.Stat(filepath.Join(root, path), &st); err != nil {
 		t.Fatal(err)
 	}
-	return Mapping{Major: unix.Major(st.Dev), Minor: unix.Minor(st.Dev), Inode: st.Ino, Path: path}
+	return Mapping{Major: unix.Major(st.Dev), Minor: unix.Minor(st.Dev), Inode: st.Ino, Path: path, Exec: true}
 }
 
 // TestCopyMappedFileChecksInode builds a container root with one file for each case.
@@ -51,7 +51,7 @@ func TestCopyMappedFileChecksInode(t *testing.T) {
 		link,
 		{Major: 1, Minor: 2, Inode: 4, Path: "/lib/escape.so"},
 	}
-	copied, skipped, err := CopyMapped(root, maps, dir)
+	copied, skipped, err := CopyMapped(root, maps, dir, DefaultLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestCopyMappedStaysInDir(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "escape2.so"), []byte("x"), 0o644)
 	m := mapOf(t, root, "/escape2.so")
 	m.Path = "/../../escape2.so"
-	copied, _, err := CopyMapped(root, []Mapping{m}, dir)
+	copied, _, err := CopyMapped(root, []Mapping{m}, dir, DefaultLimits)
 	if err != nil || len(copied) != 1 {
 		t.Fatalf("copied %v, %v", copied, err)
 	}
@@ -96,5 +96,53 @@ func TestCopyMappedStaysInDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(parent, "escape2.so")); err == nil {
 		t.Error("the copy left dir")
+	}
+}
+
+// TestCopyMappedSkipsData: a debugger needs the files with code. A mapped database, cache,
+// or key file stays out of the snapshot.
+func TestCopyMappedSkipsData(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(root, "var/lib/db"), 0o755)
+	os.WriteFile(filepath.Join(root, "var/lib/db/customers.dat"), []byte("secret rows"), 0o644)
+	m := mapOf(t, root, "/var/lib/db/customers.dat")
+	m.Exec = false
+	copied, skipped, err := CopyMapped(root, []Mapping{m}, dir, DefaultLimits)
+	if err != nil || len(copied) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "no executable mapping") {
+		t.Errorf("copied %v, skipped %+v, %v; want the data file skipped", copied, skipped, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "var/lib/db/customers.dat")); err == nil {
+		t.Error("the data file was copied")
+	}
+}
+
+func TestCopyMappedLimits(t *testing.T) {
+	root := t.TempDir()
+	for name, size := range map[string]int{"a.so": 6, "b.so": 6, "c.so": 6, "big.so": 100} {
+		os.WriteFile(filepath.Join(root, name), make([]byte, size), 0o644)
+	}
+	maps := func(names ...string) []Mapping {
+		var ms []Mapping
+		for _, n := range names {
+			ms = append(ms, mapOf(t, root, "/"+n))
+		}
+		return ms
+	}
+	for _, tt := range []struct {
+		name   string
+		limits Limits
+		maps   []Mapping
+		copied []string
+		skip   string
+	}{
+		{"one file", Limits{File: 10, Total: 1000, Files: 10}, maps("a.so", "big.so"), []string{"/a.so"}, "100 bytes, over the limit of 10"},
+		{"total", Limits{File: 10, Total: 10, Files: 10}, maps("a.so", "b.so"), []string{"/a.so"}, "over the total limit of 10"},
+		{"files", Limits{File: 10, Total: 1000, Files: 2}, maps("a.so", "b.so", "c.so"), []string{"/a.so", "/b.so"}, "limit of 2 files"},
+	} {
+		dir := t.TempDir()
+		copied, skipped, err := CopyMapped(root, tt.maps, dir, tt.limits)
+		if err != nil || !slices.Equal(copied, tt.copied) || len(skipped) != 1 || !strings.Contains(skipped[0].Reason, tt.skip) {
+			t.Errorf("%s: copied %v, skipped %+v, %v; want %v and a reason with %q", tt.name, copied, skipped, err, tt.copied, tt.skip)
+		}
 	}
 }

@@ -15,7 +15,7 @@ import (
 // symlink resolves inside the container, never on the node. A file must be regular, and
 // its device and inode must equal the ones in /proc/<pid>/maps. Else the copy skips it:
 // the path can hold another file than the one that the process maps.
-func CopyMapped(root string, maps []Mapping, dir string) ([]string, []Skip, error) {
+func CopyMapped(root string, maps []Mapping, dir string, limits Limits) ([]string, []Skip, error) {
 	rootFD, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %s: %w", root, err)

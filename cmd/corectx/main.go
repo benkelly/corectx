@@ -110,7 +110,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		copied, skipped, err := live.CopyMapped(fmt.Sprintf("/proc/%d/root", pid), live.ParseMaps(maps), args[2])
+		copied, skipped, err := live.CopyMapped(fmt.Sprintf("/proc/%d/root", pid), live.ParseMaps(maps), args[2], live.DefaultLimits)
 		if err != nil {
 			log.Fatal(err)
 		}

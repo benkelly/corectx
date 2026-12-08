@@ -11,7 +11,19 @@ type Mapping struct {
 	Inode        uint64
 	Path         string
 	Deleted      bool
+	Exec         bool // at least one mapping of the file can run code
 }
+
+// Limits bound a copy. The target chooses what it maps, so a copy without limits could
+// fill the disk of the Job.
+type Limits struct {
+	File  int64 // bytes of one file
+	Total int64 // bytes of all files
+	Files int   // number of files
+}
+
+// DefaultLimits fit a large Go binary and its libraries.
+var DefaultLimits = Limits{File: 1 << 30, Total: 2 << 30, Files: 512}
 
 // Skip is a mapped file that the copy left out, and why.
 type Skip struct {
