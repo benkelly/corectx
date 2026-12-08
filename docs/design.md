@@ -565,6 +565,10 @@ Decisions:
   answers `401` with a `WWW-Authenticate: Bearer` header, before any MCP code runs.
 - The server compares tokens in constant time, and never logs a token.
 - A token must have 32 characters or more. With a shorter one, the server does not start.
+- If the variable is set but empty, for example from a Secret with an empty `token` key,
+  the server does not start. If the token starts or ends with spaces or a newline, as from
+  `kubectl create secret --from-file`, the server does not start. It does not trim them,
+  because a silent trim hides the cause.
 - With no token, the server works as today and logs one warning at start. The chart
   default stays without a token in 0.x, so that an upgrade breaks nothing.
 - stdio mode ignores the token. The process already runs as the user.

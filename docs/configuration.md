@@ -22,7 +22,7 @@ from chart values. The Terraform module sets the chart values.
 | `agent.nodeSelector` | `{}` | nodes for the agent |
 | `agent.tolerations` | every taint | taints the agent tolerates |
 | `mcp.enabled` | `true` | install the MCP server |
-| `mcp.existingSecret` | empty | Secret with the key `token` (32 characters or more). Each HTTP request must then send `Authorization: Bearer <token>` |
+| `mcp.existingSecret` | empty | Secret with the key `token` (32 characters or more). Each HTTP request must then send `Authorization: Bearer <token>`. Since 0.6.0 |
 | `mcp.port` | `8080` | MCP server port |
 | `mcp.cacheSizeLimit` | `2Gi` | size limit of the crash download cache |
 | `mcp.resources` | `{}` | MCP server resources |
@@ -91,7 +91,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_HOST_DIR` | agent | same as `CORECTX_DIR` | the same folder, as the kernel sees it |
 | `NODE_NAME` | agent | none | node name, added to each crash ID |
 | `CORECTX_MCP_ADDR` | mcp | `:8080` | listen address |
-| `CORECTX_MCP_TOKEN` | mcp | empty | bearer token for HTTP, 32 characters or more. Empty means every request is accepted, with one warning at start. stdio mode ignores it |
+| `CORECTX_MCP_TOKEN` | mcp | not set | bearer token for HTTP, 32 characters or more, with no spaces or newline at the ends. Not set means every request is accepted, with one warning at start. Set but empty, the server does not start. stdio mode ignores it. Since 0.6.0 |
 | `CORECTX_CACHE` | mcp | `$TMPDIR/corectx-cache` for HTTP, the user cache folder plus `corectx` for stdio | folder for downloaded crashes. Processes can share it |
 
 The OpenTelemetry exporter also reads the other standard `OTEL_EXPORTER_OTLP_*`
