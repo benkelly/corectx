@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -77,7 +78,7 @@ func ReadProc(proc fs.FS, pid int) (Proc, error) {
 		return Proc{}, fmt.Errorf("pid %d: short stat", pid)
 	}
 	num := func(i int) uint64 { n, _ := strconv.ParseUint(f[i], 10, 64); return n }
-	p := Proc{PID: pid, Comm: s[open+1 : end], State: f[0], PPID: int(num(1)), CPU: num(11) + num(12),
+	p := Proc{PID: pid, Comm: cleanName(s[open+1 : end]), State: f[0], PPID: int(num(1)), CPU: num(11) + num(12),
 		Threads: int(num(17)), Start: num(19)}
 	if b, err := fs.ReadFile(proc, fmt.Sprintf("%d/status", pid)); err == nil {
 		for line := range strings.Lines(string(b)) {
@@ -96,10 +97,27 @@ func ReadProc(proc fs.FS, pid int) (Proc, error) {
 	return p, nil
 }
 
+// cleanName replaces control and format characters with "?". A process sets its own name
+// with prctl, so the name is text from the target, and it goes into cards for an agent.
+func cleanName(s string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
+			return '?'
+		}
+		return c
+	}, strings.ToValidUTF8(s, "?"))
+}
+
+// maxListed is the number of processes that a card or an error names.
+const maxListed = 20
+
 func comms(procs []Proc) string {
 	var names []string
-	for _, p := range procs {
+	for _, p := range procs[:min(len(procs), maxListed)] {
 		names = append(names, p.Comm)
+	}
+	if more := len(procs) - maxListed; more > 0 {
+		names = append(names, fmt.Sprintf("and %d more", more))
 	}
 	return strings.Join(names, ", ")
 }
@@ -128,7 +146,7 @@ func cmpUint(a, b uint64) int {
 // with the most CPU time.
 func PickProcess(procs []Proc, want string) (Proc, string, error) {
 	if len(procs) == 0 {
-		return Proc{}, "", fmt.Errorf("no process in the container")
+		return Proc{}, "", fmt.Errorf("no process in the container. The container may have restarted, or /proc may hide other processes (hidepid)")
 	}
 	if want != "" {
 		match := slices.DeleteFunc(slices.Clone(procs), func(p Proc) bool { return p.Comm != want })
@@ -266,12 +284,20 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 	fmt.Fprintf(&b, "WHY    %s\n", reason)
 	b.WriteString(ended)
 	b.WriteString("PROCESSES\n")
-	for _, p := range procs {
+	// At most maxListed lines, and the chosen process is always one of them.
+	listed := procs[:min(len(procs), maxListed)]
+	if !slices.ContainsFunc(listed, func(p Proc) bool { return p.PID == chosen.PID }) {
+		listed = append(slices.Clone(listed[:maxListed-1]), chosen)
+	}
+	for _, p := range listed {
 		mark := ""
 		if p.PID == chosen.PID {
 			mark = "  (chosen)"
 		}
 		fmt.Fprintf(&b, "  pid %d  %s  %s%s\n", p.PID, p.Comm, p.State, mark)
+	}
+	if more := len(procs) - len(listed); more > 0 {
+		fmt.Fprintf(&b, "  and %d more\n", more)
 	}
 	fmt.Fprintf(&b, "CPU      avg %.1f%%, max %.1f%%\n", avgCPU, maxCPU)
 	fmt.Fprintf(&b, "MEMORY   rss start %s, end %s, max %s\n", mib(first.RSSKB), mib(last.RSSKB), mib(maxRSS))
