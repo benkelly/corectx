@@ -38,6 +38,14 @@ func (d dirStore) Fetch(context.Context, string, string) error {
 	return errors.New("no cores in tests")
 }
 
+func (d dirStore) LiveIDs(ctx context.Context) ([]string, error) {
+	ids, err := dirStore(filepath.Join(string(d), "live")).IDs(ctx)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	return ids, err
+}
+
 func uafCrash(where string) analyse.Crash {
 	return analyse.Crash{Runtime: "c", Process: "uaf", Signal: "SIGSEGV", Threads: []analyse.Thread{
 		{ID: "1", Crashing: true, Frames: []analyse.Frame{{Index: 0, Func: where, File: "/src/uaf.c", Line: 34}, {Index: 1, Func: "main", File: "/src/uaf.c", Line: 46}}},

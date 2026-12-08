@@ -174,9 +174,10 @@ kind load docker-image --name "$CLUSTER" corectx:e2e corectx-crashers:e2e >/dev/
 k create namespace corectx --dry-run=client -o yaml | k apply -f - >/dev/null
 # The inspection Jobs use hostPID and capabilities, so their namespace needs the privileged level.
 k label namespace corectx pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null
-k -n corectx create secret generic corectx-s3 --from-literal=access-key=k --from-literal=secret-key=s \
-	--dry-run=client -o yaml | k apply -f - >/dev/null
-helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 --set live.enabled=true \
+# The demo S3 store, for the results of the inspection Jobs.
+k apply -f deploy/kind/s3.yaml >/dev/null
+k -n corectx rollout status deploy/s3 --timeout=120s >/dev/null
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 --set live.enabled=true \
 	--set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
 	--show-only templates/live.yaml --show-only templates/controller.yaml | k -n corectx apply -f - >/dev/null
 for target in spin serve; do
@@ -224,6 +225,17 @@ running() {
 }
 expect allow "a ping returns the node name and the process count" ping_ok
 echo "      $(k -n demo get inspectrequest ping1 -o jsonpath='{.status.message}')"
+# result <name>: the card of the result in S3.
+result() {
+	id=$(k -n demo get inspectrequest "$1" -o jsonpath='{.status.resultID}')
+	[ -n "$id" ] && k -n corectx exec deploy/s3 -- cat "/data/corectx/live/$id/card.md"
+}
+card_ok() {
+	card=$(result ping1) || return 1
+	echo "$card" | head -1
+	echo "$card" | grep -q "node $CLUSTER-control-plane" && echo "$card" | grep -qE "[0-9]+ processes"
+}
+expect allow "the ping writes its card to live/<id>/ in S3, with the node and the process count" card_ok
 expect allow "a finished request keeps status.finishedAt" sh -c \
 	"[ -n \"\$(kubectl --context kind-$CLUSTER -n demo get inspectrequest ping1 -o jsonpath='{.status.finishedAt}')\" ]"
 expect allow "the target still runs, with no restart" running spin

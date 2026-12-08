@@ -47,6 +47,7 @@ type Controller struct {
 	KeepRequests      time.Duration
 	MaxJobsPerNode    int
 	MaxJobsPerCluster int
+	S3                S3Config
 	Events            *slog.Logger
 	Now               func() time.Time
 }
@@ -464,4 +465,10 @@ func cleanMessage(s string) string {
 		r = append(r[:999], '…')
 	}
 	return string(r)
+}
+
+// S3Config is where an inspection Job writes its result. Secret names a Secret in the
+// namespace of the Jobs, with the keys access-key and secret-key.
+type S3Config struct {
+	Endpoint, Bucket, Secure, Secret string
 }

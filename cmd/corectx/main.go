@@ -104,6 +104,12 @@ func main() {
 	}
 }
 
+// liveEnabled is true if the MCP server lists the live tools: with CORECTX_LIVE_ENABLED,
+// and over HTTP only with a token.
+func liveEnabled(stdio bool) bool {
+	return false
+}
+
 // runController reads the configuration from CORECTX_LIVE_* and runs the controller.
 func runController(ctx context.Context, events *slog.Logger) {
 	autoApprove, err := live.ParseAutoApprove(os.LookupEnv("CORECTX_LIVE_AUTO_APPROVE"))

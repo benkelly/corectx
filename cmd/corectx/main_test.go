@@ -163,3 +163,23 @@ func TestControllerBadAutoApprove(t *testing.T) {
 		t.Errorf("CORECTX_LIVE_AUTO_APPROVE=pings: %v, stderr %q; want an exit with an error that names pings", err, stderr.String())
 	}
 }
+
+func TestLiveToolsNeedToken(t *testing.T) {
+	for _, tt := range []struct {
+		enabled, token string
+		stdio, want    bool
+	}{
+		{"", "", true, false},
+		{"", "0123456789abcdef0123456789abcdef", false, false},
+		{"true", "", true, true},
+		{"true", "", false, false}, // HTTP with no token
+		{"true", "0123456789abcdef0123456789abcdef", false, true},
+		{"false", "0123456789abcdef0123456789abcdef", false, false},
+	} {
+		t.Setenv("CORECTX_LIVE_ENABLED", tt.enabled)
+		t.Setenv("CORECTX_MCP_TOKEN", tt.token)
+		if got := liveEnabled(tt.stdio); got != tt.want {
+			t.Errorf("CORECTX_LIVE_ENABLED=%q, token %t, stdio %t: %t, want %t", tt.enabled, tt.token != "", tt.stdio, got, tt.want)
+		}
+	}
+}
