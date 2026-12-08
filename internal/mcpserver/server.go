@@ -30,10 +30,10 @@ const (
 	headFrames = 60
 )
 
-// <unix time>-<pid>, then an optional node name (a DNS name).
 // Version is the release version that the server reports. The build sets it.
 var Version = "dev"
 
+// <unix time>-<pid>, then an optional node name (a DNS name).
 var crashID = regexp.MustCompile(`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`)
 
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -236,15 +236,26 @@ func (h *handlers) fetch(ctx context.Context, id string) (string, error) {
 	if _, err := os.Stat(filepath.Join(dir, "core")); err == nil {
 		return dir, nil
 	}
-	tmp := dir + ".tmp"
-	os.RemoveAll(tmp)
+	// Each download gets its own folder, because other processes can share this cache.
+	tmp, err := os.MkdirTemp(h.cache, id+".tmp-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
 	if err := h.store.Fetch(ctx, id, tmp); err != nil {
 		return "", err
 	}
 	if _, err := os.Stat(filepath.Join(tmp, "core")); err != nil {
 		return "", errors.New("crash " + id + " has no core file")
 	}
-	return dir, os.Rename(tmp, dir)
+	if err := os.Rename(tmp, dir); err != nil {
+		// Another process finished first. Use its folder.
+		if _, serr := os.Stat(filepath.Join(dir, "core")); serr == nil {
+			return dir, nil
+		}
+		return "", err
+	}
+	return dir, nil
 }
 
 func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, error) {

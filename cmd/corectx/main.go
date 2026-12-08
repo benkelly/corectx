@@ -71,7 +71,12 @@ func main() {
 		// stdout carries only MCP messages, so every log goes to stderr.
 		_, _, shutdown := logging(context.Background(), "corectx-mcp", os.Stderr)
 		defer shutdown(context.Background())
-		srv := newMCPServer()
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			cache = os.TempDir()
+		}
+		srv := newMCPServer(filepath.Join(cache, "corectx"))
+		log.Printf("MCP server on stdio, version %s", mcpserver.Version)
 		if err := mcpserver.ServeStdio(context.Background(), srv, os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
@@ -88,15 +93,16 @@ func logging(ctx context.Context, service string, out io.Writer) (*slog.Logger, 
 	return events, jsonLogs, shutdown
 }
 
-// newMCPServer builds the MCP server from the S3_* and CORECTX_CACHE variables.
-func newMCPServer() *mcp.Server {
+// newMCPServer builds the MCP server from the S3_* variables. CORECTX_CACHE overrides
+// the cache folder.
+func newMCPServer(defaultCache string) *mcp.Server {
 	client, bucket, err := capture.S3FromEnv()
 	if err != nil {
 		log.Fatal(err)
 	}
 	cache := os.Getenv("CORECTX_CACHE")
 	if cache == "" {
-		cache = filepath.Join(os.TempDir(), "corectx-cache")
+		cache = defaultCache
 	}
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		log.Fatal(err)
@@ -109,7 +115,7 @@ func serveMCP() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := newMCPServer()
+	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"))
 	http.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
 	log.Printf("MCP server on %s/mcp", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
