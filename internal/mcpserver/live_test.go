@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/benkelly/corectx/internal/live"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	authv1 "k8s.io/api/authentication/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -111,7 +113,7 @@ func writeLive(t *testing.T, root, id, kind, summary string) {
 
 func TestMCPCreatesRequest(t *testing.T) {
 	cs, dyn := liveEnv(t, t.TempDir(), nil)
-	setStatus(t, dyn, "shop", live.Status{Phase: live.Pending, Message: "waiting for approval: a person with the approver role must approve request x in namespace shop"})
+	setStatus(t, dyn, "shop", live.Status{Phase: live.Pending, Message: live.WaitingForApproval + ": a person with the approver role must approve request x in namespace shop"})
 	got, isErr := call(t, cs, "ping_pod", map[string]any{"namespace": "shop", "pod": "web-0", "reason": "checkout is slow"})
 	rs := requests(t, dyn, "shop")
 	if len(rs) != 1 {
@@ -265,5 +267,53 @@ func TestListLive(t *testing.T) {
 	i2, i3, i1 := strings.Index(got, "1796731200-"), strings.Index(got, "1796731100-"), strings.Index(got, "1796731000-")
 	if isErr || i2 < 0 || i3 < i2 || i1 < i3 || strings.Contains(got, "notes") || !strings.Contains(got, "node n2, 42 processes") {
 		t.Errorf("list_live, want newest first, no bad folder:\n%s", got)
+	}
+}
+
+// TestGetLiveInOneNamespace: a stdio user often has the requester role in one namespace
+// only, so get_live must work with a namespace and no list across the cluster.
+func TestGetLiveInOneNamespace(t *testing.T) {
+	cs, dyn := liveEnv(t, t.TempDir(), &Live{Requester: "alice", MaxOpen: 20, Wait: 50 * time.Millisecond, Poll: 10 * time.Millisecond})
+	dyn.PrependReactor("list", "inspectrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.GetNamespace() == "" {
+			return true, nil, apierrors.NewForbidden(live.Resource.GroupResource(), "", errors.New("no list across the cluster"))
+		}
+		return false, nil, nil
+	})
+	got, isErr := call(t, cs, "ping_pod", map[string]any{"namespace": "shop", "pod": "web-0"})
+	if isErr || !strings.Contains(got, `namespace "shop"`) {
+		t.Fatalf("ping_pod: isError %t; want get_live with namespace \"shop\" in the answer:\n%s", isErr, got)
+	}
+	got, isErr = call(t, cs, "get_live", map[string]any{"id": liveID, "namespace": "shop"})
+	if isErr || !strings.Contains(got, "not ready") {
+		t.Errorf("get_live with a namespace: isError %t:\n%s", isErr, got)
+	}
+	got, isErr = call(t, cs, "get_live", map[string]any{"id": liveID, "namespace": "a/b"})
+	if !isErr || !strings.Contains(got, "bad namespace") {
+		t.Errorf("get_live with a bad namespace: isError %t, %q", isErr, got)
+	}
+}
+
+func TestPingPodChecksNamespace(t *testing.T) {
+	cs, dyn := liveEnv(t, t.TempDir(), nil)
+	for _, ns := range []string{"", "Shop", "a/b", "../x", strings.Repeat("a", 64)} {
+		got, isErr := call(t, cs, "ping_pod", map[string]any{"namespace": ns, "pod": "web-0"})
+		if !isErr || !strings.Contains(got, "bad namespace") {
+			t.Errorf("ping_pod in namespace %q: isError %t, %q; want bad namespace", ns, isErr, got)
+		}
+	}
+	if l, _ := dyn.Resource(live.Resource).List(t.Context(), metav1.ListOptions{}); len(l.Items) != 0 {
+		t.Errorf("%d requests, want none", len(l.Items))
+	}
+}
+
+func TestPingPodCreateErrorCut(t *testing.T) {
+	cs, dyn := liveEnv(t, t.TempDir(), nil)
+	dyn.PrependReactor("create", "inspectrequests", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("admission webhook said: " + strings.Repeat("x", 5000))
+	})
+	got, isErr := call(t, cs, "ping_pod", map[string]any{"namespace": "shop", "pod": "web-0"})
+	if !isErr || len(got) > 400 || !strings.Contains(got, "admission webhook said") {
+		t.Errorf("isError %t, %d characters; want the start of the error, 400 characters at most", isErr, len(got))
 	}
 }

@@ -12,6 +12,9 @@ import (
 // Resource is the InspectRequest custom resource that the chart installs.
 var Resource = schema.GroupVersionResource{Group: "corectx.dev", Version: "v1alpha1", Resource: "inspectrequests"}
 
+// WaitingForApproval starts the status message of a request that waits for a person.
+const WaitingForApproval = "waiting for approval"
+
 const (
 	Pending = "Pending"
 	Running = "Running"

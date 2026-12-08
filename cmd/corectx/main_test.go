@@ -183,3 +183,54 @@ func TestLiveToolsNeedToken(t *testing.T) {
 		}
 	}
 }
+
+// TestStdioLiveWithoutCluster: with CORECTX_KUBE_CONTEXT, stdio mode uses that context and
+// names it. If the cluster does not answer, the crash tools still work, with a warning.
+func TestStdioLiveWithoutCluster(t *testing.T) {
+	dir := t.TempDir()
+	kubeconfig := filepath.Join(dir, "config")
+	os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+current-context: a
+clusters:
+- {name: a, cluster: {server: "https://127.0.0.1:9"}}
+- {name: b, cluster: {server: "https://127.0.0.1:7"}}
+contexts:
+- {name: a, context: {cluster: a, user: u}}
+- {name: b, context: {cluster: b, user: u}}
+users:
+- {name: u, user: {token: x}}
+`), 0o600)
+	cmd := exec.Command(corectxBinary(t), "mcp", "--stdio")
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+kubeconfig, "CORECTX_KUBE_CONTEXT=b", "CORECTX_LIVE_ENABLED=true",
+		"S3_ENDPOINT=127.0.0.1:1", "S3_ACCESS_KEY=k", "S3_SECRET_KEY=s", "CORECTX_CACHE="+t.TempDir())
+	cmd.Stdin = strings.NewReader(strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+	}, "\n") + "\n")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	done := make(chan error, 1)
+	go func() { done <- cmd.Run() }()
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("no exit after 60 s")
+	}
+	tools := ""
+	for l := range strings.Lines(stdout.String()) {
+		if strings.Contains(l, `"id":2`) {
+			tools = l
+		}
+	}
+	if tools == "" || !strings.Contains(tools, "list_crashes") || strings.Contains(tools, "ping_pod") {
+		t.Errorf("tools/list: want the crash tools and no live tools:\n%s\nstderr:\n%s", tools, stderr.String())
+	}
+	for _, want := range []string{"warning", "context b", "https://127.0.0.1:7"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr does not contain %q:\n%s", want, stderr.String())
+		}
+	}
+}

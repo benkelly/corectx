@@ -75,3 +75,13 @@ func TestWhoAmI(t *testing.T) {
 		t.Errorf("WhoAmI = %q, %v; want alice@example.com", got, err)
 	}
 }
+
+// TestUploadChecksID: the ID becomes part of an S3 key, so a bad one fails before the
+// client is used.
+func TestUploadChecksID(t *testing.T) {
+	for _, id := range []string{"", "../x", "1796731140-../../crashes", "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8/../x"} {
+		if err := Upload(t.Context(), nil, "corectx", id, nil); err == nil || !strings.Contains(err.Error(), "bad live ID") {
+			t.Errorf("Upload with ID %q: %v, want bad live ID", id, err)
+		}
+	}
+}
