@@ -59,6 +59,8 @@ live:
   maxJobsPerCluster: 10
   # The MCP server refuses a new request when this many are open in the namespace.
   maxOpenRequests: 20
+  # Namespaces where the MCP server can create requests. Empty means every namespace.
+  namespaces: []
   controller:
     resources: {}
 

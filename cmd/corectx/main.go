@@ -226,36 +226,54 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 		}
 		return mcpserver.New(store, cache)
 	}
-	return mcpserver.NewWithLive(store, cache, newLive(stdio))
+	l, err := newLive(stdio)
+	if err != nil {
+		log.Printf("warning: the live tools are off: %v", err)
+		return mcpserver.New(store, cache)
+	}
+	return mcpserver.NewWithLive(store, cache, l)
 }
 
-// newLive connects to the Kubernetes API: with the kubeconfig of the user in stdio mode,
-// and with the service account in the cluster.
-func newLive(stdio bool) *mcpserver.Live {
+// newLive connects to the Kubernetes API: in stdio mode with the kubeconfig of the user, in
+// the context CORECTX_KUBE_CONTEXT or the current one, and in the cluster with the service
+// account. It logs the context and the API server, so that a user sees which cluster.
+func newLive(stdio bool) (*mcpserver.Live, error) {
+	where := "in-cluster"
 	cfg, err := rest.InClusterConfig()
 	if stdio {
-		cfg, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(), nil).ClientConfig()
+		cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
+			&clientcmd.ConfigOverrides{CurrentContext: os.Getenv("CORECTX_KUBE_CONTEXT")})
+		raw, rawErr := cc.RawConfig()
+		if rawErr != nil {
+			return nil, rawErr
+		}
+		where = "context " + raw.CurrentContext
+		if c := os.Getenv("CORECTX_KUBE_CONTEXT"); c != "" {
+			where = "context " + c
+		}
+		cfg, err = cc.ClientConfig()
 	}
 	if err != nil {
-		log.Fatalf("live tools: %v", err)
+		return nil, err
 	}
+	log.Printf("live tools: %s, API server %s", where, cfg.Host)
 	kube, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
 	dyn, err := dynamic.NewForConfig(cfg)
 	if err != nil {
-		log.Fatal(err)
+		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	user, err := live.WhoAmI(ctx, kube)
 	if err != nil {
-		log.Fatalf("live tools: %v", err)
+		return nil, err
 	}
 	log.Printf("live tools: requests come from %s", user)
 	return &mcpserver.Live{Dyn: dyn, Requester: user, MaxOpen: envInt("CORECTX_LIVE_MAX_OPEN_REQUESTS", 20),
-		Wait: envDuration("CORECTX_LIVE_WAIT", 30*time.Second), Poll: time.Second}
+		Wait: envDuration("CORECTX_LIVE_WAIT", 30*time.Second), Poll: time.Second}, nil
 }
 
 func serveMCP() {

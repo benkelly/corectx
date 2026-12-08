@@ -204,26 +204,46 @@ users:
 	cmd := exec.Command(corectxBinary(t), "mcp", "--stdio")
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+kubeconfig, "CORECTX_KUBE_CONTEXT=b", "CORECTX_LIVE_ENABLED=true",
 		"S3_ENDPOINT=127.0.0.1:1", "S3_ACCESS_KEY=k", "S3_SECRET_KEY=s", "CORECTX_CACHE="+t.TempDir())
-	cmd.Stdin = strings.NewReader(strings.Join([]string{
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+	for _, m := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
-	}, "\n") + "\n")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	done := make(chan error, 1)
-	go func() { done <- cmd.Run() }()
-	select {
-	case <-done:
-	case <-time.After(60 * time.Second):
-		cmd.Process.Kill()
-		t.Fatal("no exit after 60 s")
+	} {
+		io.WriteString(stdin, m+"\n")
 	}
-	tools := ""
-	for l := range strings.Lines(stdout.String()) {
-		if strings.Contains(l, `"id":2`) {
-			tools = l
+	// Keep stdin open until the answer, so that the server does not stop first.
+	answer := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(nil, 1<<20)
+		for sc.Scan() {
+			if strings.Contains(sc.Text(), `"id":2`) {
+				answer <- sc.Text()
+				return
+			}
 		}
+		answer <- ""
+	}()
+	tools := ""
+	select {
+	case tools = <-answer:
+	case <-time.After(60 * time.Second):
+	}
+	stdin.Close()
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case <-exited: // stderr is complete only after the exit
+	case <-time.After(30 * time.Second):
+		t.Fatal("no exit 30 s after stdin closed")
 	}
 	if tools == "" || !strings.Contains(tools, "list_crashes") || strings.Contains(tools, "ping_pod") {
 		t.Errorf("tools/list: want the crash tools and no live tools:\n%s\nstderr:\n%s", tools, stderr.String())

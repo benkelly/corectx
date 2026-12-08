@@ -34,7 +34,8 @@ type pingArgs struct {
 }
 
 type liveIDArgs struct {
-	ID string `json:"id" jsonschema:"live result ID from ping_pod or list_live, such as 1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"`
+	ID        string `json:"id" jsonschema:"live result ID from ping_pod or list_live, such as 1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"namespace of the request, from ping_pod. Without it, the server reads the requests of every namespace"`
 }
 
 func (h *handlers) addLive(s *mcp.Server, l *Live) {
@@ -87,7 +88,7 @@ func (h *handlers) pingPod(ctx context.Context, _ *mcp.CallToolRequest, a pingAr
 	}
 	u, err := res.Create(ctx, &unstructured.Unstructured{Object: obj}, metav1.CreateOptions{})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errors.New(clean(err.Error(), 300))
 	}
 	created, err := toRequest(u)
 	if err != nil {
@@ -113,13 +114,13 @@ func (h *handlers) wait(ctx context.Context, r *live.Request) (*mcp.CallToolResu
 			return h.result(ctx, r, id)
 		case s.Phase == live.Failed || s.Phase == live.Refused:
 			return nil, nil, fmt.Errorf("request %s in namespace %s: %s: %s", r.Name, r.Namespace, s.Phase, s.Message)
-		case s.Phase == live.Pending && strings.HasPrefix(s.Message, "waiting for approval"):
+		case s.Phase == live.Pending && strings.HasPrefix(s.Message, live.WaitingForApproval):
 			return text(fmt.Sprintf("Request %s in namespace %s waits for approval. A person with the approver role must approve request %s in namespace %s. "+
-				"Then call get_live with id %s.", r.Name, r.Namespace, r.Name, r.Namespace, id)), nil, nil
+				"Then call get_live with id %s and namespace %q.", r.Name, r.Namespace, r.Name, r.Namespace, id, r.Namespace)), nil, nil
 		}
 		if time.Now().After(deadline) {
-			return text(fmt.Sprintf("Request %s in namespace %s is not done after %s. Call get_live with id %s later.",
-				r.Name, r.Namespace, l.Wait, id)), nil, nil
+			return text(fmt.Sprintf("Request %s in namespace %s is not done after %s. Call get_live with id %s and namespace %q later.",
+				r.Name, r.Namespace, l.Wait, id, r.Namespace)), nil, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -155,10 +156,14 @@ func (h *handlers) getLive(ctx context.Context, _ *mcp.CallToolRequest, a liveID
 	if err := checkLiveID(a.ID); err != nil {
 		return nil, nil, err
 	}
+	if a.Namespace != "" && !namespaceName.MatchString(a.Namespace) {
+		return nil, nil, fmt.Errorf("bad namespace %q", a.Namespace)
+	}
 	if card, err := h.store.Get(ctx, "live/"+a.ID, "card.md"); err == nil {
 		return text(string(card)), nil, nil
 	}
-	list, err := h.live.Dyn.Resource(live.Resource).List(ctx, metav1.ListOptions{})
+	// With a namespace, a user with the requester role in that namespace only can read it.
+	list, err := h.live.Dyn.Resource(live.Resource).Namespace(a.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, err
 	}

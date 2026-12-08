@@ -153,7 +153,7 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 		return 0, c.finish(ctx, r, Refused, "pod UID changed: the pod "+r.Spec.Pod+" is not the pod that was requested or approved")
 	}
 	if r.Spec.Approval == nil && needsApproval(r.Spec, c.AutoApprove) {
-		return left, c.pending(ctx, r, fmt.Sprintf("waiting for approval: a person with the approver role must approve request %s in namespace %s", r.Name, r.Namespace))
+		return left, c.pending(ctx, r, fmt.Sprintf("%s: a person with the approver role must approve request %s in namespace %s", WaitingForApproval, r.Name, r.Namespace))
 	}
 	if j := jobFor(*jobs, r); j != nil {
 		return 0, c.started(ctx, r, j)
