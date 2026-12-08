@@ -116,7 +116,11 @@ func serveMCP() {
 		addr = ":8080"
 	}
 	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"))
-	http.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	h, err := mcpserver.HTTPHandler(srv, os.Getenv("CORECTX_MCP_TOKEN"), log.Default())
+	if err != nil {
+		log.Fatal(err)
+	}
+	http.Handle("/mcp", h)
 	log.Printf("MCP server on %s/mcp", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
 }

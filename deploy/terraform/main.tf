@@ -30,6 +30,7 @@ resource "helm_release" "corectx" {
       logFormat = var.log_format
       otel      = { endpoint = var.otel_endpoint }
       agent     = { kernelDir = var.kernel_dir }
+      mcp       = { existingSecret = var.mcp_existing_secret }
     }),
     yamlencode(var.extra_values),
   ]

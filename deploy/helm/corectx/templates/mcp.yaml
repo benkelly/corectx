@@ -39,6 +39,11 @@ spec:
               value: /tmp/cache
             - name: CORECTX_MCP_ADDR
               value: {{ printf ":%v" .Values.mcp.port | quote }}
+            {{- with .Values.mcp.existingSecret }}
+            - name: CORECTX_MCP_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ . }}, key: token}
+            {{- end }}
             {{- include "corectx.env" . | nindent 12 }}
           ports:
             - name: mcp
