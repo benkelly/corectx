@@ -4,8 +4,10 @@
 help: ## Show the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
 build: ## Build bin/corectx
-	go build -o bin/corectx ./cmd/corectx
+	go build -ldflags "-X github.com/benkelly/corectx/internal/mcpserver.Version=$(VERSION)" -o bin/corectx ./cmd/corectx
 
 fmt: ## Format the Go and Terraform files
 	gofmt -w .

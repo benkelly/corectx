@@ -105,6 +105,13 @@ func isGo(binary string) bool {
 
 // debug runs debugger commands on a core in batch mode and returns the combined output.
 func debug(ctx context.Context, goRuntime bool, core, binary, sysroot string, cmds ...string) (string, error) {
+	tool := "gdb"
+	if goRuntime {
+		tool = "dlv"
+	}
+	if _, err := exec.LookPath(tool); err != nil {
+		return "", fmt.Errorf("%s is not on PATH: install %s, or run the corectx image, to read stacks and frame values", tool, tool)
+	}
 	var cmd *exec.Cmd
 	if goRuntime {
 		cmd = exec.CommandContext(ctx, "dlv", "core", binary, core, "--allow-non-terminal-interactive=true")

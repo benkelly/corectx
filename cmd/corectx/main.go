@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -23,7 +24,8 @@ const usage = `usage:
   corectx analyse <core> <binary> [sysroot] print the crash card
   corectx collect <pid> <signal> <time>    kernel core_pattern helper (core on stdin)
   corectx agent                            node agent (configuration from environment)
-  corectx mcp                              MCP server over HTTP at $CORECTX_MCP_ADDR/mcp`
+  corectx mcp                              MCP server over HTTP at $CORECTX_MCP_ADDR/mcp
+  corectx mcp --stdio                      MCP server on stdin and stdout, for an agent that starts it`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -46,7 +48,7 @@ func main() {
 	case cmd == "agent" && len(args) == 0:
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 		defer stop()
-		events, jsonLogs, shutdown := logging(ctx, "corectx-agent")
+		events, jsonLogs, shutdown := logging(ctx, "corectx-agent", os.Stdout)
 		defer shutdown(context.Background())
 		a, err := capture.AgentFromEnv()
 		if err != nil {
@@ -62,23 +64,32 @@ func main() {
 			os.Exit(1)
 		}
 	case cmd == "mcp" && len(args) == 0:
-		_, _, shutdown := logging(context.Background(), "corectx-mcp")
+		_, _, shutdown := logging(context.Background(), "corectx-mcp", os.Stdout)
 		defer shutdown(context.Background())
 		serveMCP()
+	case cmd == "mcp" && len(args) == 1 && args[0] == "--stdio":
+		// stdout carries only MCP messages, so every log goes to stderr.
+		_, _, shutdown := logging(context.Background(), "corectx-mcp", os.Stderr)
+		defer shutdown(context.Background())
+		srv := newMCPServer()
+		if err := mcpserver.ServeStdio(context.Background(), srv, os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
 	default:
 		fail(usage)
 	}
 }
 
-func logging(ctx context.Context, service string) (*slog.Logger, bool, func(context.Context) error) {
-	events, jsonLogs, shutdown, err := capture.Logging(ctx, service)
+func logging(ctx context.Context, service string, out io.Writer) (*slog.Logger, bool, func(context.Context) error) {
+	events, jsonLogs, shutdown, err := capture.Logging(ctx, service, out)
 	if err != nil {
 		log.Fatal(err)
 	}
 	return events, jsonLogs, shutdown
 }
 
-func serveMCP() {
+// newMCPServer builds the MCP server from the S3_* and CORECTX_CACHE variables.
+func newMCPServer() *mcp.Server {
 	client, bucket, err := capture.S3FromEnv()
 	if err != nil {
 		log.Fatal(err)
@@ -90,13 +101,17 @@ func serveMCP() {
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		log.Fatal(err)
 	}
+	return mcpserver.New(mcpserver.S3Store{Client: client, Bucket: bucket}, cache)
+}
+
+func serveMCP() {
 	addr := os.Getenv("CORECTX_MCP_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := mcpserver.New(mcpserver.S3Store{Client: client, Bucket: bucket}, cache)
+	srv := newMCPServer()
 	http.Handle("/mcp", mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
-	log.Printf("MCP server on %s/mcp, bucket %s", addr, bucket)
+	log.Printf("MCP server on %s/mcp", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
 }
 

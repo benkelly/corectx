@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,12 +24,13 @@ import (
 //     OTLP log records over HTTP. The other standard OTEL_* variables apply too.
 //
 // In text mode, only crash events go to OTLP, and the readable log stays as it is.
-func Logging(ctx context.Context, service string) (events *slog.Logger, jsonLogs bool, shutdown func(context.Context) error, err error) {
+// JSON lines go to out: stdout normally, stderr when stdout carries MCP messages.
+func Logging(ctx context.Context, service string, out io.Writer) (events *slog.Logger, jsonLogs bool, shutdown func(context.Context) error, err error) {
 	shutdown = func(context.Context) error { return nil }
 	var handlers []slog.Handler
 	jsonLogs = os.Getenv("CORECTX_LOG_FORMAT") == "json"
 	if jsonLogs {
-		handlers = append(handlers, slog.NewJSONHandler(os.Stdout, nil))
+		handlers = append(handlers, slog.NewJSONHandler(out, nil))
 	}
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") != "" {
 		exp, err := otlploghttp.New(ctx)

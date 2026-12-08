@@ -48,7 +48,7 @@ type handlers struct {
 // NOTE: the cache is never pruned. Run with a size-limited volume.
 func New(store Store, cache string) *mcp.Server {
 	h := &handlers{store: store, cache: cache}
-	s := mcp.NewServer(&mcp.Implementation{Name: "corectx", Version: "0.3.0"}, &mcp.ServerOptions{Instructions: instructions})
+	s := mcp.NewServer(&mcp.Implementation{Name: "corectx", Version: Version}, &mcp.ServerOptions{Instructions: instructions})
 	closed := false // the tools read only the crash store
 	tool := func(name, title, description string) *mcp.Tool {
 		return &mcp.Tool{Name: name, Title: title, Description: description,

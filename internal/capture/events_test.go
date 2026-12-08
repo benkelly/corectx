@@ -68,7 +68,7 @@ func TestLoggingSendsOTLP(t *testing.T) {
 	t.Setenv("OTEL_SERVICE_NAME", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", srv.URL+"/v1/logs")
 
-	events, jsonLogs, shutdown, err := Logging(context.Background(), "corectx-agent")
+	events, jsonLogs, shutdown, err := Logging(context.Background(), "corectx-agent", io.Discard)
 	if err != nil || events == nil || jsonLogs {
 		t.Fatalf("Logging: events=%v json=%t err=%v", events, jsonLogs, err)
 	}
@@ -92,7 +92,7 @@ func TestLoggingOff(t *testing.T) {
 	t.Setenv("CORECTX_LOG_FORMAT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
-	if events, _, _, err := Logging(context.Background(), "x"); events != nil || err != nil {
+	if events, _, _, err := Logging(context.Background(), "x", io.Discard); events != nil || err != nil {
 		t.Errorf("events = %v, err = %v; want nil, nil", events, err)
 	}
 }
