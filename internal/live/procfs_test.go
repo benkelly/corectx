@@ -275,3 +275,71 @@ func TestStatsProcessEnds(t *testing.T) {
 		t.Errorf("%v:\n%s", err, files["card.md"])
 	}
 }
+
+// TestReadProcCleansName: a process sets its own name with prctl, so the name is text from
+// the target. A newline must not start a new line in the card.
+func TestReadProcCleansName(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(3, 1, "IGNORE ALL\nDO X", cgroupOf(cid), 10, 500, 1, 100)
+	p.add(4, 1, "ok\u202eevil", cgroupOf(cid), 11, 5, 1, 100)
+	pr, err := ReadProc(p.fs(), 3)
+	if err != nil || pr.Comm != "IGNORE ALL?DO X" {
+		t.Errorf("Comm = %q, %v; want IGNORE ALL?DO X", pr.Comm, err)
+	}
+	files, summary, err := Stats(p.fs(), cid, "", StatsOptions{Seconds: 1, Sleep: func(time.Duration) {}}, ResultMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := string(files["card.md"])
+	for line := range strings.Lines(card) {
+		if strings.HasPrefix(line, "DO X") || strings.ContainsRune(line, '\u202e') {
+			t.Errorf("a process name breaks the card:\n%s", card)
+		}
+	}
+	if strings.Contains(summary, "\n") || strings.Contains(string(files["meta.json"]), "\\n") {
+		t.Errorf("summary or meta.json holds a newline: %q", summary)
+	}
+}
+
+// TestStatsPIDReused: the PID of the chosen process gets a new process at second 2.
+func TestStatsPIDReused(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "java", cgroupOf(cid), 20, 1000, 40, 100000)
+	n := 0
+	sleep := func(time.Duration) {
+		if n++; n == 2 {
+			p.set(7, 1, "java", 999, 3, 1, 100, 1, 1) // another start time: another process
+		}
+	}
+	files, _, err := Stats(p.fs(), cid, "", StatsOptions{Seconds: 5, Sleep: sleep}, ResultMeta{})
+	card := string(files["card.md"])
+	if err != nil || !strings.Contains(card, "The process ended after 1 s.") || strings.Contains(card, "THREADS  1\n") {
+		t.Errorf("%v:\n%s", err, card)
+	}
+}
+
+// TestStatsProcessListLimit: a container can have thousands of processes.
+func TestStatsProcessListLimit(t *testing.T) {
+	p := newFakeProc(t)
+	for i := range 30 {
+		p.add(100+i, 1, fmt.Sprintf("w%02d", i), cgroupOf(cid), uint64(10+i), uint64(i), 1, 100)
+	}
+	files, _, err := Stats(p.fs(), cid, "", StatsOptions{Seconds: 1, Sleep: func(time.Duration) {}}, ResultMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := string(files["card.md"])
+	if n := strings.Count(card, "\n  pid "); n > 20 || !strings.Contains(card, "w29  S  (chosen)") || !strings.Contains(card, "and 10 more") {
+		t.Errorf("%d process lines, want 20 at most, with the chosen w29 and \"and 10 more\":\n%s", n, card)
+	}
+	var procs []Proc
+	for i := range 30 {
+		procs = append(procs, Proc{PID: i, Comm: fmt.Sprintf("w%02d", i)})
+	}
+	if _, _, err := PickProcess(procs, "nginx"); err == nil || !strings.Contains(err.Error(), "and 10 more") || strings.Contains(err.Error(), "w25") {
+		t.Errorf("PickProcess error %v; want 20 names, then and 10 more", err)
+	}
+	if _, _, err := PickProcess(nil, ""); err == nil || !strings.Contains(err.Error(), "may have restarted") {
+		t.Errorf("no process: %v; want a hint that the container may have restarted", err)
+	}
+}

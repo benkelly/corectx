@@ -652,6 +652,16 @@ func TestControllerRefusesUnclearContainer(t *testing.T) {
 	wantPhase(t, e.get(t, "r1"), Refused, "side, app")
 }
 
+// TestControllerStatsWaitsForPodToStart: a pod that starts has no container ID yet. A
+// stats request must wait, as a ping does, and not get Refused.
+func TestControllerStatsWaitsForPodToStart(t *testing.T) {
+	p := pod("web-0", "n1", "u1", true)
+	p.Status.Phase = corev1.PodPending
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stats"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Pending, "waiting for the pod to run")
+}
+
 func TestPing(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{"1", "2", "30", "self", "sys", "acpi"} {
