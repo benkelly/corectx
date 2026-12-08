@@ -89,7 +89,8 @@ resource list names the cards of the 20 newest crashes.
 
 With `live.enabled` (a preview), the server also has live tools: `ping_pod` asks for a
 short Job on the node of a pod, `process_stats` samples the CPU, memory, and threads of a
-running process, and `get_live` and `list_live` read the results. Each
+running process, `snapshot_stacks` reads its stacks after a person approves, and
+`get_live` and `list_live` read the results. Each
 request is a Kubernetes object that a person can approve. Read
 [Approve an inspection](docs/quickstart.md#approve-an-inspection).
 
