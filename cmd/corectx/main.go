@@ -33,7 +33,8 @@ const usage = `usage:
   corectx mcp                              MCP server over HTTP at $CORECTX_MCP_ADDR/mcp
   corectx mcp --stdio                      MCP server on stdin and stdout, for an agent that starts it
   corectx controller                       live inspection controller (configuration from environment)
-  corectx inspect ping                     inspection Job: print the node name and the process count`
+  corectx inspect ping                     inspection Job: print the node name and the process count
+  corectx inspect stats                    inspection Job: sample one process of a container`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -95,34 +96,46 @@ func main() {
 		defer shutdown(context.Background())
 		runController(ctx, events)
 	case cmd == "inspect" && len(args) == 1 && args[0] == "ping":
-		inspectPing()
+		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
+			n, err := live.CountProcesses("/proc")
+			return live.PingResult(m, n), err
+		})
+	case cmd == "inspect" && len(args) == 1 && args[0] == "stats":
+		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
+			seconds, _ := strconv.Atoi(os.Getenv("CORECTX_LIVE_SECONDS"))
+			files, _, err := live.Stats(os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
+				live.StatsOptions{Seconds: seconds, Full: os.Getenv("CORECTX_LIVE_FULL") == "true", Sleep: time.Sleep}, m)
+			return files, err
+		})
 	default:
 		fail(usage)
 	}
 }
 
-// inspectPing counts the processes on the node, writes the result to live/<id>/ in S3 if
+// inspect runs one inspection Job: it builds the result, writes it to live/<id>/ in S3 if
 // S3_ENDPOINT is set, and writes the summary to the termination message of the Job.
-func inspectPing() {
-	n, err := live.CountProcesses("/proc")
-	if err != nil {
+func inspect(run func(live.ResultMeta) (map[string][]byte, error)) {
+	fail := func(err error) {
+		os.WriteFile("/dev/termination-log", []byte(err.Error()), 0o644)
 		log.Fatal(err)
 	}
-	files := live.PingResult(live.ResultMeta{Time: time.Now().UTC().Format(time.RFC3339), Kind: "ping",
+	files, err := run(live.ResultMeta{Time: time.Now().UTC().Format(time.RFC3339), Kind: os.Args[2],
 		Namespace: os.Getenv("CORECTX_LIVE_NAMESPACE"), Pod: os.Getenv("CORECTX_LIVE_POD"),
-		Request: os.Getenv("CORECTX_LIVE_REQUEST"), Node: os.Getenv("NODE_NAME")}, n)
+		Request: os.Getenv("CORECTX_LIVE_REQUEST"), Node: os.Getenv("NODE_NAME")})
+	if err != nil {
+		fail(err)
+	}
 	var m live.ResultMeta
 	json.Unmarshal(files["meta.json"], &m)
 	if os.Getenv("S3_ENDPOINT") != "" {
 		client, bucket, err := capture.S3FromEnv()
 		if err != nil {
-			log.Fatal(err)
+			fail(err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := live.Upload(ctx, client, bucket, os.Getenv("CORECTX_LIVE_ID"), files); err != nil {
-			os.WriteFile("/dev/termination-log", []byte("upload: "+err.Error()), 0o644)
-			log.Fatal(err)
+			fail(fmt.Errorf("upload: %w", err))
 		}
 	}
 	fmt.Println(m.Summary)

@@ -46,6 +46,12 @@ func (h *handlers) addLive(s *mcp.Server, l *Live) {
 			"This creates an InspectRequest. If it needs an approval, a person must approve it, and you get the request name and a live ID for get_live.",
 		Annotations: &mcp.ToolAnnotations{Title: "Ping a pod", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
 		h.pingPod)
+	mcp.AddTool(s, &mcp.Tool{Name: "process_stats", Title: "Process statistics",
+		Description: "Sample the CPU, memory, threads, states, and context switches of one process in a running container, once each second for 1 to 30 s. " +
+			"It reads /proc only, and the process never stops. With full, it also shows open files and I/O, and needs a person to approve. " +
+			"This creates an InspectRequest, like ping_pod.",
+		Annotations: &mcp.ToolAnnotations{Title: "Process statistics", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
+		h.processStats)
 	read := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &closed}
 	mcp.AddTool(s, &mcp.Tool{Name: "get_live", Title: "Get live result",
 		Description: "Get the card of one live result, or the state of its request while it waits or runs.", Annotations: read}, h.getLive)
@@ -53,16 +59,42 @@ func (h *handlers) addLive(s *mcp.Server, l *Live) {
 		Description: "List live results, newest first: ID, time, pod, kind, and summary.", Annotations: read}, h.listLive)
 }
 
+type statsArgs struct {
+	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the pod"`
+	Pod       string `json:"pod" jsonschema:"name of a pod with the annotation corectx.dev/inspect: \"true\""`
+	Container string `json:"container,omitempty" jsonschema:"container name. Default: the default-container annotation, or the only container"`
+	Process   string `json:"process,omitempty" jsonschema:"process name (comm). Default: the only process, the only child of the oldest process, or the one with the most CPU time"`
+	Seconds   int    `json:"seconds,omitempty" jsonschema:"how long to sample, 1 to 30, default 10"`
+	Full      bool   `json:"full,omitempty" jsonschema:"also open files and I/O. This needs a person to approve"`
+	Reason    string `json:"reason,omitempty" jsonschema:"why you ask, for the approver and the audit log, 500 characters at most"`
+}
+
 func (h *handlers) pingPod(ctx context.Context, _ *mcp.CallToolRequest, a pingArgs) (*mcp.CallToolResult, any, error) {
+	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "ping", Reason: a.Reason})
+}
+
+func (h *handlers) processStats(ctx context.Context, _ *mcp.CallToolRequest, a statsArgs) (*mcp.CallToolResult, any, error) {
+	if a.Seconds == 0 {
+		a.Seconds = 10
+	}
+	if a.Seconds < 1 || a.Seconds > 30 {
+		return nil, nil, fmt.Errorf("seconds is %d; it must be from 1 to 30", a.Seconds)
+	}
+	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "stats",
+		Container: a.Container, Process: a.Process, Seconds: a.Seconds, Full: a.Full, Reason: a.Reason})
+}
+
+// createRequest checks the input and the limit of open requests, creates the request, and
+// waits for it.
+func (h *handlers) createRequest(ctx context.Context, namespace string, spec live.Spec) (*mcp.CallToolResult, any, error) {
 	l := h.live
-	spec := live.Spec{Requester: l.Requester, Pod: a.Pod, Kind: "ping", Reason: a.Reason}
-	if !namespaceName.MatchString(a.Namespace) {
-		return nil, nil, fmt.Errorf("bad namespace %q", a.Namespace)
+	if !namespaceName.MatchString(namespace) {
+		return nil, nil, fmt.Errorf("bad namespace %q", namespace)
 	}
 	if err := spec.Validate(); err != nil {
 		return nil, nil, err
 	}
-	res := l.Dyn.Resource(live.Resource).Namespace(a.Namespace)
+	res := l.Dyn.Resource(live.Resource).Namespace(namespace)
 	list, err := res.List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, err
@@ -75,11 +107,11 @@ func (h *handlers) pingPod(ctx context.Context, _ *mcp.CallToolRequest, a pingAr
 		}
 	}
 	if open >= l.MaxOpen {
-		return nil, nil, fmt.Errorf("%d requests are open in namespace %s, the limit is %d. Wait until some finish", open, a.Namespace, l.MaxOpen)
+		return nil, nil, fmt.Errorf("%d requests are open in namespace %s, the limit is %d. Wait until some finish", open, namespace, l.MaxOpen)
 	}
 	r := &live.Request{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "corectx.dev/v1alpha1", Kind: "InspectRequest"},
-		ObjectMeta: metav1.ObjectMeta{Name: "ping-" + strings.ToLower(rand.Text()[:8]), Namespace: a.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: spec.Kind + "-" + strings.ToLower(rand.Text()[:8]), Namespace: namespace},
 		Spec:       spec,
 	}
 	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(r)
@@ -207,4 +239,15 @@ func (h *handlers) listLive(ctx context.Context, _ *mcp.CallToolRequest, a listA
 		return text("No live results found."), nil, nil
 	}
 	return text(b.String()), nil, nil
+}
+
+// liveKind returns the error for a crash tool that gets a live ID. Only stacks and cores
+// have threads, and later stages add them.
+func (h *handlers) liveKind(ctx context.Context, id string) error {
+	var m live.ResultMeta
+	raw, err := h.store.Get(ctx, "live/"+id, "meta.json")
+	if err != nil || json.Unmarshal(raw, &m) != nil {
+		return fmt.Errorf("no live result %s", id)
+	}
+	return fmt.Errorf("%s is a live result: a %s result has no stacks", id, clean(m.Kind, 16))
 }

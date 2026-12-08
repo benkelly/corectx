@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/benkelly/corectx/internal/live"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -230,6 +231,9 @@ func (h *handlers) getCard(ctx context.Context, _ *mcp.CallToolRequest, a idArgs
 }
 
 func (h *handlers) crash(ctx context.Context, id string) (*analyse.Crash, error) {
+	if live.IDPattern.MatchString(id) {
+		return nil, h.liveKind(ctx, id)
+	}
 	if err := checkID(id); err != nil {
 		return nil, err
 	}

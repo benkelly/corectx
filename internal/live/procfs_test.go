@@ -79,6 +79,12 @@ func TestFindContainerPID(t *testing.T) {
 	if err != nil || !slices.Equal(got, []int{100, 101}) {
 		t.Errorf("ContainerPIDs = %v, %v; want [100 101]", got, err)
 	}
+	// An empty ID is in every cgroup line, so it would select every process on the node.
+	for _, bad := range []string{"", "scope", cid[:8]} {
+		if got, err := ContainerPIDs(p.fs(), bad); err == nil {
+			t.Errorf("ContainerPIDs(%q) = %v, want an error", bad, got)
+		}
+	}
 	pr, err := ReadProc(p.fs(), 101)
 	if err != nil || pr.PPID != 100 || pr.Comm != "java" || pr.CPU != 900 || pr.Threads != 40 || pr.Start != 110 || pr.RSSKB != 500000 || pr.Voluntary != 10 {
 		t.Errorf("ReadProc(101) = %+v, %v", pr, err)
