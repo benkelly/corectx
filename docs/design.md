@@ -311,7 +311,7 @@ command `/mcp__corectx__<name>` and a resource as an `@` mention.
 | prompt | `explain_crash` | `id` (optional) | steps to find the root cause of one crash |
 | prompt | `triage_crashes` | `namespace` (optional) | steps to group the recent crashes |
 | resource | `corectx://crashes` | none | the 20 newest crashes |
-| resource | `corectx://crash/{id}/card` | `id` | the crash card |
+| resource | `corectx://crash/{id}/card` | `id` | the crash card. `resources/list` names the 20 newest (M3.5 S3) |
 
 Prompt arguments and resource URIs get the same checks as tool inputs. Each tool has a
 title and the hints read-only, idempotent, and closed world.
