@@ -455,6 +455,180 @@ graph LR
 The `release` workflow publishes the image and the chart to GitHub Packages for each
 `v*` tag. [configuration.md](configuration.md) lists every value and variable.
 
+## Next: agent access (M3.5)
+
+This section is a proposal for review. No code exists for it yet.
+
+M3 gives an agent one way to reach the crashes: HTTP through `kubectl port-forward`,
+with no authentication. M3.5 adds a second way that needs no port-forward for the MCP
+server, and makes the HTTP way safe to share.
+
+```mermaid
+graph LR
+    cc["Claude Code,<br/>OpenCode"]
+    cc -- "S1: stdio" --> local["corectx mcp --stdio<br/>on the laptop"]
+    cc -- "S2: HTTP + token" --> pod["corectx mcp<br/>in the cluster"]
+    local --> s3[("S3")]
+    pod --> s3
+```
+
+M3.5 has three stages. Each stage is one PR, and the stages do not depend on each other.
+
+| Stage | Result | Size |
+| --- | --- | --- |
+| S1 | `corectx mcp --stdio`: the agent starts the server itself | small |
+| S2 | bearer token for the HTTP server | medium |
+| S3 | the newest crash cards show in the agent's `@` menu | small |
+
+### How we build each stage
+
+Each stage uses test-driven development:
+
+1. **Red.** Write one test for each acceptance criterion. Use the test name from the
+   table. Run the tests and see each one fail for the right reason. Commit the tests.
+2. **Green.** Write the smallest code that makes the tests pass. Commit.
+3. **Refactor.** Clean the code while the tests stay green. Commit.
+
+Rules:
+
+- No production code without a failing test first.
+- A criterion marked "manual" has no unit test. The PR shows the command and its output.
+- The PR text shows the red run and the green run.
+- A stage is done when all its tests pass, `make lint` passes, and the docs in its
+  "Docs" row are updated.
+- If a criterion turns out to be wrong, change this document in the same PR and say why.
+
+### S1: stdio transport
+
+`corectx mcp --stdio` serves the same server on stdin and stdout. The agent starts it
+as a child process, so nobody runs `kubectl port-forward` for the MCP server. The
+process reads S3 with the user's own credentials, so S3 access control decides who can
+read crashes.
+
+```sh
+claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
+  -- corectx mcp --stdio
+```
+
+`get_frame` and `get_locals` need gdb or dlv. A user without them runs the image. Use a
+release tag, because the image has no `latest` tag. The container reads the user's
+AWS credentials file through a read-only mount:
+
+```sh
+claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
+  -- docker run -i --rm -e S3_ENDPOINT -e S3_SECURE -v "$HOME/.aws:/root/.aws:ro" \
+  ghcr.io/benkelly/corectx:0.4.1 corectx mcp --stdio
+```
+
+Decisions:
+
+- S3 credentials come from a chain. `S3_ACCESS_KEY` and `S3_SECRET_KEY` come first, as
+  today. Then the standard AWS sources: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
+  `~/.aws/credentials`, and an IAM role. Today corectx reads the two `S3_*` keys only, so
+  the examples above need this change. The agent keeps its behavior, because its keys
+  stay first in the chain.
+- Never put keys in the agent configuration. `claude mcp add -e` stores each value in
+  plain text.
+- stdout carries only MCP messages. All logs go to stderr.
+- The serve code moves from `cmd/corectx` to a function that takes a reader and a
+  writer, so that a test can drive it.
+- The server reports the release version. Today it always says `0.3.0`.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | A client on stdio can initialize and call `list_crashes` | `TestStdioListCrashes` |
+| 2 | Each line on stdout is a JSON-RPC message, also when the store fails | `TestStdioStdoutIsOnlyJSON` |
+| 3 | The server stops without an error when stdin closes | `TestStdioStopsOnEOF` |
+| 4 | `get_frame` without gdb and dlv on `PATH` gives an error that names the missing tool | `TestFrameWithoutDebugger` |
+| 5 | `initialize` reports the version that the build sets | `TestServerVersion` |
+| 6 | `corectx mcp` with any other argument prints the usage and exits with code 2 | `TestMCPUsage` |
+| 7 | With no `S3_*` keys, the server reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` | `TestS3CredentialChain` |
+| 8 | Claude Code lists the stdio server as connected | manual: `claude mcp list` |
+
+Docs: README ("Ask an agent"), quickstart ("Ask Claude Code"), `docs/configuration.md`.
+
+### S2: bearer token for HTTP
+
+The HTTP server checks a shared token. This closes the open question "the MCP server
+has no authentication" for use inside one team. It does not give each user an identity.
+
+Decisions:
+
+- The token comes from the environment variable `CORECTX_MCP_TOKEN`. The chart value
+  `mcp.existingSecret` names a Secret with the key `token`. The Terraform variable is
+  `mcp_existing_secret`.
+- A request must send `Authorization: Bearer <token>`. If it does not, the server
+  answers `401` with a `WWW-Authenticate: Bearer` header, before any MCP code runs.
+- The server compares tokens in constant time, and never logs a token.
+- A token must have 32 characters or more. With a shorter one, the server does not start.
+- With no token, the server works as today and logs one warning at start. The chart
+  default stays without a token in 0.x, so that an upgrade breaks nothing.
+- stdio mode ignores the token. The process already runs as the user.
+- To change the token, change the Secret and restart the Deployment.
+- The SDK has `auth.RequireBearerToken`. Use it, with a verifier that compares to the
+  one token.
+
+`.mcp.json` and `opencode.jsonc` send the token from the user's environment. Each tool
+has its own syntax for an environment variable:
+
+```json
+{ "type": "http", "url": "http://localhost:8080/mcp",
+  "headers": { "Authorization": "Bearer ${CORECTX_MCP_TOKEN:-none}" } }
+```
+
+```jsonc
+"corectx": { "type": "remote", "url": "http://localhost:8080/mcp", "oauth": false,
+  "headers": { "Authorization": "Bearer {env:CORECTX_MCP_TOKEN}" } }
+```
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | With a token set, a request with the right token can call `list_crashes` | `TestTokenAccepted` |
+| 2 | With a token set, a request with no header gets `401` and `WWW-Authenticate: Bearer` | `TestTokenMissing` |
+| 3 | A wrong token, and a right token with a scheme other than `Bearer`, get `401` | `TestTokenWrong` |
+| 4 | A `401` answer and the server log never contain the token | `TestTokenNotLogged` |
+| 5 | A token shorter than 32 characters stops the server at start, with a clear error | `TestTokenTooShort` |
+| 6 | With no token, requests work and the log has one warning | `TestNoTokenWarns` |
+| 7 | With `mcp.existingSecret`, the chart sets `CORECTX_MCP_TOKEN` from the Secret. Without it, the variable is absent | `helm template` check in `make lint` |
+| 8 | The readiness probe passes with a token set | manual: `make demo` with a token |
+| 9 | Claude Code and OpenCode connect when the variable is set, and when it is not set and the server has no token | manual: `claude mcp list` and `opencode mcp list` |
+
+Docs: `.mcp.json`, `opencode.jsonc`, README warning, quickstart, `docs/configuration.md`
+(chart value, Terraform variable, environment variable), troubleshooting ("the MCP
+server returns 401"), and the open question below.
+
+### S3: crash cards in the resource list
+
+Today the resource list has only `corectx://crashes`. A card is a resource template,
+and Claude Code does not show templates in the `@` menu. S3 adds the newest cards to
+the list.
+
+Decisions:
+
+- `resources/list` returns `corectx://crashes`, then the 20 newest crashes as
+  `corectx://crash/<id>/card`. The title of each one is its CRASH line and its pod.
+- The server reads the store on each list request. It keeps no list in memory, so a
+  new crash shows without a restart.
+- The template stays, so an agent can still read an older card by ID.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | The list has `corectx://crashes` first, then the cards, newest first | `TestResourceListHasCards` |
+| 2 | The list has at most 21 entries when the store has more crashes | `TestResourceListLimit` |
+| 3 | A crash written after the server started shows in the next list | `TestResourceListIsFresh` |
+| 4 | A crash folder with a bad ID in the store does not show, and the list does not fail | `TestResourceListSkipsBadIDs` |
+| 5 | Each listed URI can be read | `TestResourceListReadable` |
+| 6 | The cards show in the `@` menu of Claude Code | manual |
+
+Docs: quickstart table in "Ask Claude Code", and the table in section 5.
+
+### Not in M3.5
+
+- OAuth, and an identity for each user. The token in S2 is shared.
+- A limit on the size of the download cache, and one lock for each crash ID. Both
+  matter when many agents share one server. They come after S2.
+- TLS in the server. Use the port-forward, or a proxy that ends TLS.
+
 ## Milestones
 
 1. **M1 (done):** CLI: `corectx analyse core binary` for C and Go, Markdown card, dedupe and ranking.
@@ -464,7 +638,12 @@ The `release` workflow publishes the image and the chart to GitHub Packages for 
 3. **M3 (done):** MCP server and the OpenCode demo.
    - **Tooling (done):** Helm chart, Terraform module, JSON and OTLP log outputs, and
      the release workflow to GitHub Packages.
-4. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
+   - **Claude Code (done):** `.mcp.json`, prompts, resources, and tool hints.
+4. **M3.5 (proposed):** agent access. Each stage is built test first.
+   - **S1:** stdio transport.
+   - **S2:** bearer token for HTTP.
+   - **S3:** crash cards in the resource list.
+5. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
 
 ## Findings from M2
 
@@ -512,6 +691,7 @@ These facts changed the design. Each one has a test or a demo step that shows it
   debugger in a pod without privileges, but the agent still makes the first card.
   Move that step to the MCP pod or a similar pod before production use.
 - The MCP server has no authentication. Anyone who can reach the Service can read every
-  crash. Add OAuth or a token before you expose it outside the cluster.
+  crash. Add OAuth or a token before you expose it outside the cluster. Stage S2 of M3.5
+  adds a shared token. An identity for each user stays open.
 - How much of each local variable is safe and useful to include.
 - Streaming partial cores versus waiting for the full file.
