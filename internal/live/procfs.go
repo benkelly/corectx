@@ -266,6 +266,7 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 		maxRSS = max(maxRSS, s.RSSKB)
 		if i > 0 {
 			// One sample each second, so the ticks of one interval give the percent.
+			// NOTE: planned second, not measured time. Pass a clock to Stats if the error matters.
 			maxCPU = max(maxCPU, float64(s.CPU-samples[i-1].CPU)*100/clockTicks)
 		}
 	}

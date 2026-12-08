@@ -1057,6 +1057,8 @@ L1b decided these points:
   in `/proc/<pid>/comm`. If several match, the one with the most CPU time wins.
 - The Job reads `/proc` through `fs.FS`, so a test can record each file it opens.
 - CPU percent uses 100 clock ticks each second, the value of Linux on amd64 and arm64.
+  It divides by the planned second, not by the time that passed, so a busy thread can
+  show a little more than 100 percent, for example 100.3 in `make e2e-kind`.
 - The tool allows 1 to 30 seconds. The schema keeps 1 to 60 for `stats` and `profile`.
 - An empty or malformed container ID fails, because an empty ID is in every cgroup line.
 - `get_thread`, `get_frame`, `get_locals`, and `compare_crashes` with a live ID return
