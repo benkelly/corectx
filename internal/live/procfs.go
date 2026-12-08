@@ -78,7 +78,7 @@ func ReadProc(proc fs.FS, pid int) (Proc, error) {
 		return Proc{}, fmt.Errorf("pid %d: short stat", pid)
 	}
 	num := func(i int) uint64 { n, _ := strconv.ParseUint(f[i], 10, 64); return n }
-	p := Proc{PID: pid, Comm: cleanName(s[open+1 : end]), State: f[0], PPID: int(num(1)), CPU: num(11) + num(12),
+	p := Proc{PID: pid, Comm: CleanName(s[open+1 : end]), State: f[0], PPID: int(num(1)), CPU: num(11) + num(12),
 		Threads: int(num(17)), Start: num(19)}
 	if b, err := fs.ReadFile(proc, fmt.Sprintf("%d/status", pid)); err == nil {
 		for line := range strings.Lines(string(b)) {
@@ -97,9 +97,9 @@ func ReadProc(proc fs.FS, pid int) (Proc, error) {
 	return p, nil
 }
 
-// cleanName replaces control and format characters with "?". A process sets its own name
+// CleanName replaces control and format characters with "?". A process sets its own name
 // with prctl, so the name is text from the target, and it goes into cards for an agent.
-func cleanName(s string) string {
+func CleanName(s string) string {
 	return strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
 			return '?'

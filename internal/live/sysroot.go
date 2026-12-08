@@ -35,7 +35,7 @@ type Skip struct {
 // spaces.
 func ParseMaps(b []byte) []Mapping {
 	var out []Mapping
-	seen := map[string]bool{}
+	seen := map[string]int{} // path to index in out
 	for line := range strings.Lines(string(b)) {
 		rest := strings.TrimRight(line, "\n")
 		var f [5]string
@@ -52,11 +52,16 @@ func ParseMaps(b []byte) []Mapping {
 		maj, err1 := strconv.ParseUint(major, 16, 32)
 		mnr, err2 := strconv.ParseUint(minor, 16, 32)
 		ino, err3 := strconv.ParseUint(f[4], 10, 64)
-		if err1 != nil || err2 != nil || err3 != nil || seen[m.Path] {
+		if err1 != nil || err2 != nil || err3 != nil {
 			continue
 		}
-		m.Major, m.Minor, m.Inode = uint32(maj), uint32(mnr), ino
-		seen[m.Path] = true
+		exec := strings.Contains(f[1], "x")
+		if i, ok := seen[m.Path]; ok {
+			out[i].Exec = out[i].Exec || exec
+			continue
+		}
+		m.Major, m.Minor, m.Inode, m.Exec = uint32(maj), uint32(mnr), ino, exec
+		seen[m.Path] = len(out)
 		out = append(out, m)
 	}
 	return out

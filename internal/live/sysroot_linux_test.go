@@ -49,7 +49,7 @@ func TestCopyMappedFileChecksInode(t *testing.T) {
 		mapOf(t, root, "/usr/lib/fifo.so"),
 		{Major: 1, Minor: 2, Inode: 3, Path: "/usr/lib/gone.so", Deleted: true},
 		link,
-		{Major: 1, Minor: 2, Inode: 4, Path: "/lib/escape.so"},
+		{Major: 1, Minor: 2, Inode: 4, Path: "/lib/escape.so", Exec: true},
 	}
 	copied, skipped, err := CopyMapped(root, maps, dir, DefaultLimits)
 	if err != nil {
@@ -144,5 +144,26 @@ func TestCopyMappedLimits(t *testing.T) {
 		if err != nil || !slices.Equal(copied, tt.copied) || len(skipped) != 1 || !strings.Contains(skipped[0].Reason, tt.skip) {
 			t.Errorf("%s: copied %v, skipped %+v, %v; want %v and a reason with %q", tt.name, copied, skipped, err, tt.copied, tt.skip)
 		}
+	}
+}
+
+// TestCopyMappedFileGrows: the file grows after the size check. The limit holds during
+// the copy too, and no partial copy stays.
+func TestCopyMappedFileGrows(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "grow.so")
+	os.WriteFile(path, make([]byte, 6), 0o644)
+	beforeRead = func(string) {
+		f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		f.Write(make([]byte, 100))
+		f.Close()
+	}
+	defer func() { beforeRead = nil }()
+	copied, skipped, err := CopyMapped(root, []Mapping{mapOf(t, root, "/grow.so")}, dir, Limits{File: 10, Total: 100, Files: 10})
+	if err != nil || len(copied) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "grew over the limit of 10 bytes") {
+		t.Errorf("copied %v, skipped %+v, %v; want the file skipped because it grew", copied, skipped, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "grow.so")); err == nil {
+		t.Error("a partial copy stayed")
 	}
 }

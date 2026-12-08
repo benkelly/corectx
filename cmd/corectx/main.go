@@ -114,11 +114,12 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		// Paths and reasons hold text from the target.
 		for _, p := range copied {
-			fmt.Println("copied", p)
+			fmt.Println("copied", live.CleanName(p))
 		}
 		for _, s := range skipped {
-			fmt.Printf("skipped %s: %s\n", s.Path, s.Reason)
+			fmt.Printf("skipped %s: %s\n", live.CleanName(s.Path), live.CleanName(s.Reason))
 		}
 	case cmd == "inspect" && len(args) == 1 && args[0] == "stats":
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
