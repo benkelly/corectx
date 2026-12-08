@@ -196,13 +196,14 @@ to approve.
    request name and a live ID. Then a person approves:
 
    ```sh
-   UID=$(kubectl -n shop get inspectrequest <name> -o jsonpath='{.status.podUID}')
+   POD_UID=$(kubectl -n shop get inspectrequest <name> -o jsonpath='{.status.podUID}')
    ME=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')
    kubectl -n shop patch inspectrequest <name> --type merge \
-     -p "{\"spec\":{\"approval\":{\"by\":\"$ME\",\"podUID\":\"$UID\"}}}"
+     -p "{\"spec\":{\"approval\":{\"by\":\"$ME\",\"podUID\":\"$POD_UID\"}}}"
    ```
 
-   Then the agent calls `get_live` with the live ID. `list_live` lists the results.
+   Then the agent calls `get_live` with the live ID and the namespace. `list_live` lists
+   the results.
 
 The approver must be another person than the requester. A member of the group
 `corectx:oncall` can approve their own request with `"breakGlass": true`. That logs at
@@ -210,13 +211,14 @@ level `ERROR` and adds an Event to the pod.
 
 An agent often has a shell with your kubeconfig. If your user has approver rights, the
 agent can approve its own requests. Use an approver identity that no agent session uses,
-or approve through another channel. As an extra step in Claude Code, deny the approval
-commands in `.claude/settings.json`. This slows an agent down, but it does not stop one:
+or approve through another channel, such as Slack or PagerDuty. A deny rule in
+`.claude/settings.json` does not help here: it matches the start of a command, and
+`kubectl -n shop patch ...`, `kubectl apply`, or a script can make the same change.
 
-```json
-{ "permissions": { "deny": ["Bash(kubectl patch inspectrequest:*)",
-  "Bash(kubectl edit inspectrequest:*)", "Bash(kubectl apply:*)"] } }
-```
+In stdio mode, the server uses the current context of your kubeconfig. To pin a cluster,
+set `CORECTX_KUBE_CONTEXT` in the `env` of the server in `.mcp.json`. The server logs the
+context and the API server address at start. If the cluster does not answer, it starts
+without the live tools, and logs a warning.
 
 ## Analyse one core file
 
