@@ -608,6 +608,60 @@ func TestControllerWakesForPod(t *testing.T) {
 	wantPhase(t, e.get(t, "r1"), Pending, "waiting for the pod to run")
 }
 
+// TestProcessStatsFull: stats runs with no capabilities and no approval. With full, it
+// waits for an approval, then gets its two capabilities. The Job gets the container ID.
+func TestProcessStatsFull(t *testing.T) {
+	statsPod := func(name, uid string) *corev1.Pod {
+		p := pod(name, "n1", uid, true)
+		p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://" + cid}}
+		return p
+	}
+	full := func(r *Request) { r.Spec.Full = true }
+	e := newEnv(t, withPolicy(statsPod("web-0", "u1"), statsPod("web-1", "u2"), statsPod("web-2", "u3")),
+		req("plain", "web-0", "stats", func(r *Request) { r.Spec.Seconds = 5 }),
+		req("full", "web-1", "stats", full),
+		req("approved", "web-2", "stats", full, approvedBy("bob", "u3")))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "plain"), Running, "")
+	wantPhase(t, e.get(t, "full"), Pending, "approval")
+	wantPhase(t, e.get(t, "approved"), Running, "")
+	env := func(j *batchv1.Job) map[string]string {
+		m := map[string]string{}
+		for _, v := range j.Spec.Template.Spec.Containers[0].Env {
+			m[v.Name] = v.Value
+		}
+		return m
+	}
+	if j := e.jobFor(t, "plain"); j == nil || len(j.Spec.Template.Spec.Containers[0].SecurityContext.Capabilities.Add) != 0 ||
+		env(j)["CORECTX_LIVE_CONTAINER_ID"] != cid || env(j)["CORECTX_LIVE_SECONDS"] != "5" ||
+		!slices.Equal(j.Spec.Template.Spec.Containers[0].Args, []string{"corectx", "inspect", "stats"}) {
+		t.Errorf("stats Job: want no capabilities, the container ID, 5 seconds, and inspect stats: %+v", j)
+	}
+	if j := e.jobFor(t, "approved"); j == nil || !slices.Equal(j.Spec.Template.Spec.Containers[0].SecurityContext.Capabilities.Add,
+		[]corev1.Capability{"DAC_READ_SEARCH", "SYS_PTRACE"}) || env(j)["CORECTX_LIVE_FULL"] != "true" {
+		t.Errorf("stats full Job: want DAC_READ_SEARCH and SYS_PTRACE, and full: %+v", j)
+	}
+}
+
+// TestControllerRefusesUnclearContainer: a pod with two containers and no choice.
+func TestControllerRefusesUnclearContainer(t *testing.T) {
+	p := pod("web-0", "n1", "u1", true)
+	p.Spec.Containers = []corev1.Container{{Name: "side"}, {Name: "app"}}
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stats"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "side, app")
+}
+
+// TestControllerStatsWaitsForPodToStart: a pod that starts has no container ID yet. A
+// stats request must wait, as a ping does, and not get Refused.
+func TestControllerStatsWaitsForPodToStart(t *testing.T) {
+	p := pod("web-0", "n1", "u1", true)
+	p.Status.Phase = corev1.PodPending
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stats"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Pending, "waiting for the pod to run")
+}
+
 func TestPing(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{"1", "2", "30", "self", "sys", "acpi"} {

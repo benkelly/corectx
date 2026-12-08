@@ -34,7 +34,7 @@ const (
 )
 
 // available lists the kinds that this version can run. Later stages add the others.
-var available = []string{"ping"}
+var available = []string{"ping", "stats"}
 
 // Controller turns approved InspectRequest objects into Jobs, and writes their status.
 type Controller struct {
@@ -167,6 +167,12 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job) (
 	if pod.Spec.NodeName == "" || pod.Status.Phase != corev1.PodRunning {
 		// No watch sees the pod start, so wake again soon.
 		return min(left, 10*time.Second), c.pending(ctx, r, "waiting for the pod to run")
+	}
+	// A starting pod has no container ID yet, so the choice comes after the check above.
+	if r.Spec.Kind != "ping" {
+		if _, _, err := PickContainer(pod, r.Spec.Container); err != nil {
+			return 0, c.finish(ctx, r, Refused, err.Error())
+		}
 	}
 	if msg := c.overLimit(*jobs, pod); msg != "" {
 		return left, c.pending(ctx, r, "waiting: "+msg)

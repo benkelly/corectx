@@ -220,6 +220,27 @@ set `CORECTX_KUBE_CONTEXT` in the `env` of the server in `.mcp.json`. The server
 context and the API server address at start. If the cluster does not answer, it starts
 without the live tools, and logs a warning.
 
+## Inspect a running service
+
+After the steps in "Approve an inspection", ask the agent for the statistics of a
+process, for example "how much CPU does the java process in web-0 use?". The tool
+`process_stats` reads `/proc` once each second, for 1 to 30 seconds (default 10). The
+process never stops. The card shows:
+
+- the processes of the container, and which one it chose and why,
+- CPU percent (average and maximum), resident memory (start, end, and maximum), threads,
+  process states, and context switches.
+
+The tool picks the container from its `container` input, the pod annotation
+`kubectl.kubernetes.io/default-container`, or the only container. It picks the process
+from its `process` input (the name in `/proc/<pid>/comm`), the only process, the only
+child of the oldest process (as under `tini`), or the process with the most CPU time.
+
+Without `full`, the request needs no approval and its Job has no capabilities. With
+`full: true`, the card also shows open files and I/O. That needs two capabilities, so a
+person must approve the request first. The Job reads only the processes of the chosen
+container, and never their command lines or environments.
+
 ## Analyse one core file
 
 You need gdb 16 or later for C, C++, and Rust, or dlv for Go.
