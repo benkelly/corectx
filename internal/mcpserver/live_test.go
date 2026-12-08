@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -366,6 +367,43 @@ func TestLiveToolWrongKind(t *testing.T) {
 		got, isErr := call(t, cs, tt.tool, tt.args)
 		if !isErr || !strings.Contains(got, tt.want) {
 			t.Errorf("%s %v: isError %t, %q; want %q", tt.tool, tt.args, isErr, got, tt.want)
+		}
+	}
+}
+
+func TestSnapshotStacksTool(t *testing.T) {
+	cs, dyn := liveEnv(t, t.TempDir(), &Live{Requester: "alice", MaxOpen: 20, Wait: 50 * time.Millisecond, Poll: 10 * time.Millisecond})
+	got, isErr := call(t, cs, "snapshot_stacks", map[string]any{"namespace": "shop", "pod": "web-0", "container": "app", "reason": "slow"})
+	rs := requests(t, dyn, "shop")
+	if isErr || len(rs) != 1 {
+		t.Fatalf("isError %t, %d requests:\n%s", isErr, len(rs), got)
+	}
+	if s := rs[0].Spec; s.Kind != "stacks" || s.Container != "app" || s.Reason != "slow" || !strings.HasPrefix(rs[0].Name, "stacks-") {
+		t.Errorf("request %s, spec %+v", rs[0].Name, s)
+	}
+}
+
+// TestGetThreadLive: get_thread and compare_crashes read the stacks of a snapshot.
+func TestGetThreadLive(t *testing.T) {
+	root := t.TempDir()
+	stacksID := "1796731300-" + liveUID
+	writeLive(t, root, stacksID, "stacks", "stacks of uaf")
+	b, _ := json.Marshal(uafCrash("apply_fill"))
+	os.WriteFile(filepath.Join(root, "live", stacksID, "crash.json"), b, 0o644)
+	writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
+	cs, _ := liveEnv(t, root, nil)
+	got, isErr := call(t, cs, "get_thread", map[string]any{"id": stacksID, "thread": "1"})
+	if isErr || !strings.Contains(got, "#0   apply_fill at /src/uaf.c:34") {
+		t.Errorf("get_thread on a snapshot: isError %t:\n%s", isErr, got)
+	}
+	got, isErr = call(t, cs, "compare_crashes", map[string]any{"a": stacksID, "b": "1796653023-10255"})
+	if isErr || !strings.Contains(got, "stacks in both") {
+		t.Errorf("compare_crashes with a snapshot: isError %t:\n%s", isErr, got)
+	}
+	for _, tool := range []string{"get_frame", "get_locals"} {
+		got, isErr = call(t, cs, tool, map[string]any{"id": stacksID, "thread": "1", "frame": 0})
+		if !isErr || !strings.Contains(got, "use snapshot_core") {
+			t.Errorf("%s on a snapshot: isError %t, %q; want use snapshot_core", tool, isErr, got)
 		}
 	}
 }

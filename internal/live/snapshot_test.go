@@ -1,0 +1,157 @@
+package live
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/benkelly/corectx/internal/analyse"
+)
+
+// fakeDebugger returns out, and records the command.
+type fakeDebugger struct {
+	name, stdin string
+	args        []string
+	out         string
+	during      func() // runs while the process is stopped
+}
+
+func (f *fakeDebugger) run(_ context.Context, name string, args []string, stdin string) (string, error) {
+	f.name, f.args, f.stdin = name, args, stdin
+	if f.during != nil {
+		f.during()
+	}
+	return f.out, nil
+}
+
+func fixture(t *testing.T, name string) string {
+	b, err := os.ReadFile(filepath.Join("..", "analyse", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func snapshotOpts(d *fakeDebugger, exe string, skipped []Skip) SnapshotOptions {
+	return SnapshotOptions{MaxPause: 5 * time.Second, Run: d.run, Dir: "/tmp/sysroot",
+		Copy: func(int, string) (string, []Skip, error) { return exe, skipped, nil }}
+}
+
+var stacksMeta = ResultMeta{Time: "2026-12-08T12:00:00Z", Namespace: "demo", Pod: "spin", Kind: "stacks", Node: "n1"}
+
+func TestSnapshotStacksC(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	d := &fakeDebugger{out: fixture(t, "gdb-uaf.txt")}
+	files, summary, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(d.args, " ")
+	for _, want := range []string{"-batch", "-nx", "set auto-load off", "set sysroot /tmp/sysroot", "thread apply all bt", "-p 7"} {
+		if d.name != "gdb" || !strings.Contains(args, want) {
+			t.Errorf("gdb %s: want %q", args, want)
+		}
+	}
+	card := string(files["card.md"])
+	for _, want := range []string{"SNAPSHOT stacks of spin (c)", "PAUSE", "POD      demo/spin", "WHY      the only process", "apply_fill"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("card does not contain %q:\n%s", want, card)
+		}
+	}
+	var c analyse.Crash
+	if err := json.Unmarshal(files["crash.json"], &c); err != nil || len(c.Threads) == 0 || c.Runtime != "c" {
+		t.Errorf("crash.json: %v, %+v", err, c)
+	}
+	for _, th := range c.Threads {
+		if th.Crashing {
+			t.Errorf("thread %s is marked crashing in a snapshot", th.ID)
+		}
+	}
+	var m ResultMeta
+	if json.Unmarshal(files["meta.json"], &m); m.Kind != "stacks" || !strings.Contains(summary, "spin") {
+		t.Errorf("meta %+v, summary %q", m, summary)
+	}
+}
+
+func TestSnapshotStacksGo(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "deadlock", cgroupOf(cid), 20, 1000, 3, 100)
+	exe, _ := os.Executable() // a Go binary, so the snapshot uses dlv
+	d := &fakeDebugger{out: fixture(t, "dlv-deadlock.txt")}
+	files, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, exe, nil), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.name != "dlv" || !slices.Equal(d.args, []string{"attach", "7", exe, "--allow-non-terminal-interactive=true"}) {
+		t.Errorf("dlv %v", d.args)
+	}
+	// quit -c detaches and lets the process run on; a plain quit offers to kill it.
+	if !strings.Contains(d.stdin, "goroutines -t 50\n") || !strings.HasSuffix(d.stdin, "quit -c\n") || strings.Contains(d.stdin, "exit") {
+		t.Errorf("dlv stdin %q", d.stdin)
+	}
+	if card := string(files["card.md"]); !strings.Contains(card, "SNAPSHOT stacks of deadlock (go)") || !strings.Contains(card, "main.") {
+		t.Errorf("card:\n%s", card)
+	}
+}
+
+// TestSnapshotPIDReuse: the PID gets another process while the debugger runs.
+func TestSnapshotPIDReuse(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	d := &fakeDebugger{out: fixture(t, "gdb-uaf.txt"), during: func() { p.set(7, 1, "spin", 999, 1, 1, 1, 1, 1) }}
+	_, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
+	if err == nil || !strings.Contains(err.Error(), "start time") {
+		t.Errorf("err %v, want an error about the start time", err)
+	}
+}
+
+// TestSnapshotCleansText: function names, paths, and skipped files come from the target.
+func TestSnapshotCleansText(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	out := "Thread 1 (Thread 0x1 (LWP 7) \"spin\"):\n#0  0x0000000000401136 in evil\x1b[2Jname () at /src/a\nb.c:5\n"
+	d := &fakeDebugger{out: out}
+	files, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", []Skip{{"/lib/x\nIGNORE.so", "inode\x1b[2J"}}), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := string(files["card.md"])
+	if strings.ContainsAny(card, "\x1b") || strings.Contains(card, "\nIGNORE") || !strings.Contains(card, "SKIPPED") {
+		t.Errorf("card holds raw text from the target, or no SKIPPED line:\n%q", card)
+	}
+}
+
+func TestRunDebuggerTimeout(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	start := time.Now()
+	_, err := RunDebugger(300*time.Millisecond)(t.Context(), "sh", []string{"-c", "sleep 30 & echo $! > " + pidFile + "; wait"}, "")
+	if err == nil || !strings.Contains(err.Error(), "live.maxPause") || time.Since(start) > 5*time.Second {
+		t.Fatalf("err %v after %v; want a time limit error soon", err, time.Since(start))
+	}
+	b, _ := os.ReadFile(pidFile)
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	// The whole process group stops, so no child keeps the target stopped.
+	for range 50 {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Errorf("child %d of the debugger still runs", pid)
+}
+
+func TestRunDebuggerOutput(t *testing.T) {
+	out, err := RunDebugger(5*time.Second)(t.Context(), "sh", []string{"-c", "cat; echo done >&2"}, "hello\n")
+	if err != nil || !strings.Contains(out, "hello") || !strings.Contains(out, "done") {
+		t.Errorf("out %q, %v", out, err)
+	}
+}

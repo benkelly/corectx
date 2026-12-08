@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 const (
@@ -178,4 +179,10 @@ func shortIDs(ids []string) string {
 		return strings.Join(ids, " ")
 	}
 	return fmt.Sprintf("%s +%d", strings.Join(ids[:3], " "), len(ids)-3)
+}
+
+// SnapshotCard renders the stacks of a running process as Markdown. No thread crashed, so
+// it has no WHERE line. notes are extra lines, such as the reason for the process choice.
+func (c *Crash) SnapshotCard(pause time.Duration, notes []string) string {
+	return ""
 }

@@ -781,6 +781,36 @@ func TestSnapshotOnePerNode(t *testing.T) {
 	wantPhase(t, e.get(t, "b"), Running, "")
 }
 
+// TestSnapshotJobSpec: stacks runs without the test switch, keeps live.maxPause, and
+// has a folder with a size limit for the copy of the mapped files.
+func TestSnapshotJobSpec(t *testing.T) {
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", "stacks", approvedBy("bob", "u1")))
+	e.reconcile(t)
+	j := e.jobFor(t, "r1")
+	if j == nil {
+		t.Fatalf("no Job: %+v", e.get(t, "r1").Status)
+	}
+	ps := j.Spec.Template.Spec
+	ct := ps.Containers[0]
+	env := map[string]string{}
+	for _, v := range ct.Env {
+		env[v.Name] = v.Value
+	}
+	if env["CORECTX_LIVE_MAX_PAUSE"] != "5s" || env["HOME"] != "/tmp" {
+		t.Errorf("env %v; want CORECTX_LIVE_MAX_PAUSE 5s and HOME /tmp", env)
+	}
+	if len(ps.Volumes) != 1 || ps.Volumes[0].EmptyDir == nil || ps.Volumes[0].EmptyDir.SizeLimit == nil ||
+		len(ct.VolumeMounts) != 1 || ct.VolumeMounts[0].MountPath != "/tmp" {
+		t.Errorf("volumes %+v, mounts %+v; want an emptyDir with a sizeLimit at /tmp", ps.Volumes, ct.VolumeMounts)
+	}
+	if _, ok := ct.Resources.Limits[corev1.ResourceEphemeralStorage]; !ok {
+		t.Errorf("limits %v; want ephemeral-storage", ct.Resources.Limits)
+	}
+	if !slices.Equal(ct.Args, []string{"corectx", "inspect", "stacks"}) {
+		t.Errorf("args %v", ct.Args)
+	}
+}
+
 func TestPing(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{"1", "2", "30", "self", "sys", "acpi"} {
