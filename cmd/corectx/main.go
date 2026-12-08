@@ -199,6 +199,7 @@ func runController(ctx context.Context, events *slog.Logger) {
 		KeepRequests:      envDuration("CORECTX_LIVE_KEEP_REQUESTS", 24*time.Hour),
 		MaxJobsPerNode:    envInt("CORECTX_LIVE_MAX_JOBS_PER_NODE", 2),
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
+		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
 		S3: live.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), Bucket: envOr("S3_BUCKET", "corectx"),
 			Secure: envOr("S3_SECURE", "false"), Secret: os.Getenv("CORECTX_LIVE_S3_SECRET")},
 	}

@@ -57,6 +57,9 @@ live:
   keepRequests: 24h
   maxJobsPerNode: 2
   maxJobsPerCluster: 10
+  # The time limit of a kind that stops the process. The controller refuses such a request
+  # when this is more than half the liveness budget of the container.
+  maxPause: 5s
   # The MCP server refuses a new request when this many are open in the namespace.
   maxOpenRequests: 20
   # Namespaces where the MCP server can create requests. Empty means every namespace.

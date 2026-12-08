@@ -108,6 +108,7 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 		labelRequest:                  string(r.UID),
 		labelPod:                      string(pod.UID),
 		labelNode:                     nodeKey(pod.Spec.NodeName),
+		labelStops:                    strconv.FormatBool(stops(r.Spec.Kind)),
 	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "corectx-inspect-" + string(r.UID), Namespace: c.Namespace, Labels: labels,
