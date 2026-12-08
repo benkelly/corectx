@@ -217,20 +217,27 @@ func TestResources(t *testing.T) {
 // resourceURIs lists the resources, and returns their URIs and titles.
 func resourceURIs(t *testing.T, cs *mcp.ClientSession) ([]string, []string) {
 	t.Helper()
+	uris, titles, _ := resourceList(t, cs)
+	return uris, titles
+}
+
+// resourceList returns the URIs, titles, and descriptions of the resources.
+func resourceList(t *testing.T, cs *mcp.ClientSession) (uris, titles, descriptions []string) {
+	t.Helper()
 	res, err := cs.ListResources(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var uris, titles []string
 	for _, r := range res.Resources {
 		uris = append(uris, r.URI)
 		titles = append(titles, r.Title)
+		descriptions = append(descriptions, r.Description)
 	}
-	return uris, titles
+	return uris, titles, descriptions
 }
 
 func TestResourceListHasCards(t *testing.T) {
-	uris, titles := resourceURIs(t, session(t))
+	uris, titles, descriptions := resourceList(t, session(t))
 	want := []string{"corectx://crashes",
 		"corectx://crash/1796653200-10400-node-a.example/card",
 		"corectx://crash/1796653100-10300/card",
@@ -241,6 +248,10 @@ func TestResourceListHasCards(t *testing.T) {
 	}
 	if len(titles) > 2 && (!strings.Contains(titles[2], "SIGSEGV in uaf (c)") || !strings.Contains(titles[2], "demo/p-1796653100-10300")) {
 		t.Errorf("title %q, want the CRASH line and the pod", titles[2])
+	}
+	// Claude Code shows the description in its @ menu, not the title.
+	if len(descriptions) > 2 && descriptions[2] != titles[2] {
+		t.Errorf("description %q, want the title %q", descriptions[2], titles[2])
 	}
 }
 
