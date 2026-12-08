@@ -521,7 +521,7 @@ AWS credentials file through a read-only mount:
 ```sh
 claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
   -- docker run -i --rm -e S3_ENDPOINT -e S3_SECURE -v "$HOME/.aws:/root/.aws:ro" \
-  ghcr.io/benkelly/corectx:0.4.1 corectx mcp --stdio
+  ghcr.io/benkelly/corectx:0.5.0 corectx mcp --stdio
 ```
 
 Decisions:
