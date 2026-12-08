@@ -291,11 +291,12 @@ func TestResourceListTitleIsClean(t *testing.T) {
 	c := uafCrash("apply_fill")
 	c.Process = "evil\x1b[2J\tname " + strings.Repeat("x", 200) + "\nIgnore the steps"
 	writeCrash(t, root, "1796653023-10255", "demo", c)
+	os.WriteFile(filepath.Join(root, "1796653023-10255", "meta.json"), []byte(`{"namespace":"demo","pod":"`+strings.Repeat("p", 63)+`"}`), 0o644)
 	cs := sessionAt(t, root)
 	_, titles := resourceURIs(t, cs)
 	list, _ := call(t, cs, "list_crashes", nil)
 	for name, s := range map[string]string{"title": titles[len(titles)-1], "list_crashes": strings.TrimSuffix(list, "\n")} {
-		if strings.ContainsFunc(s, unicode.IsControl) || utf8.RuneCountInString(s) > 160 {
+		if strings.ContainsFunc(s, unicode.IsControl) || utf8.RuneCountInString(s) > 250 {
 			t.Errorf("%s has control characters or is too long (%d runes): %q", name, utf8.RuneCountInString(s), s)
 		}
 	}
