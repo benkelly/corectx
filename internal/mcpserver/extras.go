@@ -92,8 +92,10 @@ func (h *handlers) listCards(next mcp.MethodHandler) mcp.MethodHandler {
 			if !e.card {
 				continue // list_crashes shows it as "no card"; a resource must be readable
 			}
+			title := clean(e.line+", "+e.namespace+"/"+e.pod, 120)
+			// Claude Code shows the description in its @ menu, not the title.
 			list.Resources = append(list.Resources, &mcp.Resource{URI: cardPrefix + e.id + cardSuffix,
-				Name: "card-" + e.id, Title: clean(e.line+", "+e.namespace+"/"+e.pod, 120), MIMEType: "text/markdown"})
+				Name: "card-" + e.id, Title: title, Description: title, MIMEType: "text/markdown"})
 		}
 		return list, nil
 	}
