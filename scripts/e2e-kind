@@ -178,7 +178,7 @@ k -n corectx create secret generic corectx-s3 --from-literal=access-key=k --from
 	--dry-run=client -o yaml | k apply -f - >/dev/null
 helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 --set live.enabled=true \
 	--set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
-	--show-only templates/live.yaml --show-only templates/controller.yaml | k apply -f - >/dev/null
+	--show-only templates/live.yaml --show-only templates/controller.yaml | k -n corectx apply -f - >/dev/null
 for target in spin serve; do
 	k -n demo get pod "$target" >/dev/null 2>&1 ||
 		k -n demo run "$target" --image corectx-crashers:e2e --image-pull-policy Never \
@@ -210,6 +210,8 @@ running() {
 }
 expect allow "a ping returns the node name and the process count" ping_ok
 echo "      $(k -n demo get inspectrequest ping1 -o jsonpath='{.status.message}')"
+expect allow "a finished request keeps status.finishedAt" sh -c \
+	"[ -n \"\$(kubectl --context kind-$CLUSTER -n demo get inspectrequest ping1 -o jsonpath='{.status.finishedAt}')\" ]"
 expect allow "the target still runs, with no restart" running spin
 
 echo "== capabilities"
@@ -262,13 +264,16 @@ expect allow "gdb gcore, C (core)" probe cap-gcore "$pt" \
 	'P=$(pid spin); gdb -q -p $P -batch -ex "gcore /tmp/core" >/dev/null 2>&1; test -s /tmp/core && ls -l /tmp/core'
 # shellcheck disable=SC2016
 expect allow "dlv attach, Go (stacks)" probe cap-dlv "$pt" \
-	'P=$(pid serve); printf "goroutines\nquit -c\n" | dlv attach $P /proc/$P/exe 2>&1 | grep -m1 Goroutine'
+	'P=$(pid serve); printf "goroutines\nquit -c\n" | dlv attach $P /proc/$P/exe --allow-non-terminal-interactive=true 2>&1 | grep -m1 Goroutine'
 # shellcheck disable=SC2016
 expect deny "perf without PERFMON" probe cap-noperf "$pt" \
 	'P=$(pid spin); perf record -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2'
+# perf finds the symbols in a copy of the executable, as L4 copies a sysroot.
 # shellcheck disable=SC2016
 expect allow "perf, C (profile)" probe cap-perf '[DAC_READ_SEARCH, SYS_PTRACE, PERFMON]' \
-	'P=$(pid spin); perf record -q -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2 && perf script -i /tmp/p.data 2>/dev/null | grep -c hot_inner'
+	'P=$(pid spin); perf record -q -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2 >/dev/null 2>&1 &&
+mkdir -p /tmp/sym/usr/local/bin && cp /proc/$P/exe /tmp/sym/usr/local/bin/spin &&
+echo "$(perf script -i /tmp/p.data --symfs /tmp/sym 2>/dev/null | grep -c hot_inner) samples in hot_inner" | grep -v "^0 "'
 expect allow "the targets still run, with no restart" running spin serve
 
 [ "$fails" = 0 ] || {

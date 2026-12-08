@@ -1,0 +1,121 @@
+package live
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// The same rules as the schema of the custom resource. An operator can change the schema,
+// so the controller checks each field again before it builds a Job.
+var (
+	podName       = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+	containerName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	processName   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._+-]*$`)
+	kinds         = []string{"ping", "stats", "stacks", "core", "profile"}
+)
+
+func (s Spec) validate() error {
+	switch {
+	case s.Requester == "" || len(s.Requester) > 512:
+		return errors.New("requester must have 1 to 512 characters")
+	case len(s.Pod) > 253 || !podName.MatchString(s.Pod):
+		return fmt.Errorf("pod %q is not a pod name", s.Pod)
+	case s.Container != "" && (len(s.Container) > 63 || !containerName.MatchString(s.Container)):
+		return fmt.Errorf("container %q is not a container name", s.Container)
+	case s.Process != "" && (len(s.Process) > 64 || !processName.MatchString(s.Process)):
+		return fmt.Errorf("process %q is not a process name", s.Process)
+	case !slices.Contains(kinds, s.Kind):
+		return fmt.Errorf("kind %q is not one of %v", s.Kind, kinds)
+	case s.Seconds != 0 && (s.Kind != "stats" && s.Kind != "profile" || s.Seconds < 1 || s.Seconds > 60):
+		return errors.New("seconds is only for stats and profile, from 1 to 60")
+	case s.Full && s.Kind != "stats":
+		return errors.New("full is only for stats")
+	case len(s.Reason) > 500:
+		return errors.New("reason has more than 500 characters")
+	case s.Approval != nil && (s.Approval.By == "" || len(s.Approval.By) > 512 || len(s.Approval.PodUID) > 64):
+		return errors.New("approval has a bad by or podUID")
+	}
+	return nil
+}
+
+// capabilities returns the Linux capabilities of the Job for a kind, from the table in
+// "The controller" of docs/design.md. Every other capability is dropped.
+func capabilities(s Spec) []corev1.Capability {
+	trace := []corev1.Capability{"DAC_READ_SEARCH", "SYS_PTRACE"}
+	switch {
+	case s.Kind == "ping", s.Kind == "stats" && !s.Full:
+		return nil
+	case s.Kind == "profile":
+		return append(trace, "PERFMON")
+	}
+	return trace
+}
+
+// deadline returns the time limit of the Job for a kind, in seconds.
+func deadline(s Spec) int64 {
+	switch s.Kind {
+	case "ping":
+		return 60
+	case "core":
+		return 300
+	}
+	return int64(s.Seconds) + 60
+}
+
+// job returns the Job for one request on the node of pod. Its name comes from the UID of
+// the request, so a second create after a restart fails instead of running twice.
+func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
+	no, yes := false, true
+	zero, ttl, dl := int32(0), int32(3600), deadline(r.Spec)
+	labels := map[string]string{
+		"app.kubernetes.io/name":      "corectx",
+		"app.kubernetes.io/component": "inspect",
+		labelRequest:                  string(r.UID),
+		labelPod:                      string(pod.UID),
+		labelNode:                     pod.Spec.NodeName,
+	}
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: "corectx-inspect-" + string(r.UID), Namespace: c.Namespace, Labels: labels,
+			Annotations: map[string]string{"corectx.dev/request": r.Namespace + "/" + r.Name}},
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            &zero,
+			ActiveDeadlineSeconds:   &dl,
+			TTLSecondsAfterFinished: &ttl,
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					NodeName:                     pod.Spec.NodeName,
+					HostPID:                      true,
+					RestartPolicy:                corev1.RestartPolicyNever,
+					AutomountServiceAccountToken: &no,
+					EnableServiceLinks:           &no,
+					SecurityContext:              &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
+					Tolerations:                  []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
+					Containers: []corev1.Container{{
+						Name:  "inspect",
+						Image: c.Image,
+						Args:  []string{"corectx", "inspect", r.Spec.Kind},
+						Env: []corev1.EnvVar{{Name: "NODE_NAME", ValueFrom: &corev1.EnvVarSource{
+							FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}}},
+						SecurityContext: &corev1.SecurityContext{
+							Privileged:               &no,
+							AllowPrivilegeEscalation: &no,
+							ReadOnlyRootFilesystem:   &yes,
+							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: capabilities(r.Spec)},
+						},
+						Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+							corev1.ResourceMemory: resource.MustParse("256Mi")}},
+						TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+					}},
+				},
+			},
+		},
+	}
+}

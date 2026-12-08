@@ -1,0 +1,142 @@
+{{- if .Values.live.enabled }}
+# The live inspection controller. It can create Jobs with hostPID and capabilities in this
+# namespace, so it is the component to protect: it has no Service and no port.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-controller
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-controller
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [corectx.dev]
+    resources: [inspectrequests]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [corectx.dev]
+    resources: [inspectrequests/status]
+    verbs: [update, patch]
+  # The annotation, the UID, the node, and the probes of each target pod.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get]
+  # An Event on the target pod for each break-glass request.
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+    resourceNames: [corectx-inspectrequest]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-controller
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-controller
+    namespace: {{ .Release.Namespace }}
+---
+# Jobs only in this namespace, and the pods of those Jobs for their result.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-controller
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-controller
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-controller
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-controller
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  # One controller at a time, so two cannot act on the same request.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: controller
+  template:
+    metadata:
+      labels:
+        {{- include "corectx.labels" . | nindent 8 }}
+        app.kubernetes.io/component: controller
+    spec:
+      serviceAccountName: {{ .Release.Name }}-controller
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: {{ include "corectx.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [corectx, controller]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+            - name: CORECTX_LIVE_IMAGE
+              value: {{ include "corectx.image" . | quote }}
+            - name: CORECTX_LIVE_AUTO_APPROVE
+              value: {{ join "," .Values.live.autoApprove | quote }}
+            - name: CORECTX_LIVE_REQUEST_TTL
+              value: {{ .Values.live.requestTTL | quote }}
+            - name: CORECTX_LIVE_KEEP_REQUESTS
+              value: {{ .Values.live.keepRequests | quote }}
+            - name: CORECTX_LIVE_MAX_JOBS_PER_NODE
+              value: {{ .Values.live.maxJobsPerNode | quote }}
+            - name: CORECTX_LIVE_MAX_JOBS_PER_CLUSTER
+              value: {{ .Values.live.maxJobsPerCluster | quote }}
+            - name: CORECTX_LOG_FORMAT
+              value: {{ .Values.logFormat | quote }}
+            {{- with .Values.otel.endpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.live.controller.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}
