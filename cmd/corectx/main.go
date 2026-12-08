@@ -116,7 +116,11 @@ func serveMCP() {
 		addr = ":8080"
 	}
 	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"))
-	h, err := mcpserver.HTTPHandler(srv, os.Getenv("CORECTX_MCP_TOKEN"), log.Default())
+	token, set := os.LookupEnv("CORECTX_MCP_TOKEN")
+	if set && token == "" {
+		log.Fatal("CORECTX_MCP_TOKEN is set but empty; set a token, or unset the variable to run without one")
+	}
+	h, err := mcpserver.HTTPHandler(srv, token, log.Default())
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -42,7 +42,7 @@ spec:
             {{- with .Values.mcp.existingSecret }}
             - name: CORECTX_MCP_TOKEN
               valueFrom:
-                secretKeyRef: {name: {{ . }}, key: token}
+                secretKeyRef: {name: {{ . | quote }}, key: token}
             {{- end }}
             {{- include "corectx.env" . | nindent 12 }}
           ports:
