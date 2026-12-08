@@ -288,6 +288,10 @@ func TestGetLiveInOneNamespace(t *testing.T) {
 	if isErr || !strings.Contains(got, "not ready") {
 		t.Errorf("get_live with a namespace: isError %t:\n%s", isErr, got)
 	}
+	got, isErr = call(t, cs, "get_live", map[string]any{"id": liveID})
+	if !isErr || !strings.Contains(got, "pass the namespace") {
+		t.Errorf("get_live without a namespace, and no list across the cluster: isError %t, %q; want a hint to pass the namespace", isErr, got)
+	}
 	got, isErr = call(t, cs, "get_live", map[string]any{"id": liveID, "namespace": "a/b"})
 	if !isErr || !strings.Contains(got, "bad namespace") {
 		t.Errorf("get_live with a bad namespace: isError %t, %q", isErr, got)
