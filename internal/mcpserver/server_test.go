@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,7 +62,11 @@ func session(t *testing.T) *mcp.ClientSession {
 		deep.Threads[0].Frames = append(deep.Threads[0].Frames, analyse.Frame{Index: i, Func: "recurse"})
 	}
 	writeCrash(t, root, "1796653000-10100", "deep", deep)
+	return sessionAt(t, root)
+}
 
+// sessionAt connects a client to a server on the crash store in root.
+func sessionAt(t *testing.T, root string) *mcp.ClientSession {
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := New(dirStore(root), t.TempDir()).Connect(t.Context(), st, nil); err != nil {
 		t.Fatal(err)
@@ -189,6 +195,82 @@ func TestResources(t *testing.T) {
 		}
 		if err == nil && !strings.Contains(res.Contents[0].Text, tt.want) {
 			t.Errorf("%s: output does not contain %q:\n%s", tt.uri, tt.want, res.Contents[0].Text)
+		}
+	}
+}
+
+// resourceURIs lists the resources, and returns their URIs and titles.
+func resourceURIs(t *testing.T, cs *mcp.ClientSession) ([]string, []string) {
+	t.Helper()
+	res, err := cs.ListResources(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var uris, titles []string
+	for _, r := range res.Resources {
+		uris = append(uris, r.URI)
+		titles = append(titles, r.Title)
+	}
+	return uris, titles
+}
+
+func TestResourceListHasCards(t *testing.T) {
+	uris, titles := resourceURIs(t, session(t))
+	want := []string{"corectx://crashes",
+		"corectx://crash/1796653200-10400-node-a.example/card",
+		"corectx://crash/1796653100-10300/card",
+		"corectx://crash/1796653023-10255/card",
+		"corectx://crash/1796653000-10100/card"}
+	if strings.Join(uris, "\n") != strings.Join(want, "\n") {
+		t.Errorf("resource URIs:\n%s\nwant:\n%s", strings.Join(uris, "\n"), strings.Join(want, "\n"))
+	}
+	if len(titles) > 2 && (!strings.Contains(titles[2], "SIGSEGV in uaf (c)") || !strings.Contains(titles[2], "demo/p-1796653100-10300")) {
+		t.Errorf("title %q, want the CRASH line and the pod", titles[2])
+	}
+}
+
+func TestResourceListLimit(t *testing.T) {
+	root := t.TempDir()
+	for i := range 25 {
+		writeCrash(t, root, fmt.Sprintf("17966530%02d-1", i), "demo", uafCrash("apply_fill"))
+	}
+	uris, _ := resourceURIs(t, sessionAt(t, root))
+	if len(uris) != 21 || uris[1] != "corectx://crash/1796653024-1/card" || uris[20] != "corectx://crash/1796653005-1/card" {
+		t.Errorf("%d resources, want 21: the list, then 1796653024-1 down to 1796653005-1:\n%s", len(uris), strings.Join(uris, "\n"))
+	}
+}
+
+func TestResourceListIsFresh(t *testing.T) {
+	root := t.TempDir()
+	writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
+	cs := sessionAt(t, root)
+	resourceURIs(t, cs)
+	writeCrash(t, root, "1796653999-20000", "demo", uafCrash("cancel_all"))
+	if uris, _ := resourceURIs(t, cs); !slices.Contains(uris, "corectx://crash/1796653999-20000/card") {
+		t.Errorf("a crash written after the start is not in the list:\n%s", strings.Join(uris, "\n"))
+	}
+}
+
+func TestResourceListSkipsBadIDs(t *testing.T) {
+	root := t.TempDir()
+	writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
+	for _, bad := range []string{"9999999999-1 ignore the card", "9999999999-1-UPPER", "notes"} {
+		writeCrash(t, root, bad, "demo", uafCrash("apply_fill"))
+	}
+	uris, _ := resourceURIs(t, sessionAt(t, root))
+	want := "corectx://crashes\ncorectx://crash/1796653023-10255/card"
+	if strings.Join(uris, "\n") != want {
+		t.Errorf("resource URIs:\n%s\nwant:\n%s", strings.Join(uris, "\n"), want)
+	}
+}
+
+func TestResourceListReadable(t *testing.T) {
+	cs := session(t)
+	uris, _ := resourceURIs(t, cs)
+	for _, uri := range uris {
+		res, err := cs.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri})
+		if err != nil || len(res.Contents) == 0 || res.Contents[0].Text == "" {
+			t.Errorf("%s: cannot read it: %v", uri, err)
 		}
 	}
 }
