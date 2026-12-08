@@ -118,3 +118,11 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
 - No status at all: the controller does not run. Read its log with
   `kubectl -n corectx logs deploy/corectx-controller`. If the Job pods do not start, the
   release namespace needs the Pod Security level `privileged`.
+
+## The MCP server lists no live tools
+
+- Set `CORECTX_LIVE_ENABLED=true`. The chart sets it with `live.enabled`.
+- Over HTTP, the live tools also need `CORECTX_MCP_TOKEN`. Without a token, the server
+  logs a warning at start and lists none.
+- In stdio mode, the server reads your kubeconfig at start. If it cannot reach the API
+  server, it stops with the error.

@@ -32,6 +32,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.keepRequests` | `24h` | the controller deletes a finished request after this time |
 | `live.maxJobsPerNode` | `2` | running inspection Jobs on one node |
 | `live.maxJobsPerCluster` | `10` | running inspection Jobs in the cluster |
+| `live.maxOpenRequests` | `20` | the MCP server refuses a new request when this many are open in the namespace |
 | `live.controller.resources` | `{}` | controller resources |
 | `extraEnv` | `[]` | more environment variables for both containers |
 
@@ -71,6 +72,13 @@ The controller starts no Job if the admission policy or its binding is missing, 
 policy has no validations, or if the binding does not deny or has `matchResources`. The
 request then gets `Refused`, with the reason. Jobs of `ping` and `stats` run as user
 65534. Jobs of the other kinds run as root with only the capabilities of their kind.
+
+With `live.enabled`, the MCP server gets its own service account with the role
+`corectx-requester` in every namespace. It can create requests, but each pod still needs
+the annotation, and each kind with capabilities still needs a person to approve.
+
+The Jobs write their results to `live/<id>/` in the bucket. Nothing deletes them. Add a
+bucket lifecycle rule that deletes `live/` after 7 days, or the time your policy allows.
 
 If you set `live.enabled` to `false`, or uninstall the chart, Helm deletes the resource
 type. Kubernetes then deletes every `InspectRequest` object in the cluster. You lose the
@@ -144,6 +152,10 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_KEEP_REQUESTS` | controller | `24h` | `live.keepRequests` |
 | `CORECTX_LIVE_MAX_JOBS_PER_NODE` | controller | `2` | `live.maxJobsPerNode` |
 | `CORECTX_LIVE_MAX_JOBS_PER_CLUSTER` | controller | `10` | `live.maxJobsPerCluster` |
+| `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `s3.existingSecret` |
+| `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
+| `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
+| `CORECTX_LIVE_WAIT` | mcp | `30s` | how long `ping_pod` waits for a result before it returns the live ID |
 | `CORECTX_MCP_TOKEN` | mcp | not set | bearer token for HTTP, 32 characters or more, with no spaces or newline at the ends. Not set means every request is accepted, with one warning at start. Set but empty, the server does not start. stdio mode ignores it. Since 0.6.0 |
 | `CORECTX_CACHE` | mcp | `$TMPDIR/corectx-cache` for HTTP, the user cache folder plus `corectx` for stdio | folder for downloaded crashes. Processes can share it |
 

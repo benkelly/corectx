@@ -1054,6 +1054,23 @@ L1a is three PRs:
 | L1a-2 | the controller and the `ping` Job, with client-go | 3 to 13, 17, 25 |
 | L1a-3 | the live MCP tools | 14 to 16, 18 to 22, 24 |
 
+L1a-3 decided these points:
+
+- The tool for the kind `ping` is `ping_pod(namespace, pod, reason)`.
+- A live ID is `<creation time in Unix seconds>-<request UID>`. The MCP server knows it
+  from the create answer, so it returns it at once. The controller passes it to the Job,
+  and sets `status.resultID` when the Job starts.
+- The requester is the user name that a `SelfSubjectReview` returns: the kubeconfig user
+  in stdio mode, the service account of the MCP server over HTTP.
+- `ping_pod` reads the request each second for `CORECTX_LIVE_WAIT` (30 s). It returns the
+  card, a text for a person while the request waits for approval, or the request name and
+  the live ID.
+- The MCP server gets the role `corectx-requester` in every namespace. The pod annotation
+  and the approval still limit what it can start.
+- `make e2e-kind` runs `corectx mcp --stdio` against the test cluster and calls
+  `ping_pod`, so the whole path runs: the MCP server, the policy, the controller, the Job,
+  S3, and back.
+
 L1a-2 decided these points:
 
 - The `ping` Job writes "node <name>, <n> processes" to its termination message, and the

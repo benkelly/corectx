@@ -162,6 +162,62 @@ the server, because the live tool `ping_pod` creates a request in the cluster.
   "mcp__corectx__compare_crashes"] } }
 ```
 
+## Approve an inspection
+
+Live inspection is a preview. In this version, an agent can only ping a pod: a short Job
+on the node of the pod returns the node name and the number of processes. Later versions
+add stacks, cores, and profiles, which stop or trace the process and always need a person
+to approve.
+
+1. Install the chart with `live.enabled`. The Jobs run in the release namespace with
+   `hostPID`, so that namespace needs the Pod Security level `privileged`:
+
+   ```sh
+   kubectl label namespace corectx pod-security.kubernetes.io/enforce=privileged
+   helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx -n corectx --reuse-values \
+     --set live.enabled=true
+   ```
+
+2. The owner of a workload opts in with an annotation on the pod template:
+   `corectx.dev/inspect: "true"`. The controller refuses every other pod.
+3. Bind the roles in each namespace with pods to inspect. Give the approver role only to
+   people:
+
+   ```sh
+   kubectl -n shop create rolebinding corectx-requesters --clusterrole corectx-requester --group dev-team
+   kubectl -n shop create rolebinding corectx-approvers --clusterrole corectx-approver --group sre-team
+   ```
+
+4. Start the agent. In stdio mode, export `CORECTX_LIVE_ENABLED=true`, and the requests
+   carry the user name of your kubeconfig. Over HTTP, the server in the cluster needs a
+   token (`mcp.existingSecret`), and the requests come from its service account.
+5. Ask for a ping, for example "ping the pod web-0 in namespace shop". The tool
+   `ping_pod` returns the card. If the request needs an approval, the tool returns the
+   request name and a live ID. Then a person approves:
+
+   ```sh
+   UID=$(kubectl -n shop get inspectrequest <name> -o jsonpath='{.status.podUID}')
+   ME=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')
+   kubectl -n shop patch inspectrequest <name> --type merge \
+     -p "{\"spec\":{\"approval\":{\"by\":\"$ME\",\"podUID\":\"$UID\"}}}"
+   ```
+
+   Then the agent calls `get_live` with the live ID. `list_live` lists the results.
+
+The approver must be another person than the requester. A member of the group
+`corectx:oncall` can approve their own request with `"breakGlass": true`. That logs at
+level `ERROR` and adds an Event to the pod.
+
+An agent often has a shell with your kubeconfig. If your user has approver rights, the
+agent can approve its own requests. Use an approver identity that no agent session uses,
+or approve through another channel. As an extra step in Claude Code, deny the approval
+commands in `.claude/settings.json`. This slows an agent down, but it does not stop one:
+
+```json
+{ "permissions": { "deny": ["Bash(kubectl patch inspectrequest:*)",
+  "Bash(kubectl edit inspectrequest:*)", "Bash(kubectl apply:*)"] } }
+```
+
 ## Analyse one core file
 
 You need gdb 16 or later for C, C++, and Rust, or dlv for Go.
