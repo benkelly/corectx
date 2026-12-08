@@ -723,6 +723,10 @@ func TestSnapshotCooldown(t *testing.T) {
 		{"stacks 20 s ago", finished("stacks", 20*time.Second), Refused, "40s"},
 		{"stacks 61 s ago", finished("stacks", 61*time.Second), Running, ""},
 		{"stats 5 s ago", finished("stats", 5*time.Second), Running, ""},
+		{"refused stacks 5 s ago", func(r *Request) {
+			finished("stacks", 5*time.Second)(r)
+			r.Status.Phase = Refused // it never ran, so it never stopped the process
+		}, Running, ""},
 	} {
 		e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)),
 			req("old", "web-0", "stacks", tt.prev), req("r1", "web-0", "stacks", approvedBy("bob", "u1")))
@@ -732,6 +736,31 @@ func TestSnapshotCooldown(t *testing.T) {
 			t.Errorf("%s: phase %q, message %q; want %q with %q", tt.name, r.Status.Phase, r.Status.Message, tt.want, tt.msg)
 		}
 	}
+}
+
+// TestSnapshotProbeOfOtherContainer: only the probe of the chosen container counts.
+func TestSnapshotProbeOfOtherContainer(t *testing.T) {
+	withStacks(t)
+	p := stackPod("web-0", "n1", "u1", nil)
+	strict := &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}, FailureThreshold: 1, TimeoutSeconds: 1}
+	p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Name: "side", LivenessProbe: strict})
+	p.Status.ContainerStatuses = append(p.Status.ContainerStatuses, corev1.ContainerStatus{Name: "side", ContainerID: "containerd://" + sandbox})
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stacks", approvedBy("bob", "u1"), func(r *Request) { r.Spec.Container = "app" }))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Running, "")
+}
+
+// TestSnapshotContainerStarting: while the startup probe runs, the liveness probe is off,
+// so the budget cannot see the risk. A stopping kind waits for no container that starts.
+func TestSnapshotContainerStarting(t *testing.T) {
+	withStacks(t)
+	p := stackPod("web-0", "n1", "u1", nil)
+	no := false
+	p.Status.ContainerStatuses[0].Started = &no
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "stacks", approvedBy("bob", "u1")), req("r2", "web-0", "stats"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "the container is still starting")
+	wantPhase(t, e.get(t, "r2"), Running, "") // stats never stops the process
 }
 
 func TestSnapshotOnePerNode(t *testing.T) {
