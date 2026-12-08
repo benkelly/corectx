@@ -33,7 +33,7 @@ host. Always run `make demo-down` when you finish.
 3. Install the chart from GitHub Packages. Replace the version with the latest release:
 
    ```sh
-   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.6.0 \
+   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.7.0 \
      -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
    ```
 
@@ -65,7 +65,7 @@ characters or more, and set the chart value `mcp.existingSecret`:
 
 ```sh
 kubectl -n corectx create secret generic corectx-mcp-token --from-literal=token="$(openssl rand -hex 32)"
-helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.6.0 -n corectx \
+helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.7.0 -n corectx \
   --reuse-values --set mcp.existingSecret=corectx-mcp-token
 export CORECTX_MCP_TOKEN="$(kubectl -n corectx get secret corectx-mcp-token -o jsonpath='{.data.token}' | base64 -d)"
 ```
@@ -116,7 +116,7 @@ or later:
 claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
   -e AWS_PROFILE=default \
   -- docker run -i --rm -e S3_ENDPOINT -e S3_SECURE -e AWS_PROFILE \
-  -v "$HOME/.aws:/root/.aws:ro" ghcr.io/benkelly/corectx:0.6.0 corectx mcp --stdio
+  -v "$HOME/.aws:/root/.aws:ro" ghcr.io/benkelly/corectx:0.7.0 corectx mcp --stdio
 ```
 
 In the image, a `credential_process` must name a command that exists in the image.
