@@ -623,8 +623,9 @@ Decisions:
 - A crash without a card is not in the list, because each listed URI must be readable.
   `list_crashes` still shows it as "no card".
 - The process name in the CRASH line comes from the crashed program. Titles and
-  `list_crashes` lines replace control characters with spaces, and a title has 120
-  characters at most.
+  `list_crashes` lines replace control and format characters with spaces, and a title
+  has 120 characters at most.
+- `list_crashes` returns 100 crashes at most, because a model sets `limit`.
 - The server reads 8 crashes at a time. It sends no `list_changed` notice, so a client
   sees a new crash the next time it asks for the list.
 
