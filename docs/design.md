@@ -323,8 +323,12 @@ at 100 lines. M4 replaces this with configurable redaction.
 
 ### 6. Live mode (later)
 
-For a live-locked or deadlocked process: take a `gcore` snapshot (with an approval
-step), then run the same pipeline. The process keeps running.
+For a live-locked or deadlocked process: take a `gcore` snapshot, then run the same
+pipeline. The process keeps running.
+
+"Next: live inspection (M5)" below turns this into a plan, and adds live stacks, CPU
+profiles, and process statistics. The pod annotation, the chart values, and the
+client's question before each call take the place of a separate approval step.
 
 ## Demo
 
@@ -629,6 +633,587 @@ Docs: quickstart table in "Ask Claude Code", and the table in section 5.
   matter when many agents share one server. They come after S2.
 - TLS in the server. Use the port-forward, or a proxy that ends TLS.
 
+## Next: live inspection (M5)
+
+This section is a proposal for review. No code exists for it yet.
+
+M1 to M3 start from a crash. M5 inspects a service that still runs. An agent asks for
+the stacks, a core, a CPU profile, or the process statistics of one container, and gets
+a card back. The service keeps running. Two kinds stop it for a short time, within the
+limits in "Pause limits" below.
+
+Nothing runs until a request is approved. A request is a Kubernetes object. A person
+approves it. Then a controller starts one short Job on the node of the pod, and the Job
+ends after one action. No component has standing access to other pods, and an idle
+cluster makes no calls.
+
+```mermaid
+sequenceDiagram
+    participant M as corectx mcp
+    participant K as Kubernetes API
+    participant H as approver
+    participant C as corectx controller
+    participant J as Job on the pod's node
+    participant S as S3
+
+    M->>K: create InspectRequest
+    H->>K: approve (the admission policy checks who)
+    K-->>C: watch event
+    C->>C: check: approved, not expired, not used, opted in, pause limits
+    C->>K: create the Job (hostPID, one node, no retry)
+    J->>S: write live/ID/
+    C->>K: status: done, result ID
+    M->>S: read live/ID/card.md
+```
+
+### What corectx guarantees, and what it assumes
+
+Each company has other systems around corectx, and the design cannot cover all of them.
+This section shows where the design stops.
+
+corectx guarantees these, and tests each one:
+
+| Guarantee | How |
+| --- | --- |
+| Model input is checked before use | The schema of the custom resource checks each field. The controller checks again before it builds the Job |
+| Jobs have a limit | One running Job for each pod, and a maximum for each node and for the cluster |
+| No Job has more capabilities than its kind needs | No Job is privileged. Each kind gets only the Linux capabilities that it needs. This does not make a Job harmless: see "The controller" |
+| Only the controller writes `status` | The status subresource, and RBAC. The controller also deletes old requests |
+| An approval covers one pod, not one pod name | The approval holds the pod UID. The controller refuses when the UID changed |
+| The HTTP live tools need a token | The MCP server lists them only with a token (M3.5 S2) and `live.enabled` |
+| The model never gets a ready approval command | The tool returns the request name and a short text for a person |
+| One full record of each request | The controller's log event holds the requester, the approver, the break-glass flag, the pod UID, the kind, and the result |
+
+corectx assumes these, and the operator owns them:
+
+| Topic | What corectx does | What the operator owns |
+| --- | --- | --- |
+| Agent and approver | It separates two Kubernetes identities | No identity that an agent session can use has approver rights |
+| Requester in HTTP mode | With the shared token, the requester is the MCP service account | An identity for each user, from the operator's own sign-in system |
+| Approval channel | It gives an object to approve | Slack, PagerDuty, a ticket system, or `kubectl` |
+| Audit log | It writes its own full log event | The Kubernetes audit log: on or off, and where it goes |
+| Cluster policy | It needs Jobs with `hostPID` and a few capabilities, in one namespace | Pod Security levels, and if such Jobs are allowed at all |
+| Number of requests | Its MCP server keeps at most `live.maxOpenRequests` open in each namespace | A `ResourceQuota` on `count/inspectrequests.corectx.dev` for all other clients |
+
+The first assumption matters most. An AI agent often has a shell with the user's
+kubeconfig. If that identity has approver rights, the agent can approve a request
+itself, and the admission policy allows it, because the identities differ. The same is
+true for break-glass when the user is in `corectx:oncall`. The design makes this harder,
+because the tool gives no approval command, but it cannot stop it. So give approver
+rights only to identities that no agent session uses. For production, approve through a
+second channel, such as Slack or PagerDuty. As an extra step in Claude Code, deny the
+approval commands in `.claude/settings.json`:
+
+```json
+{ "permissions": { "deny": ["Bash(kubectl patch inspectrequest:*)",
+  "Bash(kubectl edit inspectrequest:*)", "Bash(kubectl apply:*)"] } }
+```
+
+A deny rule is a speed bump, not a control: other commands can still change the object.
+
+M5 has five stages. Each stage is one PR.
+
+| Stage | Result | Size | Needs |
+| --- | --- | --- | --- |
+| L1a | `InspectRequest`, the approval policy, the controller, and a `ping` Job | large | M3.5 S1 and S2 |
+| L1b | `process_stats`, and the choice of container and process | medium | L1a |
+| L2 | `snapshot_stacks`: the stacks of a running process | medium | L1b |
+| L3 | `snapshot_core`: `get_frame` and `get_locals` on a running process | medium | L1b, M4 redaction |
+| L4 | `profile_cpu`: where a process spends CPU time | medium | L1b |
+
+The milestone list puts M5 after M4, but that is not a build order. Only L3 needs M4.
+
+The rules in "How we build each stage" of M3.5 apply. Tests that need gdb, dlv, perf,
+or ptrace run on Linux in a new target, `make e2e-live`. It runs the container with
+`--privileged`, because a debugger that is not the parent of its target needs
+`CAP_SYS_PTRACE`, and the default seccomp profile blocks `perf_event_open`. CI gets an
+`e2e-live` job with the same flags. Tests of the admission policy and the controller run
+against a kind cluster in `make e2e-kind`.
+
+### What we checked before this proposal
+
+In one privileged container from the corectx image (Docker Desktop, arm64, Debian
+trixie, with the Debian package `linux-perf`):
+
+| Check | Result |
+| --- | --- |
+| `perf record -e cpu-clock -F 99 -g -p <pid>` for 3 s on a C loop | 297 samples, each with the stack `hot_inner` → `hot_loop` → `main` |
+| `gdb -p <pid> -batch -ex "thread apply all bt"` | 140 ms wall time, gdb start included. The process kept running |
+| `gcore -o core <pid>` | a 267 KB core. The process kept running |
+| `dlv attach <pid>`, then `goroutines` and `quit -c` | the goroutine list. The Go service kept running |
+| `kill -9` of a gdb that is attached to a process | the process went from "tracing stop" to "running", with no SIGCONT |
+
+Across pods in the kind demo, from the agent pod with `hostPID: true` into three other
+pods:
+
+| Check | Result |
+| --- | --- |
+| Find the process through `/proc/*/cgroup` and the container ID | the right PID in each pod |
+| `gdb -p <pid>` alone | `??` frames only. gdb cannot open the executable path, because it exists only in the target's mount namespace |
+| `gdb /proc/<pid>/exe -p <pid>`, with a sysroot copied through `/proc/<pid>/map_files` | full stacks: `hot_inner () at /tmp/b.c:2` → `hot_loop` → `main`, 155 ms |
+| The same on a stripped shell in a Debian bookworm image | `??` frames, no error, 83 ms |
+| `perf record` into the C pod and into the shell pod | 297 samples each. perf names `hot_inner` itself. The stripped shell gives `[unknown]` and the libc functions |
+| `dlv attach <pid> /proc/<pid>/exe`, then `goroutines` and `quit -c`, on a Go service | the goroutine list, 577 ms. The service kept running |
+| Each target after the checks | running, with zero restarts |
+
+For the controller design, in the kind demo (Kubernetes 1.37):
+
+| Check | Result |
+| --- | --- |
+| A privileged Job with `hostPID`, pinned to the node, image already on the node, from create to complete | 2.79 to 2.99 s in five runs. Each Job saw the 46 processes of the node |
+| The admission policy below, with users impersonated by `kubectl --as` | all eight cases as expected. See "The approval" |
+
+Least privilege for each kind, in Docker on the same VM. The target ran as uid 1000. The
+inspector had `--pid=host`, all capabilities dropped, then only the ones in the table:
+
+| Capabilities | `/proc/<pid>/stat` | `fd`, `io` | gdb attach | perf samples | Copy of `/proc/<pid>/map_files` |
+| --- | --- | --- | --- | --- | --- |
+| none | yes | no | no | no | no |
+| `SYS_PTRACE` | yes | no | no | no | no |
+| `DAC_READ_SEARCH`, `SYS_PTRACE` | yes | yes | yes, with symbols | no | no |
+| `DAC_READ_SEARCH`, `SYS_PTRACE`, `PERFMON` | yes | yes | yes | yes, 99 of 99 | no |
+
+`map_files` needs `SYS_ADMIN`, which is close to full root. So the Job does not use it.
+A later check on the same overlayfs compared the device and inode from `fstat` of each
+copied file with `/proc/<pid>/maps`: all six files of a C and a Go target matched. The
+same check showed that `dlv attach` works with `DAC_READ_SEARCH` and `SYS_PTRACE`, and
+the Go service kept running. gdb's `gcore` command also saved the core, but gdb could not
+open `/proc/<pid>/mem`, because it opens it for read and write, so it used slower ptrace
+reads. L3 measures the dump time with and without `DAC_OVERRIDE`.
+It opens `/proc/<pid>/root` as a directory, and opens each mapped file inside it with
+`openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`. An absolute symlink then
+resolves inside the container, not on the host. With the three capabilities above,
+this copied the executable and both libraries. gdb named `hot_inner () at /tmp/b.c:3`,
+and `perf script --symfs` named `hot_inner` in 99 of 99 samples. Both checks ran with
+Docker's default seccomp profile and with none. Kubernetes uses the `RuntimeDefault`
+profile of containerd, so L1a and L4 check the result in kind.
+
+The VM has no hardware performance counters, so the plan uses the software event
+`cpu-clock`. A plain `quit` in dlv offers to kill the process, so `quit -c` is a
+requirement. dlv also shortened the Go source paths, as in the M3 findings, because the
+agent's working directory is `/src`. The live debugger runs in an empty working folder.
+
+### The request
+
+An inspection is a namespaced custom resource, `InspectRequest` in the API group
+`corectx.dev`, in the namespace of the target pod:
+
+| Field | Set by | Meaning |
+| --- | --- | --- |
+| `spec.requester` | requester | the user name of the requester. The policy checks it |
+| `spec.pod`, `spec.container`, `spec.process` | requester | the target. See "Which pod, container, and process" |
+| `spec.kind`, `spec.seconds` | requester | `ping`, `stats`, `stacks`, `core`, or `profile`, and a length for `stats` and `profile` |
+| `spec.reason` | requester | free text for the approver and the audit log |
+| `spec.approval.by`, `spec.approval.breakGlass`, `spec.approval.podUID` | approver | who approved, whether it was a self-approval, and the pod UID that the approver saw |
+| `status.phase`, `status.podUID`, `status.resultID`, `status.message` | controller | `Pending`, `Running`, `Done`, `Failed`, or `Refused`, the UID of the target pod, and the result |
+
+The schema of the custom resource checks each field that comes from a model:
+
+- `kind` is an enum. `seconds` has a range for each kind, in a CEL rule of the schema.
+- `pod`, `container`, and `process` each have a pattern and a maximum length.
+  `reason` has a maximum length of 500 characters.
+- The controller checks the same rules again before it builds the Job, because an
+  operator can change the custom resource.
+- If the container ID is gone when the Job starts, for example because the container
+  restarted, the Job fails. It never picks another container.
+
+The MCP server creates the request and waits for its status with a watch. While the
+request waits for approval, the tool returns the request name and a short text for a
+person: "A person with the approver role must approve request `<name>` in namespace
+`<namespace>`." It does not return a command that the model can run. After a time
+limit, the tool returns the request name, and `get_live` returns the result later.
+`list_live` lists results.
+
+### The approval
+
+A ValidatingAdmissionPolicy in the API server enforces these rules. The kind check above
+tested each one:
+
+- On create, `spec.requester` must be the user name of the caller, and the request must
+  have no approval.
+- On update, only `spec.approval` can change.
+- `spec.approval.by` must be the user name of the caller.
+- The approver must not be the requester. The exception is break-glass: a member of the
+  group `corectx:oncall` can approve their own request, with `breakGlass: true`.
+- An approval cannot change after it is set.
+- `spec.approval.podUID` must equal `status.podUID`. The controller writes
+  `status.podUID` when it first sees the request, so the approver approves one pod, not
+  a pod name. In a StatefulSet, `web-0` can be a new pod after the approval.
+
+The custom resource uses the status subresource. Only the controller has rights on
+`inspectrequests/status`, so no user can create a request that is already `Done`, or
+change its result.
+
+RBAC gives two roles. `corectx-requester` can create, get, list, and watch requests.
+`corectx-approver` can also update them. Neither role can delete a request, because the
+cooldown and the single use come from finished objects. The controller deletes a
+finished request after `live.keepRequests` (default 24 hours), which is longer than the
+cooldown and the TTL. An approval is a normal update of the object, so Slack,
+PagerDuty, ServiceNow, or Teleport can make it too.
+
+Other rules, in the controller:
+
+- An approval is good for one request, one pod, and one kind. The controller runs each
+  request once.
+- A request expires `live.requestTTL` (default 15 minutes) after its creation, approved
+  or not.
+- `ping` and `stats` read `/proc` only, so the controller runs them with no approval and
+  with no capabilities. The chart value `live.autoApprove` (default `[ping, stats]`)
+  lists these kinds. `stats` with `full: true` also reads open files and I/O. That needs
+  two capabilities, so it always needs an approval.
+- The controller logs one "live request" event for each request. It holds the
+  requester, the approver, the break-glass flag, the pod UID, the kind, the result, and
+  the pause time, so it is a full record without the Kubernetes audit log. Managed
+  clusters often have the audit log off by default. The controller also adds a
+  Kubernetes Event to the target pod. A break-glass approval logs at level ERROR, so that
+  alerts can follow it.
+
+The identity of the requester depends on the transport:
+
+- In stdio mode (M3.5 S1), the MCP server runs on the user's machine with the user's own
+  kubeconfig. The request carries the user's identity, so the rule of two people holds.
+- In HTTP mode, the MCP server uses one shared token (M3.5 S2), so every request comes
+  from the MCP service account. Then the rule means "a named person approves each
+  request". An identity for each user of the HTTP server needs OAuth, which stays an
+  open question.
+
+The pod annotation stays. It is the standing consent of the workload owner. The
+approval is the consent for each use.
+
+### The controller
+
+- `corectx controller` is a new subcommand in the same binary and image. The chart
+  installs it as a Deployment, with the custom resource, the admission policy, and the
+  RBAC rules, only when `live.enabled` is `true`. A cluster that wants only crash cards
+  gets none of them.
+- It watches `InspectRequest` objects. For each new approved or auto-approved request,
+  it checks the fields, the expiry, the single use, the pod annotation, the pod UID, the
+  pause limits, and the Job limits. Then it creates one Job, or sets `Refused` with the
+  reason.
+- The Job limits do not limit the number of `InspectRequest` objects. The MCP server
+  refuses a new request when `live.maxOpenRequests` (default 20) requests are open in the
+  namespace. Other clients are the operator's part: a `ResourceQuota` on
+  `count/inspectrequests.corectx.dev`.
+- Job limits: one running Job for each pod, `live.maxJobsPerNode` (default 2), and
+  `live.maxJobsPerCluster` (default 10). A request over a limit stays `Pending` until a
+  Job ends, or until it expires. This covers `ping` and `stats` too, which need no
+  approval.
+- The Job runs in the `corectx` namespace, never in the namespace of the target. It has
+  `nodeName` set to the node of the pod, `hostPID: true`, `backoffLimit: 0` so that a
+  stopping action never runs twice, `activeDeadlineSeconds` from the kind,
+  `ttlSecondsAfterFinished`, no service account token, and the `RuntimeDefault`
+  seccomp profile.
+- No Job is privileged. Each kind drops all capabilities, then adds only these, from
+  the check above:
+
+  | Kind | Capabilities | Approval |
+  | --- | --- | --- |
+  | `ping` | none | no |
+  | `stats` | none | no |
+  | `stats` with `full: true` | `DAC_READ_SEARCH`, `SYS_PTRACE` | yes |
+  | `stacks` | `DAC_READ_SEARCH`, `SYS_PTRACE` | yes |
+  | `core` | `DAC_READ_SEARCH`, `SYS_PTRACE`, and maybe `DAC_OVERRIDE` (L3 decides) | yes |
+  | `profile` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `PERFMON` | yes |
+
+- A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its node. It can attach
+  to any process of the node and run code in it, and with `DAC_READ_SEARCH` it can read
+  any file of the node through `/proc/1/root`. The capability lists reduce the kernel
+  surface. They do not make these Jobs safe. So the kinds that need these capabilities
+  need an approval, and the namespace needs the `privileged` Pod Security level.
+- Even with no capabilities, a Job with `hostPID` can read `/proc/<pid>/cmdline` of every
+  process on the node, and command lines can hold secrets. The Job reads only the
+  processes in the cgroup of the target container, never `cmdline` or `environ`, and the
+  card shows only those processes.
+
+- The controller gives the Job its parameters as arguments: the container ID, the kind,
+  the limits, and the result ID. The Job reads S3 credentials from the agent's Secret,
+  writes `live/<id>/`, and exits.
+- The controller sets the status from the Job result, and deletes old finished Jobs.
+- The controller can create pods with `hostPID` and these capabilities, so it is the
+  component to protect. It has no Service and no network port. Its RBAC allows Jobs only
+  in the `corectx` namespace, and only that namespace needs the `privileged` Pod
+  Security level. It can also get pods in every namespace, to read the annotation, the
+  UID, the node, and the probes. That shows every pod spec to the controller.
+
+The node agent keeps crash capture, with no change. The kernel gives the core to a
+helper on the node when a process dies, so that part runs on each node already.
+
+The MCP server needs Kubernetes access for the first time. It can create, get, list,
+and watch `InspectRequest` objects, and nothing else. It never creates Jobs or pods. It
+still only reads S3.
+
+### Which pod, container, and process
+
+- A pod opts in with the annotation `corectx.dev/inspect: "true"`. The controller refuses
+  every other pod. The owner of the workload decides, not the person who asks.
+- The container: the `container` input, else the pod annotation
+  `kubectl.kubernetes.io/default-container`, else the only container. If the pod has
+  more than one container and neither names one, the request fails and lists the
+  container names. The first container is often a sidecar.
+- The process: the `process` input names it. Without it, the Job takes the only
+  process of the container. If the container has more, and its oldest process in the
+  cgroup of the container has exactly one child, the Job takes that child. That is the
+  common case with an init such as `tini`. Else it takes the process with the most CPU
+  time. The card names the chosen process and the reason.
+- With `shareProcessNamespace`, PID 1 is the pause container, so the Job uses the oldest
+  process in the cgroup, not PID 1.
+- The Job finds the processes through `/proc/<pid>/cgroup`. It checks that the chosen
+  PID is in the cgroup of that container.
+- PIDs can be reused. The Job reads the start time from `/proc/<pid>/stat` before and
+  after it attaches. If the two differ, it stops and reports an error.
+- Only the inspection Job has `hostPID: true`, for the seconds that it runs. The node
+  agent keeps its present settings.
+- The debugger gets `/proc/<pid>/exe` as the executable, and a sysroot of the mapped
+  files. The Job copies them with `openat2` and `RESOLVE_IN_ROOT` inside
+  `/proc/<pid>/root`, because `map_files` needs `SYS_ADMIN`. A path is not always the
+  mapped file: an image update in place, or a hostile container, can put another file
+  at that path. So the Job opens each file with `O_NONBLOCK`, accepts only regular files,
+  skips mappings marked `(deleted)`, and compares the device and inode from `fstat` with
+  the ones in `/proc/<pid>/maps`. It skips a file when they differ, and the card names
+  each skipped file. Without this check, `DAC_READ_SEARCH` could read a file that the
+  target process itself cannot read. An absolute symlink then
+  resolves inside the container, so the M2 risk does not come back. This needs Linux 5.6
+  or later.
+
+### Pause limits
+
+`snapshot_stacks` and `snapshot_core` stop the process. A long stop can fail the
+liveness probe, and then the kubelet restarts the container.
+
+- The liveness budget is `(failureThreshold − 1) × periodSeconds + timeoutSeconds` of the
+  container's liveness probe. A probe can start just after the pause starts, so this is
+  the shortest time to a restart. The Kubernetes defaults give 21 s. With
+  `failureThreshold: 1`, the budget is `timeoutSeconds`, 1 s by default.
+- A container with no liveness probe has no budget. Then only `live.maxPause` applies.
+- A readiness probe can also fail during a pause. Then the pod leaves the Service for a
+  short time and comes back. The card and the docs say so.
+- `live.maxPause` (default 5 s) is the time limit of `snapshot_stacks`. The controller
+  refuses the request when `live.maxPause` is more than half the liveness budget.
+- For `snapshot_core`, the controller estimates the dump time from the memory size and a dump
+  rate that L3 measures first. It refuses when the estimate is more than half the
+  liveness budget.
+- The Job starts each debugger directly, never through a wrapper script, in its own
+  process group. A time limit kills the whole group. `gcore` is a shell script that
+  starts gdb, so L3 runs `gdb -batch -ex "gcore <file>"` itself.
+- The Job starts each debugger with `Pdeathsig: SIGKILL`. If the Job's process dies, or
+  Kubernetes kills the Job pod, the debugger dies too, and the kernel resumes the target.
+  The check above showed that.
+- In Go, the kernel sends `Pdeathsig` when the OS thread that started the child ends, not
+  the process (Go issue 27505). The goroutine that starts and waits for the debugger
+  calls `runtime.LockOSThread`, so the Go runtime cannot end that thread early.
+- After a stopping request, the pod has a cooldown of 60 s. Each node runs one stopping
+  request at a time. `process_stats` and `profile_cpu` never stop the process, so they
+  have no cooldown.
+- The controller reads the cooldown from the finished `InspectRequest` objects, so a
+  controller restart does not clear it.
+
+### Results for each kind
+
+| Kind | Files in `live/<id>/` | `get_thread`, `compare_crashes` | `get_frame`, `get_locals` |
+| --- | --- | --- | --- |
+| stats | `card.md`, `meta.json`, `stats.json` | error: "a stats result has no stacks" | same error |
+| stacks | `card.md`, `meta.json`, `crash.json` | yes | error: "use snapshot_core" |
+| core | the same files as a crash | yes | yes |
+| profile | `card.md`, `meta.json`, `profile.folded` | error: "a profile result has no stacks of threads" | same error |
+
+Live results stay in S3 until a bucket lifecycle rule on `live/` removes them. The
+docs give the rule, with a default of 7 days. A live core holds current secrets of a
+healthy service, so it is more sensitive than a crash core. The MCP download cache also
+holds it, until the MCP pod restarts.
+
+`list_crashes` skips `live/`. Today `S3Store.IDs` lists every top-level folder, so a
+`live/` folder would show as a crash named `live`. Live IDs have their own pattern and
+their own checks, like crash IDs.
+
+### L1a: request, approval, controller, and a ping
+
+L1a builds the whole path with the kind `ping`. The Job answers with its node name and
+the number of processes that it can see. This tests the object, the policy, the
+controller, and the Job before any tool reads a target process.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | The admission policy and RBAC give the eight results of the kind check, and refuse: a change to an approval, an approval with the wrong pod UID, a user write to `status`, and a user delete | `make e2e-kind`: `policy` |
+| 2 | The API server refuses a bad kind, bad `seconds`, a name with a space or a slash, and a `reason` over 500 characters | `make e2e-kind`: `schema` |
+| 3 | The controller checks the fields again, and refuses a request that the schema did not stop | `TestControllerRevalidates` |
+| 4 | The controller creates no Job for a request without an approval, except for a kind in `live.autoApprove` | `TestControllerWaitsForApproval` |
+| 5 | A request expires after `live.requestTTL`, and its status says so | `TestControllerExpiry` |
+| 6 | The controller runs a request once, also after a restart | `TestControllerRunsOnce` |
+| 7 | A pod without the annotation gives `Refused`, "pod is not opted in" | `TestControllerRefusesWithoutOptIn` |
+| 8 | A pod whose UID differs from the approval gives `Refused` | `TestControllerPodUIDChanged` |
+| 9 | The Job limits for each pod, node, and cluster hold. A request over a limit stays `Pending` | `TestControllerJobLimits` |
+| 10 | The controller deletes finished requests after `live.keepRequests` | `TestControllerDeletesOldRequests` |
+| 11 | The Job has `nodeName`, `hostPID`, `backoffLimit: 0`, a deadline, a TTL, no token, the `corectx` namespace, `RuntimeDefault` seccomp, no `privileged`, and the capabilities of its kind | `TestControllerJobSpec` |
+| 12 | Each kind works in kind with only its capabilities, under `RuntimeDefault`, for C and for Go: gdb attach, gdb `gcore`, dlv attach, and perf | `make e2e-kind`: `capabilities` |
+| 13 | A `ping` returns the node name and the process count | `make e2e-kind`: `ping` |
+| 14 | The MCP server creates the request with all fields, waits, and returns the request name and the text for a person, with no command | `TestMCPCreatesRequest` |
+| 15 | The MCP server refuses a new request when `live.maxOpenRequests` are open in the namespace | `TestMCPOpenRequestLimit` |
+| 16 | In stdio mode, the request carries the user name of the kubeconfig | `TestStdioRequestIdentity` |
+| 17 | The "live request" event holds the requester, the approver, the break-glass flag, the pod UID, the kind, and the result. A break-glass approval logs at level ERROR and adds an Event to the pod | `TestLiveRequestEvent` |
+| 18 | Without `live.enabled`, or in HTTP mode without a token, the MCP server lists no live tools | `TestLiveToolsNeedToken` |
+| 19 | `list_crashes` does not show `live/` | `TestListCrashesSkipsLive` |
+| 20 | A live ID with a bad pattern or a path trick fails | `TestLiveIDChecked` |
+| 21 | After a timeout, the tool returns the request name, and `get_live` returns the result later | `TestGetLiveAfterTimeout` |
+| 22 | `list_live` lists live results, newest first | `TestListLive` |
+| 23 | The chart installs the custom resource, the policy, the controller, and the RBAC only with `live.enabled`, and the node agent stays without `hostPID` | `helm template` check in `make lint` |
+| 24 | The quickstart and `scripts/demo` allow the read-only tools by name, not `mcp__corectx` | check in `make lint` |
+
+Docs: `docs/configuration.md` (the `live.*` values, the annotation, and the two roles),
+a quickstart section "Approve an inspection" with the deny rule for Claude Code, and
+troubleshooting.
+
+### L1b: process statistics, and the choice of container and process
+
+`process_stats(namespace, pod, container, process, seconds, full)` reads `/proc` once
+each second, for 1 to 30 seconds (default 10). The card lists the processes of the
+container, then shows for the chosen one: CPU percent (average and maximum), resident
+memory (start, end, and maximum), threads, process states, and context switches. With
+`full: true`, it also shows open files and I/O, and needs an approval. It reads `/proc`
+only, so the process never stops.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | The Job finds the processes from the container ID in `/proc/<pid>/cgroup` | `TestFindContainerPID` |
+| 2 | The container choice follows the input, the annotation, or the only container. Else the error lists the names | `TestPickContainer` |
+| 3 | The process choice follows the input, the only process, the one child of the oldest process, or the most CPU time. The card says why | `TestPickProcess` |
+| 4 | With `shareProcessNamespace`, the choice never picks the pause container | `TestPickProcessSharedNamespace` |
+| 5 | `process_stats` lists the processes and returns the statistics for 1 to 30 s. Other values fail | `TestProcessStats` |
+| 6 | `get_thread`, `get_frame`, and `get_locals` on a kind without stacks give the errors in the table above | `TestLiveToolWrongKind` |
+| 7 | `stats` without `full` runs with no capabilities and no approval. `stats` with `full: true` waits for an approval and gets its two capabilities | `TestProcessStatsFull` |
+| 8 | The Job reads only the processes of the target container, never `cmdline` or `environ`, and the card shows only those | `TestStatsOnlyTargetProcesses` |
+
+`process_stats` without `full` needs no approval, because it reads `/proc` only. The
+controller still checks the annotation, and records the request.
+
+Docs: a quickstart section "Inspect a running service", and the README tool list.
+
+### L2: live stack snapshot
+
+`snapshot_stacks(namespace, pod, container, process)` reads the stacks of all threads.
+For C, the Job runs gdb with `thread apply all bt`, then detaches. For Go, it runs
+`dlv attach` with `goroutines -t 50`, then `quit -c`.
+
+The card starts with `SNAPSHOT  stacks of <process> (<runtime>)`, then WHEN, POD, NODE,
+and IMAGE. The thread groups use the M1 merge and rank. No thread is crashing. The card
+shows the pause time.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | For a C target, the card shows each stack with function, file, and line | `TestSnapshotStacksC` |
+| 2 | For a Go target, the card groups the goroutines as in M1, with full source paths | `TestSnapshotStacksGo` |
+| 3 | The target runs after the snapshot, for C and for Go | `TestSnapshotTargetSurvives` |
+| 4 | The card shows the pause time | `TestSnapshotPauseTime` |
+| 5 | At `live.maxPause`, the Job stops the debugger, and the target runs on | `TestSnapshotTimeout` |
+| 6 | If the Job pod is killed while the debugger is attached, the target runs on, for gdb and for dlv | `TestSnapshotJobKilled` |
+| 7 | The controller refuses when `live.maxPause` is more than half the liveness budget. With no liveness probe, only `live.maxPause` applies | `TestSnapshotProbeBudget` |
+| 8 | A second stopping request for the pod within 60 s fails, and names the time left | `TestSnapshotCooldown` |
+| 9 | A node runs one stopping request at a time | `TestSnapshotOnePerNode` |
+| 10 | If the start time of the PID changes, the Job stops and reports an error | `TestSnapshotPIDReuse` |
+| 11 | On a Go service with 1000 goroutines and a large binary, the pause stays under `live.maxPause` | `TestSnapshotPauseLargeTarget` |
+| 12 | `get_thread` works with a snapshot ID | `TestGetThreadLive` |
+| 13 | A stripped binary, such as busybox, gives addresses and the module name, and no error | `TestSnapshotStripped` |
+| 14 | The copy skips a file whose device and inode differ from `/proc/<pid>/maps`, a file that is not regular, and a `(deleted)` mapping, and the card names each one. This holds on overlayfs in kind | `TestCopyMappedFileChecksInode` |
+
+Docs: the quickstart section, and the tool table in section 5.
+
+### L3: core snapshot
+
+`snapshot_core(namespace, pod, container, process)` writes a core of the running
+process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use the
+`gcore` script, so that a kill reaches gdb. The Job uploads it like a crash, so
+`get_frame` and `get_locals` work on it.
+
+- The chart value `live.allowCore` (default `false`) turns this tool on, apart from the
+  other live tools.
+- Before the dump, the Job reads the memory size. It refuses when the size is over
+  `live.maxCoreSize` (default 2 GiB), when the node folder has less free space than
+  twice the size, or when the pause estimate is over the liveness rule above.
+- L3 needs M4 redaction, because `get_locals` on a live core shows current values of a
+  healthy service.
+- gdb opens `/proc/<pid>/mem` for read and write. Without `DAC_OVERRIDE`, it cannot, and
+  it falls back to ptrace reads, which make the pause longer. L3 measures both on a large
+  target, and adds `DAC_OVERRIDE` to this kind only if the faster dump is needed to stay
+  within the pause limits.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID | `TestSnapshotCore` |
+| 2 | The target runs after the dump | `TestSnapshotCoreTargetSurvives` |
+| 3 | Too much memory, or too little free disk, fails before the dump and names both numbers | `TestSnapshotCoreLimits` |
+| 4 | A pause estimate over the liveness rule fails before the dump | `TestSnapshotCoreProbeBudget` |
+| 5 | Without `live.allowCore`, the server does not list the tool | `TestSnapshotCoreNeedsAllow` |
+| 6 | The card shows the dump time | `TestSnapshotCorePause` |
+| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
+| 8 | If the Job pod is killed during the dump, the target runs on | `TestSnapshotCoreJobKilled` |
+
+Docs: `docs/configuration.md`, and the quickstart section.
+
+### L4: CPU profile
+
+`profile_cpu(namespace, pod, container, process, seconds)` samples the process for 1 to
+60 seconds (default 10) with `perf record -e cpu-clock -F 99 -g -p <pid>`. The card shows
+the 20 stacks with the most samples, and the functions with the most samples of their
+own. The Job also uploads `profile.folded`, one folded stack for each line, which
+flame graph tools such as speedscope read.
+
+- The software event `cpu-clock`, because many VMs have no hardware performance
+  counters.
+- Frame-pointer stacks. Go keeps frame pointers on amd64 and arm64. C and C++ need
+  `-fno-omit-frame-pointer`. Without frame pointers, or without symbols, the card says
+  so. DWARF unwinding gives deeper stacks, but much more data. It comes later.
+- perf reads symbols with `--symfs` from the files that the Job copied, so it needs no
+  `SYS_ADMIN` to enter the mount namespace of the target.
+- The image adds the Debian package `linux-perf`.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | For a busy C target with frame pointers, the top stack is `hot_inner` → `hot_loop` → `main` | `TestProfileCPUC` |
+| 2 | For a busy Go target, the top stack names the busy function | `TestProfileCPUGo` |
+| 3 | `seconds` outside 1 to 60 fails | `TestProfileSeconds` |
+| 4 | `profile.folded` is in S3, in the folded stack format | `TestProfileFolded` |
+| 5 | For a C target without frame pointers, and for a Go binary built with `-ldflags="-s -w"`, the card says why the stacks are short or unnamed | `TestProfileNoFramePointers` |
+| 6 | The target runs during and after the profile | `TestProfileNoPause` |
+| 7 | The profile works on a real node, where the kernel and the `linux-perf` version can differ | manual |
+
+Docs: the quickstart section, and a troubleshooting entry "the profile shows short
+stacks".
+
+### Demo
+
+`make demo-live` starts opted-in pods in the kind cluster: a busy C program with frame
+pointers, a busy Go service behind `tini` with a log sidecar, and a plain busybox pod
+that runs `sh -c 'while :; do :; done'`. Then it creates requests through MCP, approves
+each one as a second user with `kubectl --as`, and prints the cards. Each stage adds its
+kind to the demo.
+
+### Not in M5
+
+- Continuous profiling, and profiles kept over days. M5 works on demand.
+- Memory (heap) profiles. A Go heap profile needs the pprof endpoint of the app, and C
+  needs another tool.
+- JVM and Python. They follow M4.
+- Profiles of a whole node.
+- An analysis Job without privileges for the first crash card. The controller could
+  start it for each crash, which closes the open question about gdb in the privileged
+  agent. Each card would arrive a few seconds later. This is a follow-up.
+
+### Risks
+
+"What corectx guarantees, and what it assumes" above lists the limits that the operator
+owns. These risks remain after the fixes:
+
+- A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its node, and the
+  controller can create such Jobs. A bug in its checks is a path to root on any node with
+  an opted-in pod. Its tests come first in L1a.
+- gdb, dlv, and perf parse ELF files that the target container controls, as root with
+  `SYS_PTRACE` in a Job. This is the same risk as the open question about gdb in the
+  agent.
+- A pause can still be longer than the estimate, for example on a node under heavy load.
+  The liveness rule leaves half the budget free for this.
+- The capability lists come from Docker's seccomp profile. Kubernetes `RuntimeDefault`
+  can differ. L1a checks this in kind before any tool ships.
+- The admission policy needs Kubernetes 1.30 or later, and `openat2` needs Linux 5.6.
+
 ## Milestones
 
 1. **M1 (done):** CLI: `corectx analyse core binary` for C and Go, Markdown card, dedupe and ranking.
@@ -644,6 +1229,12 @@ Docs: quickstart table in "Ask Claude Code", and the table in section 5.
    - **S2:** bearer token for HTTP.
    - **S3:** crash cards in the resource list.
 5. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
+6. **M5 (proposed):** live inspection of a running service. Each stage is built test first.
+   - **L1a:** `InspectRequest`, the approval policy, the controller, and a `ping` Job.
+   - **L1b:** process statistics, and the choice of container and process.
+   - **L2:** live stack snapshot.
+   - **L3:** core snapshot.
+   - **L4:** CPU profile.
 
 ## Findings from M2
 

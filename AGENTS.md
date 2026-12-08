@@ -8,8 +8,11 @@
 - Install: the Helm chart in `deploy/helm/corectx` and the Terraform module in `deploy/terraform`.
   The kind demo installs the chart. Keep chart values, Terraform variables, and
   `docs/configuration.md` in step.
-- Build each stage in "Next: agent access (M3.5)" of `docs/design.md` test first: write a
-  failing test for each acceptance criterion, with the name from the table, before the code.
+- Build each stage of a "Next:" section in `docs/design.md` test first: write a failing
+  test for each acceptance criterion, with the name from the table, before the code.
+  Tests that need gdb, dlv, perf, or ptrace on a running process go in `make e2e-live`,
+  which runs the container with `--privileged`.
+  Tests of the M5 admission policy and controller run against kind in `make e2e-kind`.
 - Run `make lint` before a commit. It checks Go, shell scripts, the chart, and Terraform.
 - MCP server and its tools: `internal/mcpserver`. `server_test.go` calls the tools through a
   real MCP client. Add a case there for each tool change.
@@ -29,4 +32,8 @@
 - If you change the card format, run `go test ./internal/analyse -update`, then review the diff of the golden files.
 - Add a new debugger output format as a fixture `.txt` file and a case in `TestCards`.
 - The collect helper runs as root on the host. Read files of the crashed process only through
-  `/proc/<pid>/exe` and `/proc/<pid>/map_files`, never through `/proc/<pid>/root`.
+  `/proc/<pid>/exe` and `/proc/<pid>/map_files`, never through a path under `/proc/<pid>/root`.
+  The M5 inspection Jobs have no `SYS_ADMIN` for `map_files`. They open files inside
+  `/proc/<pid>/root` only with `openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`, with
+  `O_NONBLOCK`, regular files only, and a check that the device and inode from `fstat`
+  match `/proc/<pid>/maps`.
