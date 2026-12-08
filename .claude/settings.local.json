@@ -1,0 +1,6 @@
+{
+  "enabledMcpjsonServers": [
+    "corectx"
+  ],
+  "enableAllProjectMcpServers": true
+}

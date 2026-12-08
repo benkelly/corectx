@@ -167,6 +167,110 @@ expect deny "with no policy, a request is created with an approval" request alic
 expect deny "with no policy, a field other than the approval changes" patch bob s10 '{"spec":{"pod":"db-0"}}'
 expect deny "with no policy, an approval changes" approve bob r1 bob u9
 
+echo "== ping"
+docker build -q -t corectx:e2e . >/dev/null
+docker build -q -t corectx-crashers:e2e testdata/crashers >/dev/null
+kind load docker-image --name "$CLUSTER" corectx:e2e corectx-crashers:e2e >/dev/null
+k create namespace corectx --dry-run=client -o yaml | k apply -f - >/dev/null
+# The inspection Jobs use hostPID and capabilities, so their namespace needs the privileged level.
+k label namespace corectx pod-security.kubernetes.io/enforce=privileged --overwrite >/dev/null
+k -n corectx create secret generic corectx-s3 --from-literal=access-key=k --from-literal=secret-key=s \
+	--dry-run=client -o yaml | k apply -f - >/dev/null
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 --set live.enabled=true \
+	--set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
+	--show-only templates/live.yaml --show-only templates/controller.yaml | k apply -f - >/dev/null
+for target in spin serve; do
+	k -n demo get pod "$target" >/dev/null 2>&1 ||
+		k -n demo run "$target" --image corectx-crashers:e2e --image-pull-policy Never \
+			--annotations corectx.dev/inspect=true --command -- "$target" >/dev/null
+done
+k -n demo wait --for condition=ready pod/spin pod/serve --timeout=120s >/dev/null
+k -n corectx rollout status deploy/corectx-controller --timeout=120s >/dev/null
+
+# phase <name>: wait up to 90 s for a final phase, then print the phase and the message.
+phase() {
+	for _ in $(seq 45); do
+		p=$(k -n demo get inspectrequest "$1" -o jsonpath='{.status.phase}')
+		case $p in Done | Failed | Refused) break ;; esac
+		sleep 2
+	done
+	k -n demo get inspectrequest "$1" -o jsonpath='{.status.phase}: {.status.message}'
+}
+ping_ok() {
+	request alice ping1 alice "  pod: spin" >/dev/null
+	out=$(phase ping1)
+	echo "$out"
+	echo "$out" | grep -qE "^Done: node $CLUSTER-control-plane, [0-9]+ processes$"
+}
+# running <pod>...: each pod runs, with no restart.
+running() {
+	for p in "$@"; do
+		[ "$(k -n demo get pod "$p" -o jsonpath='{.status.phase} {.status.containerStatuses[0].restartCount}')" = "Running 0" ] || return 1
+	done
+}
+expect allow "a ping returns the node name and the process count" ping_ok
+echo "      $(k -n demo get inspectrequest ping1 -o jsonpath='{.status.message}')"
+expect allow "the target still runs, with no restart" running spin
+
+echo "== capabilities"
+# probe <name> <capabilities> <script>: run the script in a pod on the node, with hostPID,
+# RuntimeDefault seccomp, and only these capabilities, as the controller builds a Job.
+# The script can call pid <comm> to find a target process.
+probe() {
+	k -n corectx delete pod "$1" --ignore-not-found --wait >/dev/null
+	# shellcheck disable=SC2016
+	script=$(printf '%s\n%s\n' \
+		'pid() { for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = "$1" ] && echo "${p#/proc/}" && return; done; }' "$3")
+	k -n corectx create configmap "$1" --from-literal=script="$script" --dry-run=client -o yaml | k apply -f - >/dev/null
+	k apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: $1, namespace: corectx}
+spec:
+  hostPID: true
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext: {seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: corectx:e2e
+      imagePullPolicy: Never
+      workingDir: /tmp
+      env: [{name: HOME, value: /tmp}]
+      command: [sh, /probe/script]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL], add: $2}
+      volumeMounts: [{name: probe, mountPath: /probe}]
+  volumes: [{name: probe, configMap: {name: $1}}]
+EOF
+	for _ in $(seq 60); do
+		p=$(k -n corectx get pod "$1" -o jsonpath='{.status.phase}')
+		case $p in Succeeded | Failed) break ;; esac
+		sleep 2
+	done
+	k -n corectx logs "$1"
+	[ "$p" = Succeeded ]
+}
+pt='[DAC_READ_SEARCH, SYS_PTRACE]'
+# shellcheck disable=SC2016
+gdb_bt='P=$(pid spin); gdb -q /proc/$P/exe -p $P -batch -ex "thread apply all bt" 2>&1 | grep -m1 hot_inner'
+expect deny "gdb attach with no capabilities (ping, stats)" probe cap-none '[]' "$gdb_bt"
+expect allow "gdb attach, C (stats full, stacks)" probe cap-gdb "$pt" "$gdb_bt"
+# shellcheck disable=SC2016
+expect allow "gdb gcore, C (core)" probe cap-gcore "$pt" \
+	'P=$(pid spin); gdb -q -p $P -batch -ex "gcore /tmp/core" >/dev/null 2>&1; test -s /tmp/core && ls -l /tmp/core'
+# shellcheck disable=SC2016
+expect allow "dlv attach, Go (stacks)" probe cap-dlv "$pt" \
+	'P=$(pid serve); printf "goroutines\nquit -c\n" | dlv attach $P /proc/$P/exe 2>&1 | grep -m1 Goroutine'
+# shellcheck disable=SC2016
+expect deny "perf without PERFMON" probe cap-noperf "$pt" \
+	'P=$(pid spin); perf record -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2'
+# shellcheck disable=SC2016
+expect allow "perf, C (profile)" probe cap-perf '[DAC_READ_SEARCH, SYS_PTRACE, PERFMON]' \
+	'P=$(pid spin); perf record -q -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2 && perf script -i /tmp/p.data 2>/dev/null | grep -c hot_inner'
+expect allow "the targets still run, with no restart" running spin serve
+
 [ "$fails" = 0 ] || {
 	echo "$fails checks failed" >&2
 	exit 1

@@ -23,6 +23,9 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/live.yaml | grep -cE '^kind: (CustomResourceDefinition|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding|ClusterRole)$$')" = 5
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -qE 'inspectrequests|ValidatingAdmissionPolicy'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/agent.yaml | grep -q hostPID
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -q 'kind: Deployment'
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -q hostPID
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q 'corectx-controller'
 	terraform fmt -check -recursive deploy/terraform
 	terraform -chdir=deploy/terraform init -backend=false -input=false >/dev/null
 	terraform -chdir=deploy/terraform validate
