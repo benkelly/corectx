@@ -33,7 +33,7 @@ host. Always run `make demo-down` when you finish.
 3. Install the chart from GitHub Packages. Replace the version with the latest release:
 
    ```sh
-   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.7.0 \
+   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.8.0 \
      -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
    ```
 
@@ -65,7 +65,7 @@ characters or more, and set the chart value `mcp.existingSecret`:
 
 ```sh
 kubectl -n corectx create secret generic corectx-mcp-token --from-literal=token="$(openssl rand -hex 32)"
-helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.7.0 -n corectx \
+helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.8.0 -n corectx \
   --reuse-values --set mcp.existingSecret=corectx-mcp-token
 export CORECTX_MCP_TOKEN="$(kubectl -n corectx get secret corectx-mcp-token -o jsonpath='{.data.token}' | base64 -d)"
 ```
@@ -116,7 +116,7 @@ or later:
 claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
   -e AWS_PROFILE=default \
   -- docker run -i --rm -e S3_ENDPOINT -e S3_SECURE -e AWS_PROFILE \
-  -v "$HOME/.aws:/root/.aws:ro" ghcr.io/benkelly/corectx:0.7.0 corectx mcp --stdio
+  -v "$HOME/.aws:/root/.aws:ro" ghcr.io/benkelly/corectx:0.8.0 corectx mcp --stdio
 ```
 
 In the image, a `credential_process` must name a command that exists in the image.
@@ -164,7 +164,7 @@ the server, because the live tool `ping_pod` creates a request in the cluster.
 
 ## Approve an inspection
 
-Live inspection is a preview. In this version, an agent can only ping a pod: a short Job
+Live inspection is a preview, since 0.8.0. In this version, an agent can only ping a pod: a short Job
 on the node of the pod returns the node name and the number of processes. Later versions
 add stacks, cores, and profiles, which stop or trace the process and always need a person
 to approve.
@@ -174,8 +174,8 @@ to approve.
 
    ```sh
    kubectl label namespace corectx pod-security.kubernetes.io/enforce=privileged
-   helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx -n corectx --reuse-values \
-     --set live.enabled=true
+   helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.8.0 -n corectx \
+     --reuse-values --set live.enabled=true
    ```
 
 2. The owner of a workload opts in with an annotation on the pod template:
