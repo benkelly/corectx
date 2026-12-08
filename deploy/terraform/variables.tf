@@ -67,6 +67,12 @@ variable "otel_endpoint" {
   default     = ""
 }
 
+variable "mcp_existing_secret" {
+  description = "Secret in the namespace, with the key token, for the MCP bearer token. Empty means no token."
+  type        = string
+  default     = ""
+}
+
 variable "kernel_dir" {
   description = "Node folder as the host kernel sees it. Empty on normal nodes."
   type        = string

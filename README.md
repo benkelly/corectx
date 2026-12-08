@@ -77,10 +77,11 @@ privileges. It has six read-only tools: `list_crashes`, `get_card`, `get_thread`
 debugger and redact the values.
 
 > [!WARNING]
-> The MCP server has no authentication. Anyone who can reach its Service can read every
-> crash, including variable values from the cores. Keep the Service inside the cluster,
-> never expose it with an Ingress or a LoadBalancer, and reach it with
-> `kubectl port-forward`.
+> Without a token, the HTTP MCP server accepts every request. Anyone who can reach its
+> Service can read every crash, including variable values from the cores. Set a token
+> with the chart value `mcp.existingSecret`. Even with a token, keep the Service inside
+> the cluster, never expose it with an Ingress or a LoadBalancer, and reach it with
+> `kubectl port-forward`. The token is shared, so it gives no identity for each user.
 
 The server also has two prompts, `explain_crash` and `triage_crashes`, and two resources:
 the crash list at `corectx://crashes` and each card at `corectx://crash/<id>/card`.

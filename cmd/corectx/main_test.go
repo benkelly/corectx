@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -127,5 +128,22 @@ func TestStdioStdoutIsOnlyJSON(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("stderr has no JSON start line. stderr:\n%s", stderr.String())
+	}
+}
+
+// TestEmptyTokenStops runs the HTTP server with CORECTX_MCP_TOKEN set but empty, as from
+// a Secret with an empty token key. The server must not start without a check.
+func TestEmptyTokenStops(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, corectxBinary(t), "mcp")
+	cmd.Env = append(os.Environ(), "CORECTX_MCP_TOKEN=", "CORECTX_MCP_ADDR=127.0.0.1:0",
+		"S3_ENDPOINT=127.0.0.1:1", "S3_ACCESS_KEY=k", "S3_SECRET_KEY=s")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || !strings.Contains(stderr.String(), "empty") {
+		t.Errorf("CORECTX_MCP_TOKEN set but empty: %v, stderr %q; want an exit with an error that names the empty token", err, stderr.String())
 	}
 }

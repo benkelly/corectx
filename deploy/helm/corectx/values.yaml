@@ -36,6 +36,9 @@ agent:
 
 mcp:
   enabled: true
+  # Secret in the release namespace, with the key token (32 characters or more).
+  # Each MCP request must then send "Authorization: Bearer <token>". Empty means no token.
+  existingSecret: ""
   port: 8080
   cacheSizeLimit: 2Gi
   resources: {}
