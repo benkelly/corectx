@@ -115,22 +115,26 @@ func (h *handlers) listCrashes(ctx context.Context, _ *mcp.CallToolRequest, a li
 	return text(out), nil, nil
 }
 
-// list returns one line for each crash, newest first.
-func (h *handlers) list(ctx context.Context, namespace string, limit int) (string, error) {
+type entry struct{ id, time, namespace, pod, line string }
+
+// entries returns the newest crashes, newest first. It skips folders with a bad crash ID.
+func (h *handlers) entries(ctx context.Context, namespace string, limit int) ([]entry, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	ids, err := h.store.IDs(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	slices.Sort(ids)
 	slices.Reverse(ids)
-	var b strings.Builder
-	n := 0
+	var es []entry
 	for _, id := range ids {
-		if n == limit {
+		if len(es) == limit {
 			break
+		}
+		if checkID(id) != nil {
+			continue
 		}
 		var m struct {
 			Time      string `json:"time"`
@@ -152,11 +156,23 @@ func (h *handlers) list(ctx context.Context, namespace string, limit int) (strin
 				}
 			}
 		}
-		fmt.Fprintf(&b, "%s  %s  %s/%s  %s\n", id, m.Time, m.Namespace, m.Pod, line)
-		n++
+		es = append(es, entry{id, m.Time, m.Namespace, m.Pod, line})
 	}
-	if n == 0 {
+	return es, nil
+}
+
+// list returns one line for each crash, newest first.
+func (h *handlers) list(ctx context.Context, namespace string, limit int) (string, error) {
+	es, err := h.entries(ctx, namespace, limit)
+	if err != nil {
+		return "", err
+	}
+	if len(es) == 0 {
 		return "No crashes found.", nil
+	}
+	var b strings.Builder
+	for _, e := range es {
+		fmt.Fprintf(&b, "%s  %s  %s/%s  %s\n", e.id, e.time, e.namespace, e.pod, e.line)
 	}
 	return b.String(), nil
 }

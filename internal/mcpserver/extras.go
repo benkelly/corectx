@@ -72,6 +72,28 @@ func (h *handlers) addResources(s *mcp.Server) {
 	s.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: cardPrefix + "{id}" + cardSuffix, Name: "card",
 		Title: "Crash card", MIMEType: "text/markdown",
 		Description: "The crash card of one crash. The ID comes from list_crashes."}, h.readCard)
+	s.AddReceivingMiddleware(h.listCards)
+}
+
+// listCards adds the cards of the 20 newest crashes to each resources/list answer.
+// It reads the store each time, so a new crash shows without a restart.
+func (h *handlers) listCards(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		list, ok := res.(*mcp.ListResourcesResult)
+		if err != nil || method != "resources/list" || !ok {
+			return res, err
+		}
+		es, err := h.entries(ctx, "", 20)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range es {
+			list.Resources = append(list.Resources, &mcp.Resource{URI: cardPrefix + e.id + cardSuffix,
+				Name: "card-" + e.id, Title: e.line + ", " + e.namespace + "/" + e.pod, MIMEType: "text/markdown"})
+		}
+		return list, nil
+	}
 }
 
 func contents(uri, mime, s string) *mcp.ReadResourceResult {
