@@ -177,6 +177,9 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 			return 0, c.finish(ctx, r, Refused, err.Error())
 		}
 		if stops(r.Spec.Kind) {
+			if starting(pod, name) {
+				return 0, c.finish(ctx, r, Refused, "the container is still starting: its liveness probe is off until the startup probe passes, so a pause could restart it. Try again later")
+			}
 			if budget, ok := livenessBudget(pod, name); ok && 2*c.MaxPause > budget {
 				return 0, c.finish(ctx, r, Refused, fmt.Sprintf("live.maxPause of %s is more than half the liveness budget of %s of container %s, so a pause could restart it",
 					c.MaxPause, budget, name))
@@ -547,4 +550,15 @@ func cooldown(reqs []*Request, r *Request, now time.Time) time.Duration {
 		wait = max(wait, stopCooldown-now.Sub(o.Status.FinishedAt.Time))
 	}
 	return wait
+}
+
+// starting is true while the startup probe of the container runs. The liveness probe is
+// off then, so the budget does not show how close a restart is.
+func starting(pod *corev1.Pod, container string) bool {
+	for _, s := range pod.Status.ContainerStatuses {
+		if s.Name == container && s.Started != nil && !*s.Started {
+			return true
+		}
+	}
+	return false
 }
