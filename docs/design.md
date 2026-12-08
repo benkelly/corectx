@@ -1225,7 +1225,7 @@ owns. These risks remain after the fixes:
      the release workflow to GitHub Packages.
    - **Claude Code (done):** `.mcp.json`, prompts, resources, and tool hints.
 4. **M3.5 (proposed):** agent access. Each stage is built test first.
-   - **S1:** stdio transport.
+   - **S1 (done):** stdio transport, the S3 credential chain, and the build version.
    - **S2:** bearer token for HTTP.
    - **S3:** crash cards in the resource list.
 5. **M4:** deadlock detection, JVM and Rust, redaction, token budget.

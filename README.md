@@ -85,8 +85,14 @@ debugger and redact the values.
 The server also has two prompts, `explain_crash` and `triage_crashes`, and two resources:
 the crash list at `corectx://crashes` and each card at `corectx://crash/<id>/card`.
 
-Forward the server to `http://localhost:8080/mcp`, then start your agent in this
-repository. `.mcp.json` connects Claude Code, and `opencode.jsonc` connects OpenCode.
+An agent connects in one of two ways:
+
+- stdio: the agent starts `corectx mcp --stdio` itself, on your machine. It reads S3 with
+  your own credentials, so no port-forward and no shared server are needed.
+- HTTP: forward the server in the cluster to `http://localhost:8080/mcp`, then start your
+  agent in this repository. `.mcp.json` connects Claude Code, and `opencode.jsonc`
+  connects OpenCode.
+
 In Claude Code, type `/mcp__corectx__explain_crash` to explain the newest crash. Read the
 [quickstart](docs/quickstart.md#ask-claude-code) for more.
 

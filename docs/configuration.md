@@ -63,11 +63,18 @@ module "corectx" {
 
 ## Environment variables
 
+`corectx mcp` serves HTTP at `CORECTX_MCP_ADDR`. `corectx mcp --stdio` serves the same
+tools on stdin and stdout, for an agent that starts it as a child process. In stdio mode,
+every log line goes to stderr, also with `CORECTX_LOG_FORMAT=json`, because stdout
+carries only MCP messages. The server reports its release version, which the build sets.
+
 | Variable | Used by | Default | Meaning |
 | --- | --- | --- | --- |
 | `S3_ENDPOINT` | agent, mcp | none (required) | S3 host and port |
 | `S3_BUCKET` | agent, mcp | `corectx` | bucket |
-| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | agent, mcp | none | S3 credentials |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | agent, mcp | none | S3 credentials. If they are not set, the AWS sources below apply |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | agent, mcp | none | S3 credentials, second in the chain |
+| `AWS_SHARED_CREDENTIALS_FILE`, `AWS_PROFILE` | agent, mcp | `~/.aws/credentials`, `default` | the AWS credentials file, third in the chain. An IAM role comes last |
 | `S3_SECURE` | agent, mcp | `false` | `true` for HTTPS |
 | `CORECTX_LOG_FORMAT` | agent, mcp | text | `json` for one JSON object per line |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | agent, mcp | empty | OTLP/HTTP endpoint. Empty turns OTLP off |
