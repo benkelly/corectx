@@ -364,7 +364,7 @@ expect allow "gdb gcore, C (core)" probe cap-gcore "$pt" \
 	'P=$(pid spin); gdb -q -p $P -batch -ex "gcore /tmp/core" >/dev/null 2>&1; test -s /tmp/core && ls -l /tmp/core'
 # shellcheck disable=SC2016
 expect allow "dlv attach, Go (stacks)" probe cap-dlv "$pt" \
-	'P=$(pid serve); printf "goroutines\nquit -c\n" | dlv attach $P /proc/$P/exe --allow-non-terminal-interactive=true 2>&1 | grep -m1 Goroutine'
+	'P=$(pid serve); printf "goroutines\nexit\nn\n" | dlv attach $P /proc/$P/exe --allow-non-terminal-interactive=true 2>&1 | grep -m1 Goroutine'
 # shellcheck disable=SC2016
 expect deny "perf without PERFMON" probe cap-noperf "$pt" \
 	'P=$(pid spin); perf record -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2'

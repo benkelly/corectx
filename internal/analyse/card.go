@@ -159,19 +159,24 @@ func (c *Crash) Card() string {
 		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
 	}
 	fmt.Fprintf(&b, "WHERE    %s\n", c.Where())
-	fmt.Fprintf(&b, "THREADS  %d total → %d unique stacks\n", len(c.Threads), len(groups))
+	c.writeGroups(&b, groups)
+	b.WriteString("```\n")
+	return b.String()
+}
+
+// writeGroups writes the THREADS line and one line for each group of equal stacks.
+func (c *Crash) writeGroups(b *strings.Builder, groups []Group) {
+	fmt.Fprintf(b, "THREADS  %d total → %d unique stacks\n", len(c.Threads), len(groups))
 	for _, g := range groups[:min(len(groups), maxGroups)] {
 		count := fmt.Sprint(g.Count)
 		if g.Count > 1 {
 			count = "×" + count
 		}
-		fmt.Fprintf(&b, "  %-5s %-22s %s  [ids: %s]\n", count, g.Role, g.Stack, shortIDs(g.IDs))
+		fmt.Fprintf(b, "  %-5s %-22s %s  [ids: %s]\n", count, g.Role, g.Stack, shortIDs(g.IDs))
 	}
 	if n := len(groups) - maxGroups; n > 0 {
-		fmt.Fprintf(&b, "  … %d more unique stacks\n", n)
+		fmt.Fprintf(b, "  … %d more unique stacks\n", n)
 	}
-	b.WriteString("```\n")
-	return b.String()
 }
 
 func shortIDs(ids []string) string {
@@ -184,5 +189,29 @@ func shortIDs(ids []string) string {
 // SnapshotCard renders the stacks of a running process as Markdown. No thread crashed, so
 // it has no WHERE line. notes are extra lines, such as the reason for the process choice.
 func (c *Crash) SnapshotCard(pause time.Duration, notes []string) string {
-	return ""
+	var b strings.Builder
+	b.WriteString("# corectx snapshot card\n\n```text\n")
+	fmt.Fprintf(&b, "SNAPSHOT stacks of %s (%s)\n", c.Process, c.Runtime)
+	if !c.Time.IsZero() {
+		fmt.Fprintf(&b, "WHEN     %s\n", c.Time.UTC().Format("2006-01-02 15:04:05 UTC"))
+	}
+	if c.Pod != "" {
+		fmt.Fprintf(&b, "POD      %s\n", c.Pod)
+	}
+	if c.Node != "" {
+		fmt.Fprintf(&b, "NODE     %s\n", c.Node)
+	}
+	if c.Image != "" {
+		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
+	}
+	fmt.Fprintf(&b, "PAUSE    %d ms\n", pause.Milliseconds())
+	for _, n := range notes {
+		b.WriteString(n + "\n")
+	}
+	c.writeGroups(&b, c.Groups())
+	b.WriteString("```\n")
+	return b.String()
 }
+
+// LibDirs lists every folder under sysroot, for the solib-search-path of gdb.
+func LibDirs(sysroot string) string { return libDirs(sysroot) }

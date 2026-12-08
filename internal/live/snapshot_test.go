@@ -94,8 +94,8 @@ func TestSnapshotStacksGo(t *testing.T) {
 	if d.name != "dlv" || !slices.Equal(d.args, []string{"attach", "7", exe, "--allow-non-terminal-interactive=true"}) {
 		t.Errorf("dlv %v", d.args)
 	}
-	// quit -c detaches and lets the process run on; a plain quit offers to kill it.
-	if !strings.Contains(d.stdin, "goroutines -t 50\n") || !strings.HasSuffix(d.stdin, "quit -c\n") || strings.Contains(d.stdin, "exit") {
+	// dlv asks whether to kill the process at exit, and the default is yes: n must follow.
+	if !strings.Contains(d.stdin, "goroutines -t 50\n") || !strings.HasSuffix(d.stdin, "exit\nn\n") {
 		t.Errorf("dlv stdin %q", d.stdin)
 	}
 	if card := string(files["card.md"]); !strings.Contains(card, "SNAPSHOT stacks of deadlock (go)") || !strings.Contains(card, "main.") {

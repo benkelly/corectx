@@ -2,6 +2,7 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -231,13 +232,16 @@ func (h *handlers) getCard(ctx context.Context, _ *mcp.CallToolRequest, a idArgs
 }
 
 func (h *handlers) crash(ctx context.Context, id string) (*analyse.Crash, error) {
+	key := id
 	if live.IDPattern.MatchString(id) {
-		return nil, h.liveKind(ctx, id)
-	}
-	if err := checkID(id); err != nil {
+		if _, err := h.liveKind(ctx, id); err != nil {
+			return nil, err
+		}
+		key = "live/" + id // a stack snapshot has the crash.json of a crash
+	} else if err := checkID(id); err != nil {
 		return nil, err
 	}
-	raw, err := h.store.Get(ctx, id, "crash.json")
+	raw, err := h.store.Get(ctx, key, "crash.json")
 	if err != nil {
 		return nil, fmt.Errorf("crash %s has no crash.json (analysis failed, or captured before M3): %w", id, err)
 	}
@@ -320,6 +324,11 @@ func (h *handlers) fetch(ctx context.Context, id string) (string, error) {
 }
 
 func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, error) {
+	if live.IDPattern.MatchString(a.ID) {
+		if kind, err := h.liveKind(ctx, a.ID); err != nil || kind == "stacks" {
+			return "", cmp.Or(err, fmt.Errorf("a stacks result has no frame values: use snapshot_core"))
+		}
+	}
 	c, err := h.crash(ctx, a.ID)
 	if err != nil {
 		return "", err

@@ -53,6 +53,12 @@ func (h *handlers) addLive(s *mcp.Server, l *Live) {
 			"This creates an InspectRequest, like ping_pod.",
 		Annotations: &mcp.ToolAnnotations{Title: "Process statistics", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
 		h.processStats)
+	mcp.AddTool(s, &mcp.Tool{Name: "snapshot_stacks", Title: "Snapshot stacks",
+		Description: "Read the stacks of all threads or goroutines of one process in a running container, with gdb or dlv. " +
+			"This stops the process for a short time, at most live.maxPause, so a person must approve it. " +
+			"It returns a card like a crash card, and get_thread works on its live ID.",
+		Annotations: &mcp.ToolAnnotations{Title: "Snapshot stacks", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
+		h.snapshotStacks)
 	read := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &closed}
 	mcp.AddTool(s, &mcp.Tool{Name: "get_live", Title: "Get live result",
 		Description: "Get the card of one live result, or the state of its request while it waits or runs.", Annotations: read}, h.getLive)
@@ -83,6 +89,19 @@ func (h *handlers) processStats(ctx context.Context, _ *mcp.CallToolRequest, a s
 	}
 	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "stats",
 		Container: a.Container, Process: a.Process, Seconds: a.Seconds, Full: a.Full, Reason: a.Reason})
+}
+
+type snapshotArgs struct {
+	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the pod"`
+	Pod       string `json:"pod" jsonschema:"name of a pod with the annotation corectx.dev/inspect: \"true\""`
+	Container string `json:"container,omitempty" jsonschema:"container name. Default: the default-container annotation, or the only container"`
+	Process   string `json:"process,omitempty" jsonschema:"process name (comm). Default: the only process, the only child of the oldest process, or the one with the most CPU time"`
+	Reason    string `json:"reason,omitempty" jsonschema:"why you ask, for the approver and the audit log, 500 characters at most"`
+}
+
+func (h *handlers) snapshotStacks(ctx context.Context, _ *mcp.CallToolRequest, a snapshotArgs) (*mcp.CallToolResult, any, error) {
+	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "stacks",
+		Container: a.Container, Process: a.Process, Reason: a.Reason})
 }
 
 // createRequest checks the input and the limit of open requests, creates the request, and
@@ -247,11 +266,14 @@ func (h *handlers) listLive(ctx context.Context, _ *mcp.CallToolRequest, a listA
 
 // liveKind returns the error for a crash tool that gets a live ID. Only stacks and cores
 // have threads, and later stages add them.
-func (h *handlers) liveKind(ctx context.Context, id string) error {
+func (h *handlers) liveKind(ctx context.Context, id string) (string, error) {
 	var m live.ResultMeta
 	raw, err := h.store.Get(ctx, "live/"+id, "meta.json")
 	if err != nil || json.Unmarshal(raw, &m) != nil {
-		return fmt.Errorf("no live result %s", id)
+		return "", fmt.Errorf("no live result %s", id)
 	}
-	return fmt.Errorf("%s is a live result: a %s result has no stacks", id, clean(m.Kind, 16))
+	if m.Kind == "stacks" {
+		return m.Kind, nil
+	}
+	return m.Kind, fmt.Errorf("%s is a live result: a %s result has no stacks", id, clean(m.Kind, 16))
 }
