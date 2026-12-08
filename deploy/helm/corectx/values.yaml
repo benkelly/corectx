@@ -44,9 +44,21 @@ mcp:
   resources: {}
 
 live:
-  # Install the InspectRequest resource, its admission policy, and the roles
-  # corectx-requester and corectx-approver. These are cluster-wide objects.
+  # Install the InspectRequest resource, its admission policy, the roles
+  # corectx-requester and corectx-approver, and the controller. The resource, the policy,
+  # and the roles are cluster-wide objects. The release namespace runs the inspection Jobs,
+  # so it needs the Pod Security level privileged.
   enabled: false
+  # Kinds that run with no approval. Only kinds with no capabilities count: ping, stats.
+  autoApprove: [ping, stats]
+  # A request expires this long after its creation, approved or not.
+  requestTTL: 15m
+  # The controller deletes a finished request after this time.
+  keepRequests: 24h
+  maxJobsPerNode: 2
+  maxJobsPerCluster: 10
+  controller:
+    resources: {}
 
 # Extra environment variables for both containers, for example OTEL_RESOURCE_ATTRIBUTES.
 extraEnv: []

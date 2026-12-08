@@ -147,3 +147,19 @@ func TestEmptyTokenStops(t *testing.T) {
 		t.Errorf("CORECTX_MCP_TOKEN set but empty: %v, stderr %q; want an exit with an error that names the empty token", err, stderr.String())
 	}
 }
+
+// TestControllerBadAutoApprove: a wrong kind in CORECTX_LIVE_AUTO_APPROVE stops the
+// controller at start, before it needs a cluster.
+func TestControllerBadAutoApprove(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, corectxBinary(t), "controller")
+	cmd.Env = append(os.Environ(), "CORECTX_LIVE_AUTO_APPROVE=pings", "POD_NAMESPACE=corectx", "CORECTX_LIVE_IMAGE=corectx:test")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &exit) || !strings.Contains(stderr.String(), "pings") {
+		t.Errorf("CORECTX_LIVE_AUTO_APPROVE=pings: %v, stderr %q; want an exit with an error that names pings", err, stderr.String())
+	}
+}

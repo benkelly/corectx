@@ -16,8 +16,12 @@ import (
 
 	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/benkelly/corectx/internal/capture"
+	"github.com/benkelly/corectx/internal/live"
 	"github.com/benkelly/corectx/internal/mcpserver"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 )
 
 const usage = `usage:
@@ -25,7 +29,9 @@ const usage = `usage:
   corectx collect <pid> <signal> <time>    kernel core_pattern helper (core on stdin)
   corectx agent                            node agent (configuration from environment)
   corectx mcp                              MCP server over HTTP at $CORECTX_MCP_ADDR/mcp
-  corectx mcp --stdio                      MCP server on stdin and stdout, for an agent that starts it`
+  corectx mcp --stdio                      MCP server on stdin and stdout, for an agent that starts it
+  corectx controller                       live inspection controller (configuration from environment)
+  corectx inspect ping                     inspection Job: print the node name and the process count`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -80,9 +86,82 @@ func main() {
 		if err := mcpserver.ServeStdio(context.Background(), srv, os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
+	case cmd == "controller" && len(args) == 0:
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		events, _, shutdown := logging(ctx, "corectx-controller", os.Stdout)
+		defer shutdown(context.Background())
+		runController(ctx, events)
+	case cmd == "inspect" && len(args) == 1 && args[0] == "ping":
+		msg, err := live.Ping(os.Getenv("NODE_NAME"), "/proc")
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(msg)
+		os.WriteFile("/dev/termination-log", []byte(msg), 0o644)
 	default:
 		fail(usage)
 	}
+}
+
+// runController reads the configuration from CORECTX_LIVE_* and runs the controller.
+func runController(ctx context.Context, events *slog.Logger) {
+	autoApprove, err := live.ParseAutoApprove(os.LookupEnv("CORECTX_LIVE_AUTO_APPROVE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	namespace, image := os.Getenv("POD_NAMESPACE"), os.Getenv("CORECTX_LIVE_IMAGE")
+	if namespace == "" || image == "" {
+		log.Fatal("POD_NAMESPACE and CORECTX_LIVE_IMAGE must be set")
+	}
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	c := &live.Controller{Kube: kube, Dyn: dyn, Events: events, Now: time.Now,
+		Namespace:         namespace,
+		Image:             image,
+		AutoApprove:       autoApprove,
+		RequestTTL:        envDuration("CORECTX_LIVE_REQUEST_TTL", 15*time.Minute),
+		KeepRequests:      envDuration("CORECTX_LIVE_KEEP_REQUESTS", 24*time.Hour),
+		MaxJobsPerNode:    envInt("CORECTX_LIVE_MAX_JOBS_PER_NODE", 2),
+		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
+	}
+	log.Printf("live controller: Jobs in namespace %s with image %s", c.Namespace, c.Image)
+	if err := c.Run(ctx); err != nil && ctx.Err() == nil {
+		log.Fatal(err)
+	}
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func envDuration(name string, def time.Duration) time.Duration {
+	d, err := time.ParseDuration(envOr(name, def.String()))
+	if err != nil || d <= 0 {
+		log.Fatalf("%s: want a positive duration such as 15m", name)
+	}
+	return d
+}
+
+func envInt(name string, def int) int {
+	n, err := strconv.Atoi(envOr(name, strconv.Itoa(def)))
+	if err != nil || n < 1 {
+		log.Fatalf("%s: want a positive number", name)
+	}
+	return n
 }
 
 func logging(ctx context.Context, service string, out io.Writer) (*slog.Logger, bool, func(context.Context) error) {

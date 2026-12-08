@@ -1,0 +1,620 @@
+package live
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	admissionv1 "k8s.io/api/admissionregistration/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+)
+
+var now = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+type env struct {
+	c    *Controller
+	kube *kubefake.Clientset
+	dyn  *dynfake.FakeDynamicClient
+	logs *bytes.Buffer
+}
+
+func pod(name, node, uid string, optIn bool) *corev1.Pod {
+	p := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "shop", UID: types.UID(uid)},
+		Spec:       corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{Name: "app"}}},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	if optIn {
+		p.Annotations = map[string]string{"corectx.dev/inspect": "true"}
+	}
+	return p
+}
+
+func policy(failure admissionv1.FailurePolicyType, action admissionv1.ValidationAction) []runtime.Object {
+	return []runtime.Object{
+		&admissionv1.ValidatingAdmissionPolicy{ObjectMeta: metav1.ObjectMeta{Name: "corectx-inspectrequest"},
+			Spec: admissionv1.ValidatingAdmissionPolicySpec{FailurePolicy: &failure,
+				Validations: []admissionv1.Validation{{Expression: "true"}}}},
+		&admissionv1.ValidatingAdmissionPolicyBinding{ObjectMeta: metav1.ObjectMeta{Name: "corectx-inspectrequest"},
+			Spec: admissionv1.ValidatingAdmissionPolicyBindingSpec{PolicyName: "corectx-inspectrequest",
+				ValidationActions: []admissionv1.ValidationAction{action}}},
+	}
+}
+
+// req returns a request from alice, created one minute ago.
+func req(name, podName, kind string, mods ...func(*Request)) *unstructured.Unstructured {
+	r := Request{
+		TypeMeta: metav1.TypeMeta{APIVersion: "corectx.dev/v1alpha1", Kind: "InspectRequest"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "shop", UID: types.UID("uid-" + name),
+			CreationTimestamp: metav1.NewTime(now.Add(-time.Minute))},
+		Spec: Spec{Requester: "alice", Pod: podName, Kind: kind},
+	}
+	for _, m := range mods {
+		m(&r)
+	}
+	u, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&r)
+	if err != nil {
+		panic(err)
+	}
+	return &unstructured.Unstructured{Object: u}
+}
+
+func approvedBy(by, podUID string) func(*Request) {
+	return func(r *Request) {
+		r.Spec.Approval = &Approval{By: by, PodUID: podUID}
+		r.Status.PodUID = podUID
+	}
+}
+
+func newEnv(t *testing.T, kubeObjs []runtime.Object, reqs ...*unstructured.Unstructured) *env {
+	t.Helper()
+	var objs []runtime.Object
+	for _, r := range reqs {
+		objs = append(objs, r)
+	}
+	logs := &bytes.Buffer{}
+	e := &env{
+		kube: kubefake.NewClientset(kubeObjs...),
+		dyn: dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{Resource: "InspectRequestList"}, objs...),
+		logs: logs,
+	}
+	e.c = &Controller{Kube: e.kube, Dyn: e.dyn, Namespace: "corectx", Image: "corectx:test",
+		AutoApprove: []string{"ping", "stats"}, RequestTTL: 15 * time.Minute, KeepRequests: 24 * time.Hour,
+		MaxJobsPerNode: 2, MaxJobsPerCluster: 10, Events: slog.New(slog.NewJSONHandler(logs, nil)),
+		Now: func() time.Time { return now }}
+	return e
+}
+
+// withPolicy adds an active admission policy to the cluster objects.
+func withPolicy(objs ...runtime.Object) []runtime.Object {
+	return append(objs, policy(admissionv1.Fail, admissionv1.Deny)...)
+}
+
+func (e *env) reconcile(t *testing.T) time.Duration {
+	t.Helper()
+	next, err := e.c.Reconcile(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return next
+}
+
+func (e *env) get(t *testing.T, name string) Request {
+	t.Helper()
+	u, err := e.dyn.Resource(Resource).Namespace("shop").Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get %s: %v", name, err)
+	}
+	var r Request
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (e *env) jobs(t *testing.T) []batchv1.Job {
+	t.Helper()
+	l, err := e.kube.BatchV1().Jobs("corectx").List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l.Items
+}
+
+// jobFor returns the Job of one request, or nil.
+func (e *env) jobFor(t *testing.T, name string) *batchv1.Job {
+	t.Helper()
+	for _, j := range e.jobs(t) {
+		if j.Labels["corectx.dev/request-uid"] == "uid-"+name {
+			return &j
+		}
+	}
+	return nil
+}
+
+// finishJob marks the Job of one request as ended, with one pod and its termination message.
+func (e *env) finishJob(t *testing.T, name, message string, ok bool) {
+	t.Helper()
+	j := e.jobFor(t, name)
+	if j == nil {
+		t.Fatalf("no Job for %s", name)
+	}
+	cond, code := batchv1.JobComplete, int32(0)
+	if ok {
+		j.Status.Succeeded = 1
+	} else {
+		cond, code = batchv1.JobFailed, 1
+		j.Status.Failed = 1
+	}
+	j.Status.Conditions = []batchv1.JobCondition{{Type: cond, Status: corev1.ConditionTrue}}
+	if _, err := e.kube.BatchV1().Jobs("corectx").UpdateStatus(t.Context(), j, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: j.Name + "-x", Namespace: "corectx", Labels: map[string]string{batchv1.JobNameLabel: j.Name}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "inspect",
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Message: message}}}}},
+	}
+	if _, err := e.kube.CoreV1().Pods("corectx").Create(t.Context(), p, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantPhase(t *testing.T, r Request, phase, message string) {
+	t.Helper()
+	if r.Status.Phase != phase || !strings.Contains(r.Status.Message, message) {
+		t.Errorf("%s: phase %q, message %q; want %q with %q", r.Name, r.Status.Phase, r.Status.Message, phase, message)
+	}
+}
+
+func TestControllerRevalidates(t *testing.T) {
+	bad := map[string]func(*Request){
+		"pod-space":     func(r *Request) { r.Spec.Pod = "web 0" },
+		"kind-shell":    func(r *Request) { r.Spec.Kind = "shell" },
+		"seconds-ping":  func(r *Request) { r.Spec.Seconds = 5 },
+		"seconds-range": func(r *Request) { r.Spec.Kind, r.Spec.Seconds = "profile", 1000 },
+		"full-ping":     func(r *Request) { r.Spec.Full = true },
+		"process-slash": func(r *Request) { r.Spec.Process = "../x" },
+		"container":     func(r *Request) { r.Spec.Container = "a/b" },
+		"reason-long":   func(r *Request) { r.Spec.Reason = strings.Repeat("x", 501) },
+		"requester":     func(r *Request) { r.Spec.Requester = "" },
+		"owner": func(r *Request) {
+			r.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "ConfigMap", Name: "gone", UID: "x"}}
+		},
+		"finalizer":     func(r *Request) { r.Finalizers = []string{"example.com/keep"} },
+		"self-approval": func(r *Request) { r.Spec.Approval = &Approval{By: "alice", PodUID: "u1"}; r.Status.PodUID = "u1" },
+	}
+	var reqs []*unstructured.Unstructured
+	for name, mod := range bad {
+		reqs = append(reqs, req(name, "web-0", "ping", mod))
+	}
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), reqs...)
+	e.reconcile(t)
+	for name := range bad {
+		wantPhase(t, e.get(t, name), Refused, "bad request")
+	}
+	if n := len(e.jobs(t)); n != 0 {
+		t.Errorf("%d Jobs, want 0", n)
+	}
+}
+
+func TestControllerWaitsForApproval(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true), pod("web-1", "n1", "u2", true)),
+		req("stacks", "web-0", "stacks"),
+		req("full", "web-0", "stats", func(r *Request) { r.Spec.Full = true }),
+		req("ping", "web-1", "ping"))
+	e.c.AutoApprove = append(e.c.AutoApprove, "stacks") // a kind with capabilities still needs an approval
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "stacks"), Pending, "approval")
+	wantPhase(t, e.get(t, "full"), Pending, "approval")
+	wantPhase(t, e.get(t, "ping"), Running, "")
+	if js := e.jobs(t); len(js) != 1 || e.jobFor(t, "ping") == nil {
+		t.Errorf("%d Jobs, want 1 for the ping", len(js))
+	}
+}
+
+func TestControllerExpiry(t *testing.T) {
+	old := func(age time.Duration) func(*Request) {
+		return func(r *Request) { r.CreationTimestamp = metav1.NewTime(now.Add(-age)) }
+	}
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true), pod("web-1", "n1", "u2", true)),
+		req("expired", "web-0", "stacks", old(16*time.Minute)),
+		req("fresh", "web-1", "stacks", old(time.Minute)))
+	next := e.reconcile(t)
+	wantPhase(t, e.get(t, "expired"), Refused, "expired")
+	wantPhase(t, e.get(t, "fresh"), Pending, "approval")
+	if next != 14*time.Minute {
+		t.Errorf("next wake in %v, want 14m0s, when the fresh request expires", next)
+	}
+}
+
+func TestControllerRunsOnce(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+	e.reconcile(t)
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Running, "")
+	e.finishJob(t, "r1", "node n1, 46 processes", true)
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Done, "46 processes")
+
+	restarted := *e.c
+	if _, err := restarted.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantPhase(t, e.get(t, "r1"), Done, "46 processes")
+	if n := len(e.jobs(t)); n != 1 {
+		t.Errorf("%d Jobs after a restart, want 1", n)
+	}
+}
+
+// TestControllerRunsOnceAfterCrash: the controller created the Job, then stopped before it
+// wrote the status. The next controller must find that Job, not start a second one.
+func TestControllerRunsOnceAfterCrash(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+	e.reconcile(t)
+	j := e.jobFor(t, "r1")
+	if j == nil {
+		t.Fatal("no Job")
+	}
+	u, _ := e.dyn.Resource(Resource).Namespace("shop").Get(t.Context(), "r1", metav1.GetOptions{})
+	unstructured.SetNestedField(u.Object, Pending, "status", "phase")
+	e.dyn.Resource(Resource).Namespace("shop").UpdateStatus(t.Context(), u, metav1.UpdateOptions{})
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Running, "")
+	if n := len(e.jobs(t)); n != 1 {
+		t.Errorf("%d Jobs, want 1", n)
+	}
+}
+
+// TestControllerJobAlreadyExists: a Job with the name of the request exists, but the list
+// of inspection Jobs does not show it. The create fails, and the controller must use it.
+func TestControllerJobAlreadyExists(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+	other := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "corectx-inspect-uid-r1", Namespace: "corectx"}}
+	if _, err := e.kube.BatchV1().Jobs("corectx").Create(t.Context(), other, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.reconcile(t)
+	r := e.get(t, "r1")
+	wantPhase(t, r, Running, "")
+	if n := len(e.jobs(t)); n != 1 || r.Status.JobName != "corectx-inspect-uid-r1" {
+		t.Errorf("%d Jobs, jobName %q; want 1 and corectx-inspect-uid-r1", n, r.Status.JobName)
+	}
+}
+
+func TestControllerRefusesWithoutOptIn(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", false)), req("r1", "web-0", "ping"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "pod is not opted in")
+	if n := len(e.jobs(t)); n != 0 {
+		t.Errorf("%d Jobs, want 0", n)
+	}
+}
+
+func TestControllerPodUIDChanged(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u2", true), pod("web-1", "n1", "u3", true)),
+		req("r1", "web-0", "ping", approvedBy("bob", "u1")),
+		req("r2", "web-1", "ping", func(r *Request) {
+			r.Spec.Approval = &Approval{By: "bob", PodUID: "u9"}
+			r.Status.PodUID = "u3" // the status names this pod, the approval another one
+		}))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "pod UID changed")
+	wantPhase(t, e.get(t, "r2"), Refused, "pod UID changed")
+	if n := len(e.jobs(t)); n != 0 {
+		t.Errorf("%d Jobs, want 0", n)
+	}
+}
+
+func TestControllerJobLimits(t *testing.T) {
+	t.Run("pod", func(t *testing.T) {
+		e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("a", "web-0", "ping"), req("b", "web-0", "ping"))
+		e.reconcile(t)
+		wantPhase(t, e.get(t, "a"), Running, "")
+		wantPhase(t, e.get(t, "b"), Pending, "limit")
+		e.finishJob(t, "a", "node n1, 3 processes", true)
+		e.reconcile(t)
+		wantPhase(t, e.get(t, "b"), Running, "")
+	})
+	t.Run("node", func(t *testing.T) {
+		e := newEnv(t, withPolicy(pod("p1", "n1", "u1", true), pod("p2", "n1", "u2", true), pod("p3", "n1", "u3", true)),
+			req("a", "p1", "ping"), req("b", "p2", "ping"), req("c", "p3", "ping"))
+		e.reconcile(t)
+		if n := len(e.jobs(t)); n != 2 {
+			t.Errorf("%d Jobs on one node, want 2", n)
+		}
+		wantPhase(t, e.get(t, "c"), Pending, "limit")
+	})
+	t.Run("cluster", func(t *testing.T) {
+		e := newEnv(t, withPolicy(pod("p1", "n1", "u1", true), pod("p2", "n2", "u2", true), pod("p3", "n3", "u3", true), pod("p4", "n4", "u4", true)),
+			req("a", "p1", "ping"), req("b", "p2", "ping"), req("c", "p3", "ping"), req("d", "p4", "ping"))
+		e.c.MaxJobsPerCluster = 3
+		e.reconcile(t)
+		if n := len(e.jobs(t)); n != 3 {
+			t.Errorf("%d Jobs in the cluster, want 3", n)
+		}
+		wantPhase(t, e.get(t, "d"), Pending, "limit")
+	})
+}
+
+func TestControllerDeletesOldRequests(t *testing.T) {
+	finished := func(age time.Duration) func(*Request) {
+		return func(r *Request) {
+			at := metav1.NewTime(now.Add(-age))
+			r.Status = Status{Phase: Done, PodUID: "u1", FinishedAt: &at}
+		}
+	}
+	noTime := func(r *Request) {
+		r.CreationTimestamp = metav1.NewTime(now.Add(-25 * time.Hour))
+		r.Status = Status{Phase: Refused}
+	}
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)),
+		req("old", "web-0", "ping", finished(25*time.Hour)), req("new", "web-0", "ping", finished(time.Hour)),
+		req("no-time", "web-0", "ping", noTime))
+	next := e.reconcile(t)
+	if _, err := e.dyn.Resource(Resource).Namespace("shop").Get(t.Context(), "no-time", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("a final request with no finishedAt, created 25 h ago: %v, want it deleted", err)
+	}
+	if _, err := e.dyn.Resource(Resource).Namespace("shop").Get(t.Context(), "old", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("old request: %v, want it deleted", err)
+	}
+	e.get(t, "new")
+	if next != 23*time.Hour {
+		t.Errorf("next wake in %v, want 23h0m0s", next)
+	}
+}
+
+func TestControllerJobSpec(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+	e.reconcile(t)
+	if j := e.jobFor(t, "r1"); j == nil || j.Spec.Template.Spec.NodeName != "n1" {
+		t.Fatalf("the ping Job is missing or on the wrong node: %+v", j)
+	}
+	p := pod("web-0", "n1", "u1", true)
+	pt := []corev1.Capability{"DAC_READ_SEARCH", "SYS_PTRACE"}
+	for _, tt := range []struct {
+		name string
+		spec Spec
+		caps []corev1.Capability
+	}{
+		{"ping", Spec{Kind: "ping"}, nil},
+		{"stats", Spec{Kind: "stats", Seconds: 5}, nil},
+		{"stats full", Spec{Kind: "stats", Full: true}, pt},
+		{"stacks", Spec{Kind: "stacks"}, pt},
+		{"core", Spec{Kind: "core"}, pt},
+		{"profile", Spec{Kind: "profile", Seconds: 10}, append(slices.Clone(pt), "PERFMON")},
+	} {
+		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"}, Spec: tt.spec}
+		r.Spec.Pod = "web-0"
+		j := e.c.job(r, p)
+		ps := j.Spec.Template.Spec
+		var problems []string
+		check := func(ok bool, what string) {
+			if !ok {
+				problems = append(problems, what)
+			}
+		}
+		check(j.Namespace == "corectx", "namespace corectx")
+		check(ps.NodeName == "n1", "nodeName")
+		check(ps.HostPID, "hostPID")
+		check(j.Spec.BackoffLimit != nil && *j.Spec.BackoffLimit == 0, "backoffLimit 0")
+		check(j.Spec.ActiveDeadlineSeconds != nil && *j.Spec.ActiveDeadlineSeconds > 0, "a deadline")
+		check(j.Spec.TTLSecondsAfterFinished != nil && *j.Spec.TTLSecondsAfterFinished > 0, "a TTL")
+		check(ps.AutomountServiceAccountToken != nil && !*ps.AutomountServiceAccountToken, "no token")
+		check(ps.RestartPolicy == corev1.RestartPolicyNever, "restartPolicy Never")
+		check(ps.SecurityContext != nil && ps.SecurityContext.SeccompProfile != nil &&
+			ps.SecurityContext.SeccompProfile.Type == corev1.SeccompProfileTypeRuntimeDefault, "RuntimeDefault seccomp")
+		check(len(ps.Containers) == 1, "one container")
+		if len(tt.caps) == 0 {
+			sc := ps.SecurityContext
+			check(sc != nil && sc.RunAsNonRoot != nil && *sc.RunAsNonRoot && sc.RunAsUser != nil && *sc.RunAsUser == 65534 &&
+				sc.RunAsGroup != nil && *sc.RunAsGroup == 65534, "user and group 65534 for a kind with no capabilities")
+		}
+		if len(ps.Containers) == 1 {
+			sc := ps.Containers[0].SecurityContext
+			check(sc != nil && (sc.Privileged == nil || !*sc.Privileged), "not privileged")
+			check(sc != nil && sc.AllowPrivilegeEscalation != nil && !*sc.AllowPrivilegeEscalation, "no privilege escalation")
+			check(sc != nil && sc.Capabilities != nil && slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}), "drop ALL")
+			check(sc != nil && sc.Capabilities != nil && slices.Equal(sc.Capabilities.Add, tt.caps), "capabilities "+capNames(tt.caps))
+			check(ps.Containers[0].Image == "corectx:test", "the controller's image")
+		}
+		if len(problems) > 0 {
+			t.Errorf("%s Job: want %s\n%+v", tt.name, strings.Join(problems, ", "), j)
+		}
+	}
+}
+
+// TestJobLabelsLongNodeName: a node name can have 253 characters, a label value 63.
+func TestJobLabelsLongNodeName(t *testing.T) {
+	e := newEnv(t, nil)
+	long := strings.Repeat("n", 100)
+	j := e.c.job(&Request{ObjectMeta: metav1.ObjectMeta{UID: "uid-r1"}, Spec: Spec{Kind: "ping"}}, pod("web-0", long, "u1", true))
+	for k, v := range j.Labels {
+		if len(v) > 63 {
+			t.Errorf("label %s has %d characters, the limit is 63", k, len(v))
+		}
+	}
+	if j.Spec.Template.Spec.NodeName != long {
+		t.Errorf("nodeName %q", j.Spec.Template.Spec.NodeName)
+	}
+}
+
+func capNames(cs []corev1.Capability) string {
+	if len(cs) == 0 {
+		return "none"
+	}
+	var s []string
+	for _, c := range cs {
+		s = append(s, string(c))
+	}
+	return strings.Join(s, " ")
+}
+
+func TestControllerRefusesWithoutPolicy(t *testing.T) {
+	for name, objs := range map[string][]runtime.Object{
+		"no policy":      nil,
+		"Warn binding":   policy(admissionv1.Fail, admissionv1.Warn),
+		"Ignore failure": policy(admissionv1.Ignore, admissionv1.Deny),
+		"no binding":     policy(admissionv1.Fail, admissionv1.Deny)[:1],
+		"binding with matchResources": func() []runtime.Object {
+			objs := policy(admissionv1.Fail, admissionv1.Deny)
+			objs[1].(*admissionv1.ValidatingAdmissionPolicyBinding).Spec.MatchResources = &admissionv1.MatchResources{
+				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"audited": "true"}}}
+			return objs
+		}(),
+		"policy with no validations": func() []runtime.Object {
+			objs := policy(admissionv1.Fail, admissionv1.Deny)
+			objs[0].(*admissionv1.ValidatingAdmissionPolicy).Spec.Validations = nil
+			return objs
+		}(),
+	} {
+		e := newEnv(t, append(objs, pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+		e.reconcile(t)
+		r := e.get(t, "r1")
+		if r.Status.Phase != Refused || !strings.Contains(r.Status.Message, "admission policy") || len(e.jobs(t)) != 0 {
+			t.Errorf("%s: phase %q, message %q, %d Jobs; want Refused, no Job", name, r.Status.Phase, r.Status.Message, len(e.jobs(t)))
+		}
+	}
+}
+
+func TestLiveRequestEvent(t *testing.T) {
+	breakGlass := func(r *Request) {
+		r.Spec.Approval = &Approval{By: "alice", BreakGlass: true, PodUID: "u1"}
+		r.Status.PodUID = "u1"
+	}
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true), pod("web-1", "n1", "u2", true), pod("web-2", "n1", "u3", false)),
+		req("glass", "web-0", "ping", breakGlass), req("plain", "web-1", "ping", approvedBy("bob", "u2")), req("refused", "web-2", "ping"))
+	e.reconcile(t)
+	e.finishJob(t, "glass", "node n1, 46 processes", true)
+	e.finishJob(t, "plain", "node n1, 46 processes", true)
+	e.reconcile(t)
+
+	events := map[string]map[string]any{}
+	for line := range strings.Lines(e.logs.String()) {
+		var m map[string]any
+		if json.Unmarshal([]byte(line), &m) == nil && m["msg"] == "live request" {
+			if _, dup := events[m["request"].(string)]; dup {
+				t.Errorf("two events for %s", m["request"])
+			}
+			events[m["request"].(string)] = m
+		}
+	}
+	want := map[string]map[string]any{
+		"glass":   {"level": "ERROR", "requester": "alice", "approver": "alice", "breakGlass": true, "podUID": "u1", "kind": "ping", "result": Done},
+		"plain":   {"level": "INFO", "requester": "alice", "approver": "bob", "breakGlass": false, "podUID": "u2", "kind": "ping", "result": Done},
+		"refused": {"level": "INFO", "requester": "alice", "kind": "ping", "result": Refused},
+	}
+	for name, fields := range want {
+		for k, v := range fields {
+			if got := events[name][k]; got != v {
+				t.Errorf("event of %s: %s = %v, want %v. Log:\n%s", name, k, got, v, e.logs.String())
+			}
+		}
+	}
+	evs, _ := e.kube.CoreV1().Events("shop").List(t.Context(), metav1.ListOptions{})
+	if len(evs.Items) != 1 || evs.Items[0].InvolvedObject.Name != "web-0" || evs.Items[0].Type != corev1.EventTypeWarning {
+		t.Errorf("pod Events: %+v; want one Warning on web-0 for the break-glass request", evs.Items)
+	}
+}
+
+func TestParseAutoApprove(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		set   bool
+		want  []string
+		fail  bool
+	}{
+		{"", false, []string{"ping", "stats"}, false},
+		{"", true, nil, false}, // live.autoApprove: [] turns auto-approval off
+		{"ping", true, []string{"ping"}, false},
+		{"ping, stats", true, []string{"ping", "stats"}, false},
+		{"pings", true, nil, true},
+		{"stacks", true, nil, true}, // a kind with capabilities always needs an approval
+	} {
+		got, err := ParseAutoApprove(tt.value, tt.set)
+		if (err != nil) != tt.fail || !slices.Equal(got, tt.want) {
+			t.Errorf("ParseAutoApprove(%q, %t) = %v, %v; want %v, error %t", tt.value, tt.set, got, err, tt.want, tt.fail)
+		}
+	}
+}
+
+// TestControllerLongMessage: a Job message can have 4096 bytes, and the schema allows 1000
+// characters. The controller cuts it, and removes control characters.
+func TestControllerLongMessage(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+	e.reconcile(t)
+	e.finishJob(t, "r1", "\x1b[2Jnode n1\r\n"+strings.Repeat("é", 3000), false)
+	e.reconcile(t)
+	r := e.get(t, "r1")
+	if n := len([]rune(r.Status.Message)); r.Status.Phase != Failed || n > 1000 || strings.ContainsAny(r.Status.Message, "\x1b\r") {
+		t.Errorf("phase %q, message of %d runes %q...; want Failed, at most 1000 runes, no control characters",
+			r.Status.Phase, n, r.Status.Message[:min(40, len(r.Status.Message))])
+	}
+}
+
+// TestBreakGlassEventAtStart: the pod Event comes when the Job starts, and a failed
+// create is tried again.
+func TestBreakGlassEventAtStart(t *testing.T) {
+	glass := func(r *Request) {
+		r.Spec.Approval = &Approval{By: "alice", BreakGlass: true, PodUID: "u1"}
+		r.Status.PodUID = "u1"
+	}
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping", glass))
+	failed := false
+	e.kube.PrependReactor("create", "events", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !failed {
+			failed = true
+			return true, nil, errors.New("API server busy")
+		}
+		return false, nil, nil
+	})
+	if _, err := e.c.Reconcile(t.Context()); err == nil {
+		t.Error("Reconcile hid the failed Event")
+	}
+	e.reconcile(t)
+	evs, _ := e.kube.CoreV1().Events("shop").List(t.Context(), metav1.ListOptions{})
+	if len(evs.Items) != 1 || e.get(t, "r1").Status.Phase != Running {
+		t.Errorf("%d pod Events, phase %q; want 1 Event while the Job runs", len(evs.Items), e.get(t, "r1").Status.Phase)
+	}
+}
+
+// TestControllerWakesForPod: no watch sees a pod start, so a request that waits for its
+// pod must wake soon.
+func TestControllerWakesForPod(t *testing.T) {
+	p := pod("web-0", "n1", "u1", true)
+	p.Status.Phase = corev1.PodPending
+	e := newEnv(t, withPolicy(p), req("r1", "web-0", "ping"))
+	if next := e.reconcile(t); next != 10*time.Second {
+		t.Errorf("next wake in %v, want 10s", next)
+	}
+	wantPhase(t, e.get(t, "r1"), Pending, "waiting for the pod to run")
+}
+
+func TestPing(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"1", "2", "30", "self", "sys", "acpi"} {
+		os.Mkdir(filepath.Join(dir, d), 0o755)
+	}
+	os.WriteFile(filepath.Join(dir, "4"), nil, 0o644) // a file, not a process
+	if got, err := Ping("n1", dir); err != nil || got != "node n1, 3 processes" {
+		t.Errorf("Ping: %q, %v; want \"node n1, 3 processes\"", got, err)
+	}
+}
