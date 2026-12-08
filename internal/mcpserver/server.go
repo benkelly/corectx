@@ -74,7 +74,7 @@ func New(store Store, cache string) *mcp.Server {
 
 type listArgs struct {
 	Namespace string `json:"namespace,omitempty" jsonschema:"only crashes from this Kubernetes namespace"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"maximum number of crashes, default 20"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"maximum number of crashes, default 20, at most 100"`
 }
 
 type idArgs struct {
@@ -127,6 +127,7 @@ func (h *handlers) entries(ctx context.Context, namespace string, limit int) ([]
 	if limit <= 0 {
 		limit = 20
 	}
+	limit = min(limit, 100) // limit comes from a model
 	ids, err := h.store.IDs(ctx)
 	if err != nil {
 		return nil, err
@@ -135,7 +136,9 @@ func (h *handlers) entries(ctx context.Context, namespace string, limit int) ([]
 	slices.Sort(ids)
 	slices.Reverse(ids)
 	var es []entry
-	for chunk := range slices.Chunk(ids, 8) {
+	for len(ids) > 0 && len(es) < limit {
+		chunk := ids[:min(len(ids), 8, limit-len(es))]
+		ids = ids[len(chunk):]
 		got := make([]entry, len(chunk))
 		var wg sync.WaitGroup
 		for i, id := range chunk {
@@ -143,9 +146,6 @@ func (h *handlers) entries(ctx context.Context, namespace string, limit int) ([]
 		}
 		wg.Wait()
 		for _, e := range got {
-			if len(es) == limit {
-				return es, nil
-			}
 			if namespace == "" || e.namespace == namespace {
 				es = append(es, e)
 			}
@@ -178,10 +178,11 @@ func (h *handlers) entry(ctx context.Context, id string) entry {
 	return e
 }
 
-// clean replaces control characters with spaces, and cuts s to at most n runes.
+// clean replaces control and format characters, such as a right-to-left override, with
+// spaces, and cuts s to at most n runes.
 func clean(s string, n int) string {
 	r := []rune(strings.Map(func(c rune) rune {
-		if unicode.IsControl(c) {
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
 			return ' '
 		}
 		return c
