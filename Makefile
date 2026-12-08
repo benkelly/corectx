@@ -18,6 +18,8 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	go vet ./...
 	shellcheck scripts/demo scripts/e2e
 	helm lint deploy/helm/corectx --set s3.endpoint=lint.example:9000
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set mcp.existingSecret=mcp-token | grep -A3 'name: CORECTX_MCP_TOKEN' | grep -q 'name: mcp-token'
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q CORECTX_MCP_TOKEN
 	terraform fmt -check -recursive deploy/terraform
 	terraform -chdir=deploy/terraform init -backend=false -input=false >/dev/null
 	terraform -chdir=deploy/terraform validate
