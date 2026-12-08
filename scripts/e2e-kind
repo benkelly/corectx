@@ -349,12 +349,17 @@ expect allow "dlv attach, Go (stacks)" probe cap-dlv "$pt" \
 # shellcheck disable=SC2016
 expect deny "perf without PERFMON" probe cap-noperf "$pt" \
 	'P=$(pid spin); perf record -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2'
-# perf finds the symbols in a copy of the executable, as L4 copies a sysroot.
+# The safe copy of the mapped files: openat2 inside /proc/<pid>/root, regular files only,
+# and the device and inode of /proc/<pid>/maps. On overlayfs, nothing may be skipped.
+# shellcheck disable=SC2016
+expect allow "the copy of the mapped files of spin skips nothing (stacks)" probe cap-copy "$pt" \
+	'P=$(pid spin); corectx inspect copy $P /tmp/sys >/tmp/out && grep "^copied .*libc" /tmp/out && ! grep "^skipped" /tmp/out'
+# perf names the functions with that copy as its symbol folder.
 # shellcheck disable=SC2016
 expect allow "perf, C (profile)" probe cap-perf '[DAC_READ_SEARCH, SYS_PTRACE, PERFMON]' \
 	'P=$(pid spin); perf record -q -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2 >/dev/null 2>&1 &&
-mkdir -p /tmp/sym/usr/local/bin && cp /proc/$P/exe /tmp/sym/usr/local/bin/spin &&
-echo "$(perf script -i /tmp/p.data --symfs /tmp/sym 2>/dev/null | grep -c hot_inner) samples in hot_inner" | grep -v "^0 "'
+corectx inspect copy $P /tmp/sys >/dev/null &&
+echo "$(perf script -i /tmp/p.data --symfs /tmp/sys 2>/dev/null | grep -c hot_inner) samples in hot_inner" | grep -v "^0 "'
 # A process can read /proc/<pid>/environ of a process with the same uid and no more
 # capabilities. So uid 0 with no capabilities reads a root target with drop: [ALL].
 # shellcheck disable=SC2016
