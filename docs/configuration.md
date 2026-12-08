@@ -26,7 +26,13 @@ from chart values. The Terraform module sets the chart values.
 | `mcp.port` | `8080` | MCP server port |
 | `mcp.cacheSizeLimit` | `2Gi` | size limit of the crash download cache |
 | `mcp.resources` | `{}` | MCP server resources |
-| `live.enabled` | `false` | install the `InspectRequest` resource, its admission policy, and the roles `corectx-requester` and `corectx-approver`. Preview: the controller follows in a later release |
+| `live.enabled` | `false` | install the `InspectRequest` resource, its admission policy, the roles `corectx-requester` and `corectx-approver`, and the controller. Preview: this version runs only the kind `ping` |
+| `live.autoApprove` | `[ping, stats]` | kinds that run with no approval. A kind that needs capabilities always needs an approval |
+| `live.requestTTL` | `15m` | a request expires this long after its creation |
+| `live.keepRequests` | `24h` | the controller deletes a finished request after this time |
+| `live.maxJobsPerNode` | `2` | running inspection Jobs on one node |
+| `live.maxJobsPerCluster` | `10` | running inspection Jobs in the cluster |
+| `live.controller.resources` | `{}` | controller resources |
 | `extraEnv` | `[]` | more environment variables for both containers |
 
 Leave `agent.kernelDir` empty on normal nodes. Set it only when the kernel sees the node
@@ -52,6 +58,17 @@ agent can use.
 kubectl -n shop create rolebinding corectx-requesters --clusterrole corectx-requester --group dev-team
 kubectl -n shop create rolebinding corectx-approvers --clusterrole corectx-approver --group sre-team
 ```
+
+A pod opts in with the annotation `corectx.dev/inspect: "true"`. The controller refuses
+every other pod. It runs each inspection as a Job in the release namespace, with
+`hostPID`. So that namespace needs the Pod Security level `privileged`:
+
+```sh
+kubectl label namespace corectx pod-security.kubernetes.io/enforce=privileged
+```
+
+The controller starts no Job if the admission policy or its binding is missing, or if the
+binding does not deny. The request then gets `Refused`, with the reason.
 
 If you set `live.enabled` to `false`, or uninstall the chart, Helm deletes the resource
 type. Kubernetes then deletes every `InspectRequest` object in the cluster. You lose the
@@ -118,6 +135,13 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_HOST_DIR` | agent | same as `CORECTX_DIR` | the same folder, as the kernel sees it |
 | `NODE_NAME` | agent | none | node name, added to each crash ID |
 | `CORECTX_MCP_ADDR` | mcp | `:8080` | listen address |
+| `POD_NAMESPACE` | controller | none (required) | namespace of the inspection Jobs. The chart sets it |
+| `CORECTX_LIVE_IMAGE` | controller | none (required) | image of the inspection Jobs. The chart sets the corectx image |
+| `CORECTX_LIVE_AUTO_APPROVE` | controller | `ping,stats` | `live.autoApprove` |
+| `CORECTX_LIVE_REQUEST_TTL` | controller | `15m` | `live.requestTTL` |
+| `CORECTX_LIVE_KEEP_REQUESTS` | controller | `24h` | `live.keepRequests` |
+| `CORECTX_LIVE_MAX_JOBS_PER_NODE` | controller | `2` | `live.maxJobsPerNode` |
+| `CORECTX_LIVE_MAX_JOBS_PER_CLUSTER` | controller | `10` | `live.maxJobsPerCluster` |
 | `CORECTX_MCP_TOKEN` | mcp | not set | bearer token for HTTP, 32 characters or more, with no spaces or newline at the ends. Not set means every request is accepted, with one warning at start. Set but empty, the server does not start. stdio mode ignores it. Since 0.6.0 |
 | `CORECTX_CACHE` | mcp | `$TMPDIR/corectx-cache` for HTTP, the user cache folder plus `corectx` for stdio | folder for downloaded crashes. Processes can share it |
 

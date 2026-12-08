@@ -99,3 +99,21 @@ The server has a token, and the request did not send the same one.
   exporter uses OTLP over HTTP, not gRPC.
 - The agent sends OTLP records in batches. It flushes them within a few seconds, and on
   shutdown.
+
+## An inspection request stays `Pending` or gets `Refused`
+
+Read the status of the request. The message gives the reason:
+
+```sh
+kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {.status.message}{"\n"}'
+```
+
+- `waiting for approval`: a person with the role `corectx-approver` must approve it.
+- `waiting: limit of ...`: other inspection Jobs run. The request starts when one ends, or
+  it expires after `live.requestTTL`.
+- `pod is not opted in`: the pod needs the annotation `corectx.dev/inspect: "true"`.
+- `the admission policy ... is missing`, or `does not deny`: install the chart again with
+  `live.enabled`. The controller starts no Job without the policy.
+- No status at all: the controller does not run. Read its log with
+  `kubectl -n corectx logs deploy/corectx-controller`. If the Job pods do not start, the
+  release namespace needs the Pod Security level `privileged`.
