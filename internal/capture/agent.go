@@ -52,10 +52,15 @@ func S3FromEnv() (*minio.Client, string, error) {
 		return nil, "", errors.New("S3_ENDPOINT is not set")
 	}
 	c, err := minio.New(endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), ""),
+		Creds:  S3Credentials(),
 		Secure: os.Getenv("S3_SECURE") == "true",
 	})
 	return c, env("S3_BUCKET", "corectx"), err
+}
+
+// S3Credentials returns the credentials for S3.
+func S3Credentials() *credentials.Credentials {
+	return credentials.NewStaticV4(os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), "")
 }
 
 func AgentFromEnv() (*Agent, error) {

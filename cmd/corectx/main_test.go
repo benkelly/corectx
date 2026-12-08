@@ -1,0 +1,115 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var (
+	buildOnce sync.Once
+	binPath   string
+	buildErr  error
+)
+
+// corectxBinary builds the command once for the tests that run it as a process.
+func corectxBinary(t *testing.T) string {
+	buildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "corectx-test")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		binPath = filepath.Join(dir, "corectx")
+		out, err := exec.Command("go", "build", "-o", binPath, ".").CombinedOutput()
+		if err != nil {
+			buildErr = errors.New(string(out))
+		}
+	})
+	if buildErr != nil {
+		t.Fatalf("build: %v", buildErr)
+	}
+	return binPath
+}
+
+func TestMCPUsage(t *testing.T) {
+	var stderr bytes.Buffer
+	cmd := exec.Command(corectxBinary(t), "mcp", "--bogus")
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(stderr.String(), "usage") {
+		t.Errorf("corectx mcp --bogus: %v, stderr %q; want exit code 2 and the usage", err, stderr.String())
+	}
+}
+
+// TestStdioStdoutIsOnlyJSON runs the real process with JSON logs and a store that fails,
+// and checks that every line on stdout is a JSON-RPC message.
+func TestStdioStdoutIsOnlyJSON(t *testing.T) {
+	s3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>denied</Message></Error>`)
+	}))
+	defer s3.Close()
+
+	cmd := exec.Command(corectxBinary(t), "mcp", "--stdio")
+	cmd.Env = append(os.Environ(), "S3_ENDPOINT="+strings.TrimPrefix(s3.URL, "http://"),
+		"S3_ACCESS_KEY=k", "S3_SECRET_KEY=s", "CORECTX_LOG_FORMAT=json", "CORECTX_CACHE="+t.TempDir())
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+
+	for _, m := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_crashes","arguments":{}}}`,
+	} {
+		io.WriteString(stdin, m+"\n")
+	}
+
+	lines := make(chan string)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+	}()
+	gotReply := false
+	timeout := time.After(15 * time.Second)
+	for !gotReply {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.Fatalf("stdout closed before the reply to list_crashes. stderr:\n%s", stderr.String())
+			}
+			var msg struct {
+				JSONRPC string          `json:"jsonrpc"`
+				ID      json.RawMessage `json:"id"`
+			}
+			if err := json.Unmarshal([]byte(l), &msg); err != nil || msg.JSONRPC != "2.0" {
+				t.Fatalf("stdout line is not JSON-RPC: %q", l)
+			}
+			gotReply = string(msg.ID) == "2"
+		case <-timeout:
+			t.Fatalf("no reply to list_crashes in 15 s. stderr:\n%s", stderr.String())
+		}
+	}
+	stdin.Close()
+}

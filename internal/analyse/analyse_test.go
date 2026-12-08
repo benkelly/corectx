@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"flag"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -95,5 +97,21 @@ func TestParseNotes(t *testing.T) {
 
 	if sig, _ := parseNotes(b[:20], binary.LittleEndian); sig != 0 {
 		t.Errorf("truncated note: got signal %d, want 0", sig)
+	}
+}
+
+func TestFrameWithoutDebugger(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	cBinary := filepath.Join(t.TempDir(), "app")
+	os.WriteFile(cBinary, []byte("not a Go binary"), 0o755)
+	goBinary, err := os.Executable() // the test binary is a Go binary
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ binary, tool string }{{cBinary, "gdb"}, {goBinary, "dlv"}} {
+		_, err := FrameVars(t.Context(), "core", tc.binary, "", "1", 0, "args")
+		if err == nil || !strings.Contains(err.Error(), tc.tool) || !strings.Contains(err.Error(), "install") {
+			t.Errorf("%s: error %v, want a message that names %s and says to install it", tc.tool, err, tc.tool)
+		}
 	}
 }

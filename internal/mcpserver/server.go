@@ -31,6 +31,9 @@ const (
 )
 
 // <unix time>-<pid>, then an optional node name (a DNS name).
+// Version is the release version that the server reports. The build sets it.
+var Version = "dev"
+
 var crashID = regexp.MustCompile(`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`)
 
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
