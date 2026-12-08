@@ -112,6 +112,13 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
 - `waiting: limit of ...`: other inspection Jobs run. The request starts when one ends, or
   it expires after `live.requestTTL`.
 - `pod is not opted in`: the pod needs the annotation `corectx.dev/inspect: "true"`.
+- `live.maxPause ... is more than half the liveness budget`: a stop of that length could
+  fail the liveness probe, and the kubelet would restart the container. Lower
+  `live.maxPause`, or ask the owner of the workload for a longer liveness budget.
+- `the pod had a stopping inspection less than 60s ago`: wait for the time in the
+  message. Each pod has a cooldown of 60 s after a stack or core snapshot.
+- `waiting: one stopping inspection on each node at a time`: another stack or core
+  snapshot runs on the node. The request starts when it ends.
 - `the admission policy ...` is missing, has no validations, does not deny, or has
   `matchResources`: install the chart again with `live.enabled`. The controller starts no
   Job without the policy.

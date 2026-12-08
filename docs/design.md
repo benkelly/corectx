@@ -1245,6 +1245,21 @@ L2 is three PRs:
 | L2-2 | the pause rules of the controller: the liveness budget, the cooldown, one stopping request for each node | 7, 8, 9 |
 | L2-3 | the snapshot Job and the tool: gdb and dlv, the time limit, the PID check, the card, `get_thread` | 1 to 6, 10 to 13 |
 
+L2-2 decided these points:
+
+- The stopping kinds are `stacks` and `core`. The rules apply to them only, after the
+  choice of the container, because the liveness probe belongs to that container.
+- The liveness budget uses the defaults of Kubernetes for a field that is not set:
+  `failureThreshold` 3, `periodSeconds` 10, `timeoutSeconds` 1.
+- A request over the budget, or in the cooldown, gets `Refused` with the numbers. A
+  request that waits for another stopping Job on its node stays `Pending`, like the other
+  Job limits.
+- The cooldown counts stopping requests that ran: `Done` and `Failed`, not `Refused`.
+- A Job of a stopping kind has the label `corectx.dev/stops: "true"`, so the controller
+  can count them on each node.
+- The tests let the controller run `stacks` for themselves. L2-3 adds the Job, and the
+  kind becomes available then.
+
 L2-1 decided these points:
 
 - `ParseMaps` returns each file of `/proc/<pid>/maps` once. A path can hold spaces, so it

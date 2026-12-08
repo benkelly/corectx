@@ -32,6 +32,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.keepRequests` | `24h` | the controller deletes a finished request after this time |
 | `live.maxJobsPerNode` | `2` | running inspection Jobs on one node |
 | `live.maxJobsPerCluster` | `10` | running inspection Jobs in the cluster |
+| `live.maxPause` | `5s` | the time limit of a kind that stops the process. The controller refuses such a request when this is more than half the liveness budget of the container |
 | `live.namespaces` | `[]` | namespaces where the MCP server can create requests, with one RoleBinding each. Empty means every namespace |
 | `live.maxOpenRequests` | `20` | the MCP server refuses a new request when this many are open in the namespace |
 | `live.controller.resources` | `{}` | controller resources |
@@ -154,6 +155,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_KEEP_REQUESTS` | controller | `24h` | `live.keepRequests` |
 | `CORECTX_LIVE_MAX_JOBS_PER_NODE` | controller | `2` | `live.maxJobsPerNode` |
 | `CORECTX_LIVE_MAX_JOBS_PER_CLUSTER` | controller | `10` | `live.maxJobsPerCluster` |
+| `CORECTX_LIVE_MAX_PAUSE` | controller | `5s` | `live.maxPause` |
 | `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `s3.existingSecret` |
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
