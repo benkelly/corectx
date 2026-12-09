@@ -43,6 +43,13 @@ func liveReq(name, ns, phase string) *unstructured.Unstructured {
 // server gives each new request the UID liveUID and the creation time of liveID.
 func liveEnv(t *testing.T, root string, l *Live, objs ...runtime.Object) (*mcp.ClientSession, *dynfake.FakeDynamicClient) {
 	t.Helper()
+	return liveEnvWith(t, dirStore(root), Options{Live: l}, objs...)
+}
+
+// liveEnvWith is liveEnv with a store and options.
+func liveEnvWith(t *testing.T, store Store, o Options, objs ...runtime.Object) (*mcp.ClientSession, *dynfake.FakeDynamicClient) {
+	t.Helper()
+	l := o.Live
 	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{live.Resource: "InspectRequestList"}, objs...)
 	dyn.PrependReactor("create", "inspectrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
@@ -55,7 +62,8 @@ func liveEnv(t *testing.T, root string, l *Live, objs ...runtime.Object) (*mcp.C
 		l = &Live{Requester: "alice", MaxOpen: 20, Wait: 2 * time.Second, Poll: 10 * time.Millisecond}
 	}
 	l.Dyn = dyn
-	return connect(t, NewWithLive(dirStore(root), t.TempDir(), l)), dyn
+	o.Live = l
+	return connect(t, NewServer(store, t.TempDir(), o)), dyn
 }
 
 func connect(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
