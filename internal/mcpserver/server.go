@@ -404,6 +404,8 @@ func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, 
 func (h *handlers) redactedVars(ctx context.Context, a frameArgs, what string) (string, error) {
 	out, err := h.vars(ctx, a, what)
 	if err != nil {
+		// A failed read is recorded too, with no text: its error can quote values.
+		h.events.Info("values read", "id", a.ID, "thread", a.Thread, "frame", a.Frame, "what", what, "error", true)
 		return "", errors.New(h.redactor.Redact(err.Error()))
 	}
 	return out, nil

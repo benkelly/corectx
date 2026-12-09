@@ -24,6 +24,7 @@ var (
 	sliceStrict = regexp.MustCompile(`(?s)^\[\]([^\s,]*) len: (\d+), cap: \d+, (?:\[.*\]|nil)$`)
 	mapStrict   = regexp.MustCompile(`(?s)^map\[[^\s]*\]\S* \[(.*)\]$`)
 	repeats     = regexp.MustCompile(`^ <repeats (\d+) times>`)
+	sliceSize   = regexp.MustCompile(`^\[\][^\s,]* <array, \d+ items>$`)
 	// Lines with no value that gdb and dlv print.
 	noValue = map[string]bool{"No arguments.": true, "No locals.": true, "No symbol table info available.": true,
 		"(no locals)": true, "(no args)": true}
@@ -51,7 +52,7 @@ func (r *Redactor) Strict(s string) string {
 			if name != "" && strings.HasPrefix(s[off+len(name):], " = ") {
 				vs := off + len(name) + 3
 				ve := lineValueEnd(s, vs)
-				b.WriteString(name + " = " + strictValue(s[vs:ve]))
+				b.WriteString(name + " = " + r.strictPair(name, s[vs:ve]))
 				end = ve - i
 				if ve < len(s) && s[ve] != '\n' {
 					end = strings.IndexByte(s[ve:], '\n') // the rest of the line, if any, is dropped
@@ -62,7 +63,7 @@ func (r *Redactor) Strict(s string) string {
 			} else if m := typedStruct.FindString(s[off:valueEnd(s, off)]); m != "" {
 				// dlv print: a value with no name, such as "main.Conn {" over several lines
 				ve := valueEnd(s, off)
-				b.WriteString(strictValue(s[off:ve]))
+				b.WriteString(r.strictValue(s[off:ve]))
 				end = ve - i
 			} else {
 				b.WriteString(notShown)
@@ -77,11 +78,31 @@ func (r *Redactor) Strict(s string) string {
 	return limit(strings.TrimSpace(b.String()))
 }
 
+// strictPair returns what strict mode shows of the value of one name. Under a secret
+// name, it shows no number or pointer, and of a string only its size, so strict mode
+// never shows a value that normal mode hides.
+func (r *Redactor) strictPair(name, v string) string {
+	out := r.strictValue(v)
+	if !r.names.MatchString(name) {
+		return out
+	}
+	if m := pointerThen.FindStringSubmatch(out); m != nil && strings.HasPrefix(m[2], "<string,") {
+		return m[2] // the size of the string, without its address
+	}
+	if strings.HasPrefix(out, "<") || strings.HasSuffix(out, "}") || sliceSize.MatchString(out) {
+		return out // a size, a marker, or a struct whose fields were checked one by one
+	}
+	return redacted
+}
+
 // strictValue returns what strict mode shows of one value.
-func strictValue(v string) string {
+func (r *Redactor) strictValue(v string) string {
 	v = strings.TrimSpace(v)
 	switch {
 	case keepValue.MatchString(v):
+		if cardNumber.MatchString(v) && luhn(v) {
+			return redacted // a kept number that looks like a card number
+		}
 		return v
 	case strings.HasPrefix(v, `"`) || strings.HasPrefix(v, `'`):
 		if n, ok := stringBytes(v); ok {
@@ -89,7 +110,7 @@ func strictValue(v string) string {
 		}
 	}
 	if m := pointerThen.FindStringSubmatch(v); m != nil {
-		return m[1] + " " + strictValue(m[2])
+		return m[1] + " " + r.strictValue(m[2])
 	}
 	if m := sliceStrict.FindStringSubmatch(v); m != nil {
 		return "[]" + m[1] + " <array, " + m[2] + " items>"
@@ -115,7 +136,7 @@ func strictValue(v string) string {
 				}
 				continue
 			}
-			fields = append(fields, e[:len(name)+sep]+strictValue(e[len(name)+sep:]))
+			fields = append(fields, e[:len(name)+sep]+r.strictPair(name, e[len(name)+sep:]))
 		}
 		if len(fields) == 0 {
 			return fmt.Sprintf("<array, %d items>", len(els))

@@ -281,7 +281,11 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 	if err != nil {
 		log.Fatal(err)
 	}
-	o := mcpserver.Options{Redact: red, Strict: os.Getenv("CORECTX_REDACT_STRICT") == "true"}
+	strict, set := os.LookupEnv("CORECTX_REDACT_STRICT")
+	if set && strict != "" && strict != "true" && strict != "false" {
+		log.Fatalf("CORECTX_REDACT_STRICT is %q; it must be true, false, or empty", strict)
+	}
+	o := mcpserver.Options{Redact: red, Strict: strict == "true"}
 	if !liveEnabled(stdio) {
 		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
 			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")
