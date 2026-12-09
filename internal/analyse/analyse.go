@@ -118,16 +118,7 @@ func debug(ctx context.Context, goRuntime bool, core, binary, sysroot string, cm
 		cmd = exec.CommandContext(ctx, "dlv", "core", binary, core, "--allow-non-terminal-interactive=true")
 		cmd.Stdin = strings.NewReader(strings.Join(cmds, "\n") + "\nexit\n")
 	} else {
-		// auto-load off: never run scripts or libthread_db from the crashed program's files.
-		args := []string{"-batch", "-nx", "-iex", "set auto-load off"}
-		if sysroot != "" {
-			args = append(args, "-iex", "set sysroot "+sysroot, "-iex", "set solib-search-path "+libDirs(sysroot))
-		}
-		args = append(args, "-ex", "set pagination off", "-ex", "set width 0")
-		for _, c := range cmds {
-			args = append(args, "-ex", c)
-		}
-		cmd = exec.CommandContext(ctx, "gdb", append(args, binary, core)...)
+		cmd = exec.CommandContext(ctx, "gdb", gdbArgs(core, binary, sysroot, cmds...)...)
 	}
 	// dlv replaces the first match of its working directory in every source path with ".".
 	cmd.Dir = filepath.Dir(core)
@@ -151,4 +142,20 @@ func libDirs(sysroot string) string {
 		return nil
 	})
 	return strings.Join(dirs, ":")
+}
+
+// gdbArgs returns the arguments of a gdb run on a core.
+// auto-load off: never run scripts or libthread_db from the crashed program's files.
+// frame-arguments none, before the core loads: no frame line holds a value. info args
+// still shows them, and the MCP server redacts that.
+func gdbArgs(core, binary, sysroot string, cmds ...string) []string {
+	args := []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none"}
+	if sysroot != "" {
+		args = append(args, "-iex", "set sysroot "+sysroot, "-iex", "set solib-search-path "+libDirs(sysroot))
+	}
+	args = append(args, "-ex", "set pagination off", "-ex", "set width 0")
+	for _, c := range cmds {
+		args = append(args, "-ex", c)
+	}
+	return append(args, binary, core)
 }

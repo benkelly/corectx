@@ -317,10 +317,9 @@ command `/mcp__corectx__<name>` and a resource as an `@` mention.
 Prompt arguments and resource URIs get the same checks as tool inputs. Each tool has a
 title and the hints read-only, idempotent, and closed world.
 
-Redaction in M3 has two rules. A variable with `pass`, `secret`, `token`, `key`, `auth`,
-`cookie`, `credential`, or `session` in its name shows `<redacted>`. Any run of 32 or
-more token characters shows `<redacted>`. Lines stop at 200 characters and output stops
-at 100 lines. M4 replaces this with configurable redaction.
+Redaction in M3 had two rules: secret names at the start of a line, and runs of 32 or
+more token characters. Lines stop at 200 characters and output stops at 100 lines. M4 R1
+replaces the rules with the ones in "R1: redaction" below.
 
 ### 6. Live mode (later)
 
@@ -1621,6 +1620,35 @@ flowchart LR
 
 Redaction by shape cannot be complete. A secret with no known name and no known shape
 passes. The docs say so, and R2 gives a mode for the cases where that is not good enough.
+
+R1 decided these points:
+
+- The name rule is a scanner, not a regular expression, because it must know where a
+  value ends: at a comma, a closing bracket, or a new line at its own depth, outside
+  strings and char literals. So a struct value over several lines goes as a whole, and a
+  comma or a brace inside a secret string does not cut it short.
+- A name counts at the start of the text, or after a space, a new line, `{`, `(`, `[`,
+  or `,`. The separators are ` = ` (gdb), and `: ` (dlv fields and map keys).
+- The shape rules run after the name rule, on the whole text, also inside strings.
+- Operator names add to the built-in secret words. Operator patterns run last.
+- `get_locals` on a real core of `testdata/secrets`, through gdb 16 and the MCP server,
+  showed `password = <redacted>`, `"postgres://bob:<redacted>@db:5432/app"`, and
+  `"Authorization: <redacted>"`, and kept `user = … "bob"` and `port = 5432`.
+- From the review of R1: dlv prints a slice as `[]uint8 len: 7, cap: 7, [104,…]`, so a
+  value that starts with that head goes as a whole. A URL password may have no user
+  (`redis://:pw@host`), and runs to the last `@` before the host. `\"name\":\"value\"`
+  in a string (a JSON body) and `NAME='value'` or `NAME=\"value\"` are redacted, also for
+  operator names. `pwd` is a built-in name. An operator pattern that matches the empty
+  text stops the server.
+- Known limits, on purpose:
+  - `NAME=value` without quotes ends at a space, so `DB_PASSWORD=two words` keeps
+    `words`.
+  - The form `password=0xaaaa "hunter2"` of a gdb frame line keeps the string. No frame
+    line holds values, because of `frame-arguments none`.
+  - A name and a value in two fields, such as `name = "Authorization", value = "Basic …"`,
+    pass. That is a secret with no known name and no known shape.
+  - A path of 32 or more token characters is redacted, because `/` is a token character
+    (the M3 rule). B1 looks at that, because it hides useful text.
 
 ### R2: strict mode and a record of reads
 

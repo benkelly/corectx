@@ -67,5 +67,13 @@ live:
   controller:
     resources: {}
 
+redaction:
+  # More secret names for the values that get_frame and get_locals return, for example
+  # [pin, ssn]. A name matches any variable, field, or key that contains it, in any case.
+  names: []
+  # More regular expressions (Go RE2 syntax). Each match shows <redacted>. 100 entries
+  # at most, of 500 characters at most. The built-in rules always stay.
+  patterns: []
+
 # Extra environment variables for both containers, for example OTEL_RESOURCE_ATTRIBUTES.
 extraEnv: []

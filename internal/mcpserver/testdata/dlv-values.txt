@@ -1,0 +1,16 @@
+c = (*main.Conn)(0x634db2ddada0)
+apiKey = "AKIAIOSFODNN7EXAMPLE"
+header = "Authorization: Bearer abc123def456"
+jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
+p = *int nil
+main.Conn {
+	Cred: main.Login {
+		User: "bob",
+		Password: "hunter2",
+		Port: 5432,
+		SecretKey: []uint8 len: 7, cap: 7, [104,117,110,116,101,114,50],
+		Tokens: []string len: 2, cap: 2, [
+			"abc123def456",
+			"hunter2",
+		],},
+	DSN: "postgres://bob:s3cr3t@db:5432/app",}

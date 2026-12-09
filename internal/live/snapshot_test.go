@@ -57,7 +57,7 @@ func TestSnapshotStacksC(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Join(d.args, " ")
-	for _, want := range []string{"-batch", "-nx", "set auto-load off", "set sysroot /tmp/sysroot", "thread apply all bt 64", "-p 7"} {
+	for _, want := range []string{"-batch", "-nx", "set auto-load off", "-iex set print frame-arguments none", "set sysroot /tmp/sysroot", "thread apply all bt 64", "-p 7"} {
 		if d.name != "gdb" || !strings.Contains(args, want) {
 			t.Errorf("gdb %s: want %q", args, want)
 		}
