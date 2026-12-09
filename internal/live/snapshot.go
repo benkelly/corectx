@@ -20,6 +20,9 @@ import (
 	"github.com/benkelly/corectx/internal/analyse"
 )
 
+// maxThreads is the number of threads that a snapshot keeps.
+const maxThreads = 10000
+
 // ErrTimeLimit is the error of a debugger that RunDebugger stopped at live.maxPause.
 var ErrTimeLimit = errors.New("time limit")
 
@@ -115,6 +118,9 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	if len(threads) == 0 {
 		return nil, "", fmt.Errorf("%s returned no stacks: %s", name, CleanName(out[:min(len(out), 300)]))
 	}
+	total := len(threads)
+	// About 540 bytes for each goroutine in make e2e-live, so crash.json stays near 5 MB.
+	threads = threads[:min(total, maxThreads)]
 	maps, _ := fs.ReadFile(proc, fmt.Sprintf("%d/maps", pid))
 	for i := range threads {
 		t := &threads[i]
@@ -138,6 +144,9 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 		c.Pod = m.Namespace + "/" + m.Pod
 	}
 	notes := []string{"WHY      " + reason}
+	if total > maxThreads {
+		notes = append(notes, fmt.Sprintf("LIMIT    the card and crash.json show the first %d of %d threads", maxThreads, total))
+	}
 	if note != "" {
 		label := "STATE    "
 		if strings.Contains(note, "resumed") {
