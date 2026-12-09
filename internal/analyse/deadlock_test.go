@@ -72,3 +72,46 @@ func TestSnapshotWaits(t *testing.T) {
 		t.Errorf("a snapshot card makes no deadlock claim:\n%s", card)
 	}
 }
+
+func TestDeadlockWakerWithoutOwnCode(t *testing.T) {
+	for _, state := range []string{"", "IO wait", "sleep", "select", "syscall"} {
+		c := loadGo(t, "dlv-deadlock")
+		c.Threads = append(c.Threads, Thread{ID: "99", State: state, Frames: []Frame{
+			{Func: "runtime.gopark"}, {Func: "net/http.(*Server).ListenAndServe"}, {Func: "runtime.goexit"}}})
+		if got := c.Where(); got != noCrashing {
+			t.Errorf("a listener in %q: Where() = %q, want %q", state, got, noCrashing)
+		}
+	}
+	c := loadGo(t, "dlv-shutdown")
+	if got := c.Where(); got != noCrashing {
+		t.Errorf("shutdown server: Where() = %q, want %q", got, noCrashing)
+	}
+	if card := c.Card(); strings.Contains(card, "deadlock") || strings.Contains(card, "WAITS") {
+		t.Errorf("a server with a listener goroutine is not a deadlock:\n%s", card)
+	}
+}
+
+func TestDeadlockRuntimeIdle(t *testing.T) {
+	c := loadGo(t, "dlv-deadlock")
+	for _, state := range []string{"GC worker (idle)", "GC worker (active)", "finalizer wait", "cleanup wait"} {
+		c.Threads = append(c.Threads, Thread{ID: "99", State: state, Frames: []Frame{{Func: "runtime.gopark"}, {Func: "runtime.goexit"}}})
+	}
+	c.Threads = append(c.Threads, Thread{ID: "17", Frames: []Frame{{Func: "runtime.goexit"}}}) // a dead goroutine of an extra M
+	want := "possible deadlock: all 54 goroutines with application code wait"
+	if got := c.Where(); got != want {
+		t.Errorf("Where() = %q, want %q", got, want)
+	}
+}
+
+func TestParseDLVWaitSince(t *testing.T) {
+	c := loadGo(t, "dlv-shutdown")
+	states := map[string]string{}
+	for _, th := range c.Threads {
+		states[th.ID] = th.State
+	}
+	for id, want := range map[string]string{"1": "chan receive", "21": "chan receive", "23": "IO wait", "24": "GC worker (idle)", "17": ""} {
+		if states[id] != want {
+			t.Errorf("goroutine %s: state %q, want %q", id, states[id], want)
+		}
+	}
+}
