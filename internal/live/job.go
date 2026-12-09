@@ -138,10 +138,11 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 							ReadOnlyRootFilesystem:   &yes,
 							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: capabilities(r.Spec)},
 						},
-						Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
-							corev1.ResourceMemory: resource.MustParse("256Mi")}},
+						Resources:                jobResources(r.Spec),
+						VolumeMounts:             jobMounts(r.Spec),
 						TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 					}},
+					Volumes: jobVolumes(r.Spec),
 				},
 			},
 		},
@@ -178,6 +179,11 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 			corev1.EnvVar{Name: "CORECTX_LIVE_SECONDS", Value: strconv.Itoa(seconds)},
 			corev1.EnvVar{Name: "CORECTX_LIVE_FULL", Value: strconv.FormatBool(r.Spec.Full)})
 	}
+	if stops(r.Spec.Kind) {
+		env = append(env,
+			corev1.EnvVar{Name: "CORECTX_LIVE_MAX_PAUSE", Value: c.MaxPause.String()},
+			corev1.EnvVar{Name: "HOME", Value: "/tmp"}) // dlv writes its configuration under $HOME
+	}
 	if c.S3.Endpoint == "" {
 		return env
 	}
@@ -191,4 +197,37 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		corev1.EnvVar{Name: "S3_SECURE", Value: c.S3.Secure},
 		corev1.EnvVar{Name: "S3_ACCESS_KEY", ValueFrom: key("access-key")},
 		corev1.EnvVar{Name: "S3_SECRET_KEY", ValueFrom: key("secret-key")})
+}
+
+// scratch is the size of /tmp for a kind that copies the mapped files: the limits of
+// DefaultLimits, and room for the debugger.
+var scratch = resource.MustParse("3Gi")
+
+// jobResources sets small requests and the real limits. With limits only, the requests
+// equal them, and the kubelet of a full node, where a person wants a snapshot most,
+// rejects the Job.
+func jobResources(s Spec) corev1.ResourceRequirements {
+	small := corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")}
+	if !stops(s.Kind) {
+		return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")}}
+	}
+	small[corev1.ResourceEphemeralStorage] = resource.MustParse("100Mi")
+	return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{
+		corev1.ResourceMemory:           resource.MustParse("1Gi"),
+		corev1.ResourceEphemeralStorage: scratch,
+	}}
+}
+
+func jobMounts(s Spec) []corev1.VolumeMount {
+	if !stops(s.Kind) {
+		return nil
+	}
+	return []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}}
+}
+
+func jobVolumes(s Spec) []corev1.Volume {
+	if !stops(s.Kind) {
+		return nil
+	}
+	return []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &scratch}}}}
 }

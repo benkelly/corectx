@@ -82,3 +82,11 @@ func parseDLV(out string) []Thread {
 	}
 	return threads
 }
+
+// ParseStacks reads the stacks that gdb ("c") or dlv ("go") printed.
+func ParseStacks(runtime, out string) []Thread {
+	if runtime == "go" {
+		return parseDLV(out)
+	}
+	return parseGDB(out)
+}

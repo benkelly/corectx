@@ -242,6 +242,15 @@ Without `full`, the request needs no approval and its Job has no capabilities. W
 person must approve the request first. The Job reads only the processes of the chosen
 container, and never their command lines or environments.
 
+### Take a stack snapshot
+
+Since 0.10.0, the tool `snapshot_stacks` reads the stacks of all threads or goroutines of
+one process, with gdb for C and dlv for Go. It stops the process for a short time, at
+most `live.maxPause` (5 s), so a person must always approve it. The card is like a crash
+card, with the pause time, and `get_thread` works on its live ID. The controller refuses
+a snapshot when the pause could fail the liveness probe, while the container starts, and
+within 60 s after another snapshot of the pod.
+
 ## Analyse one core file
 
 You need gdb 16 or later for C, C++, and Rust, or dlv for Go.

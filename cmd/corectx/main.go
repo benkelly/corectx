@@ -35,7 +35,8 @@ const usage = `usage:
   corectx controller                       live inspection controller (configuration from environment)
   corectx inspect ping                     inspection Job: print the node name and the process count
   corectx inspect stats                    inspection Job: sample one process of a container
-  corectx inspect copy <pid> <dir>         copy the files that a process maps, for a debugger`
+  corectx inspect copy <pid> <dir>         copy the files that a process maps, for a debugger
+  corectx inspect stacks                   inspection Job: the stacks of one process of a container`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -121,6 +122,13 @@ func main() {
 		for _, s := range skipped {
 			fmt.Printf("skipped %s: %s\n", live.CleanName(s.Path), live.CleanName(s.Reason))
 		}
+	case cmd == "inspect" && len(args) == 1 && args[0] == "stacks":
+		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
+			maxPause := envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second)
+			files, _, err := live.Snapshot(os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
+				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot"}, m)
+			return files, err
+		})
 	case cmd == "inspect" && len(args) == 1 && args[0] == "stats":
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			seconds, _ := strconv.Atoi(os.Getenv("CORECTX_LIVE_SECONDS"))

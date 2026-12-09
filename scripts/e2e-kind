@@ -285,6 +285,25 @@ stats_mcp() {
 	echo "$ans" | grep -qE 'CPU      avg ([5-9][0-9]|1[0-9][0-9])\.[0-9]%'
 }
 expect allow "process_stats over MCP returns the CPU of spin" stats_mcp
+# snapshot_stacks needs a person: bob approves, then get_live returns the card.
+snapshot_mcp() {
+	ans=$(mcp_call snapshot_stacks '{"namespace":"demo","pod":"spin","reason":"e2e"}')
+	name=$(echo "$ans" | grep -o 'Request stacks-[a-z0-9]*' | head -1 | cut -d' ' -f2)
+	id=$(echo "$ans" | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}' | head -1)
+	[ -n "$name" ] && [ -n "$id" ] || return 1
+	uid=$(k -n demo get inspectrequest "$name" -o jsonpath='{.status.podUID}')
+	as bob -n demo patch inspectrequest "$name" --type merge \
+		-p "{\"spec\":{\"approval\":{\"by\":\"bob\",\"podUID\":\"$uid\"}}}" >/dev/null || return 1
+	for _ in $(seq 30); do
+		card=$(mcp_call get_live "{\"id\":\"$id\",\"namespace\":\"demo\"}")
+		echo "$card" | grep -q "SNAPSHOT" && break
+		sleep 2
+	done
+	echo "$card" | grep -o 'SNAPSHOT stacks of [^\\]*' | head -1
+	echo "$card" | grep -o 'PAUSE [^\\]*' | head -1
+	echo "$card" | grep -q hot_inner
+}
+expect allow "snapshot_stacks over MCP, approved by bob, returns the stacks of spin" snapshot_mcp
 full_waits() { mcp_call process_stats '{"namespace":"demo","pod":"spin","seconds":1,"full":true}' | grep -q "waits for approval"; }
 expect allow "process_stats with full waits for approval" full_waits
 # shellcheck disable=SC2016
@@ -345,7 +364,7 @@ expect allow "gdb gcore, C (core)" probe cap-gcore "$pt" \
 	'P=$(pid spin); gdb -q -p $P -batch -ex "gcore /tmp/core" >/dev/null 2>&1; test -s /tmp/core && ls -l /tmp/core'
 # shellcheck disable=SC2016
 expect allow "dlv attach, Go (stacks)" probe cap-dlv "$pt" \
-	'P=$(pid serve); printf "goroutines\nquit -c\n" | dlv attach $P /proc/$P/exe --allow-non-terminal-interactive=true 2>&1 | grep -m1 Goroutine'
+	'P=$(pid serve); printf "goroutines\nexit\nn\n" | dlv attach $P /proc/$P/exe --allow-non-terminal-interactive=true 2>&1 | grep -m1 Goroutine'
 # shellcheck disable=SC2016
 expect deny "perf without PERFMON" probe cap-noperf "$pt" \
 	'P=$(pid spin); perf record -e cpu-clock -F 99 -g -p $P -o /tmp/p.data -- sleep 2'

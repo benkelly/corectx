@@ -312,6 +312,7 @@ command `/mcp__corectx__<name>` and a resource as an `@` mention.
 | prompt | `triage_crashes` | `namespace` (optional) | steps to group the recent crashes |
 | resource | `corectx://crashes` | none | the 20 newest crashes |
 | resource | `corectx://crash/{id}/card` | `id` | the crash card. `resources/list` names the 20 newest (M3.5 S3) |
+| tool | `snapshot_stacks` | `namespace`, `pod`, `container`, `process`, `reason` | the stacks of a running process, after a person approves (M5 L2) |
 
 Prompt arguments and resource URIs get the same checks as tool inputs. Each tool has a
 title and the hints read-only, idempotent, and closed world.
@@ -800,8 +801,10 @@ Docker's default seccomp profile and with none. Kubernetes uses the `RuntimeDefa
 profile of containerd, so L1a and L4 check the result in kind.
 
 The VM has no hardware performance counters, so the plan uses the software event
-`cpu-clock`. A plain `quit` in dlv offers to kill the process, so `quit -c` is a
-requirement. dlv also shortened the Go source paths, as in the M3 findings, because the
+`cpu-clock`. A plain `quit` in dlv offers to kill the process. L2-3a found that `quit -c`
+works only with an `--accept-multiclient` server: on `dlv attach`, it fails, and dlv then
+asks "Would you like to kill the process? [Y/n]" with yes as the default. So the Job sends
+`exit`, then `n`. dlv also shortened the Go source paths, as in the M3 findings, because the
 agent's working directory is `/src`. The live debugger runs in an empty working folder.
 
 ### The request
@@ -1212,7 +1215,7 @@ Docs: a quickstart section "Inspect a running service", and the README tool list
 
 `snapshot_stacks(namespace, pod, container, process)` reads the stacks of all threads.
 For C, the Job runs gdb with `thread apply all bt`, then detaches. For Go, it runs
-`dlv attach` with `goroutines -t 50`, then `quit -c`.
+`dlv attach` with `goroutines -t 50`, then `exit` and `n` (see L2-3a below).
 
 The card starts with `SNAPSHOT  stacks of <process> (<runtime>)`, then WHEN, POD, NODE,
 and IMAGE. The thread groups use the M1 merge and rank. No thread is crashing. The card
@@ -1244,6 +1247,50 @@ L2 is three PRs:
 | L2-1 | the safe copy of the mapped files, with `openat2` and the inode check | 14 |
 | L2-2 | the pause rules of the controller: the liveness budget, the cooldown, one stopping request for each node | 7, 8, 9 |
 | L2-3 | the snapshot Job and the tool: gdb and dlv, the time limit, the PID check, the card, `get_thread` | 1 to 6, 10 to 13 |
+
+L2-3 is two PRs: L2-3a has criteria 1 to 4, 10, and 12, and L2-3b has the robustness
+checks 5, 6, 11, and 13 with real targets in `make e2e-live`.
+
+L2-3a decided these points:
+
+- The card header is `SNAPSHOT stacks of <process> (<runtime>)`, then WHEN, POD, NODE,
+  `PAUSE <n> ms`, WHY, and one `SKIPPED` line for each file that the copy left out. It
+  shares the thread groups with the crash card, and has no WHERE line.
+- The pause time is the run time of the debugger, from start to exit. It includes the
+  start of gdb or dlv, so it is an upper bound of the time that the process stood still.
+- gdb gets `/proc/<pid>/exe` as the executable and the copy as the sysroot. dlv gets
+  `/proc/<pid>/exe`. The Job runs the debugger in an empty folder, in its own process
+  group, with `Pdeathsig: SIGKILL` from a locked OS thread, and kills the group at
+  `live.maxPause`.
+- dlv gets `exit`, then `n`: `quit -c` fails on `dlv attach`, and at the end of its input
+  dlv asks whether to kill the process, with yes as the default.
+- Every text of the debugger output that reaches the card or `crash.json` passes
+  through `CleanName`.
+- The Job of `stacks` and `core` gets an `emptyDir` at `/tmp` with a `sizeLimit` of 3 GiB,
+  an `ephemeral-storage` limit of 3 GiB, a memory limit of 1 GiB, and `HOME=/tmp`.
+- `make e2e-live` runs Go tests with the tag `live` in a privileged container from the
+  corectx image. They build a C and a Go target, attach the real debuggers, and check the
+  card, the full source paths, and that the target runs on. CI runs it.
+- In kind, `snapshot_stacks` of `spin`, approved by another user, paused the process for
+  482 ms, with the two capabilities of `stacks` under `RuntimeDefault`.
+- From the review of L2-3a: dlv is pinned in the `Dockerfile`, because the safety of a Go
+  target depends on its exit prompt. `TestLiveSnapshotGo` fails if the target does not
+  run after the snapshot, so the version goes up only with a green `make e2e-live`.
+- The start time from the choice of the process counts. The Job checks it at the start,
+  directly before the attach, and at the end. A PID can still change between the last
+  read and the attach. Only a pidfd closes that gap.
+- After a time limit, the error states the state of the target from `/proc`. A stopped
+  target is named, with `kill -CONT <pid>`. ptrace(2) calls the resume of a tracee whose
+  tracer dies buggy, so the text is a checked fact, not a promise.
+- gdb gets `thread apply all bt 64`, and dlv `goroutines -t 50`. Each function name and
+  path is cut to 300 characters.
+- The Jobs set small requests (64 MiB of memory, and 100 MiB of disk for `stacks`), and
+  keep the limits, so the kubelet of a full node admits them.
+- For L2-3b: the test for a killed Job (criterion 6) must fail without `Pdeathsig`. No
+  test in L2-3a covers that flag.
+- For L2-3b: a limit on the number of threads in `crash.json`. The time limit already
+  bounds the output, and a cap changes the merge of equal stacks on the card, so L2-3b
+  measures it with the target of 1,000 goroutines (criterion 11) first.
 
 L2-2 decided these points:
 

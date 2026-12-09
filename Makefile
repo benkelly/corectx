@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help build fmt lint test cover e2e e2e-kind demo demo-mcp demo-ask demo-down dev
+.PHONY: help build fmt lint test cover e2e e2e-kind e2e-live demo demo-mcp demo-ask demo-down dev
 
 help: ## Show the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,6 +31,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --show-only templates/mcp.yaml | grep -q CORECTX_LIVE_ENABLED
 	! grep -nE 'allowedTools mcp__corectx( |$$)|"mcp__corectx"' scripts/demo docs/quickstart.md
 	! grep -nE '^[[:space:]]*UID=' README.md docs/*.md
+	! grep -n '@latest' Dockerfile
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_PAUSE | grep -q '"5s"'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -c '^kind: RoleBinding$$')" = 2
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop}' --show-only templates/mcp.yaml | grep -q '^kind: ClusterRoleBinding$$'
@@ -51,6 +52,10 @@ cover: ## Write coverage.out and print the total coverage
 e2e: ## Crash the demo programs in Docker and print their cards
 	docker build -t corectx .
 	docker run --rm --ulimit core=-1 corectx /src/scripts/e2e
+
+e2e-live: ## Attach gdb and dlv to running processes, in a privileged container
+	docker build -t corectx .
+	docker run --rm --privileged corectx sh -c 'cd /src && go test -tags live -count=1 -v -run TestLiveSnapshot ./internal/live'
 
 e2e-kind: ## Check the InspectRequest schema, admission policy, and RBAC in a kind cluster
 	scripts/e2e-kind

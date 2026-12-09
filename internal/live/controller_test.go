@@ -16,6 +16,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -779,6 +780,41 @@ func TestSnapshotOnePerNode(t *testing.T) {
 	e.finishJob(t, "a", "done", true)
 	e.reconcile(t)
 	wantPhase(t, e.get(t, "b"), Running, "")
+}
+
+// TestSnapshotJobSpec: stacks runs without the test switch, keeps live.maxPause, and
+// has a folder with a size limit for the copy of the mapped files.
+func TestSnapshotJobSpec(t *testing.T) {
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", "stacks", approvedBy("bob", "u1")))
+	e.reconcile(t)
+	j := e.jobFor(t, "r1")
+	if j == nil {
+		t.Fatalf("no Job: %+v", e.get(t, "r1").Status)
+	}
+	ps := j.Spec.Template.Spec
+	ct := ps.Containers[0]
+	env := map[string]string{}
+	for _, v := range ct.Env {
+		env[v.Name] = v.Value
+	}
+	if env["CORECTX_LIVE_MAX_PAUSE"] != "5s" || env["HOME"] != "/tmp" {
+		t.Errorf("env %v; want CORECTX_LIVE_MAX_PAUSE 5s and HOME /tmp", env)
+	}
+	if len(ps.Volumes) != 1 || ps.Volumes[0].EmptyDir == nil || ps.Volumes[0].EmptyDir.SizeLimit == nil ||
+		len(ct.VolumeMounts) != 1 || ct.VolumeMounts[0].MountPath != "/tmp" {
+		t.Errorf("volumes %+v, mounts %+v; want an emptyDir with a sizeLimit at /tmp", ps.Volumes, ct.VolumeMounts)
+	}
+	if _, ok := ct.Resources.Limits[corev1.ResourceEphemeralStorage]; !ok {
+		t.Errorf("limits %v; want ephemeral-storage", ct.Resources.Limits)
+	}
+	// With only limits, the requests equal them, and a full node rejects the Job.
+	mem, disk := ct.Resources.Requests[corev1.ResourceMemory], ct.Resources.Requests[corev1.ResourceEphemeralStorage]
+	if mem.Cmp(resource.MustParse("128Mi")) > 0 || mem.IsZero() || disk.Cmp(resource.MustParse("256Mi")) > 0 || disk.IsZero() {
+		t.Errorf("requests %v; want small requests for memory and disk", ct.Resources.Requests)
+	}
+	if !slices.Equal(ct.Args, []string{"corectx", "inspect", "stacks"}) {
+		t.Errorf("args %v", ct.Args)
+	}
 }
 
 func TestPing(t *testing.T) {
