@@ -43,6 +43,8 @@ spec:
               value: /tmp/cache
             - name: CORECTX_MCP_ADDR
               value: {{ printf ":%v" .Values.mcp.port | quote }}
+            - name: CORECTX_MCP_MAX_RESULT
+              value: {{ int .Values.mcp.maxResult | quote }}
             - name: CORECTX_REDACT_NAMES
               value: {{ .Values.redaction.names | toJson | quote }}
             - name: CORECTX_REDACT_PATTERNS
