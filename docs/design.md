@@ -1273,6 +1273,17 @@ L2-3b decided these points, from `make e2e-live`:
 - A risk remains: a `SIGKILL` with no grace time, during the attach of dlv, can leave the
   target stopped, and no process is left to resume it. Then `kill -CONT <pid>` on the node
   resumes it. The troubleshooting page says so.
+- From the review of L2-3b: a stopping Job that failed with no termination message, or
+  with exit code 137, died before it could check the target. The request then says that
+  the process may be stopped, and names `kill -CONT`, so the agent can tell a person.
+  An idea for later: the node agent runs on each node, and could resume a target when it
+  sees that a stopping Job died.
+- `settle` sends no signal when the PID has another start time. The note says that the
+  PID may name another process.
+- If the owner of a process stops it during the snapshot, the Job resumes it, because it
+  ran before. That is rare, and the note says what happened.
+- The whole debugger output is parsed before the limit of 10,000 threads. The memory
+  limit of the Job, 1 GiB, bounds it.
 - A Go service with 1,000 goroutines and a 5 MB binary: the snapshot took about 1.3 s
   in all, under `live.maxPause`, and `crash.json` had 537 KB. A snapshot keeps the first
   10,000 threads, about 5 MB, and the card names the limit.
