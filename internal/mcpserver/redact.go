@@ -17,10 +17,22 @@ var (
 	longToken  = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
 )
 
-// redact masks values of variables with secret-like names and long token-like strings,
+// Redactor masks secret values in debugger output.
+type Redactor struct{}
+
+// NewRedactor builds a Redactor with the built-in rules, and the operator's names and
+// patterns, each a JSON array of strings.
+func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
+	return &Redactor{}, nil
+}
+
+var defaultRedactor, _ = NewRedactor("", "")
+
+func redact(s string) string { return defaultRedactor.Redact(s) }
+
+// Redact masks values of variables with secret-like names and long token-like strings,
 // then shortens long lines and long output.
-// NOTE: name and shape rules only. M4 replaces this with configurable redaction.
-func redact(s string) string {
+func (r *Redactor) Redact(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	extra := 0
 	if len(lines) > maxLines {

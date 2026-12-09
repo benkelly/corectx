@@ -1,0 +1,12 @@
+c = (*main.Conn)(0x704a874b8e90)
+apiKey = "AKIAIOSFODNN7EXAMPLE"
+header = "Authorization: Bearer abc123def456"
+jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
+p = *int nil
+mp = (*runtime.m)(0x88f74)
+needUnlock = false
+last = (*runtime.moduledata)(0x1538)
+fn = (unreadable empty OP stack)
+main.Conn {
+	Cred: main.Login {User: "bob", Password: "hunter2", Port: 5432},
+	DSN: "postgres://bob:s3cr3t@db:5432/app",}

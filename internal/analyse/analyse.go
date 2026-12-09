@@ -152,3 +152,8 @@ func libDirs(sysroot string) string {
 	})
 	return strings.Join(dirs, ":")
 }
+
+// gdbArgs returns the arguments of a gdb run on a core.
+func gdbArgs(core, binary, sysroot string, cmds ...string) []string {
+	return nil
+}

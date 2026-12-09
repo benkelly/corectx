@@ -51,7 +51,18 @@ type handlers struct {
 // New returns an MCP server. cache is a folder for downloaded crashes.
 // NOTE: the cache is never pruned. Run with a size-limited volume.
 func New(store Store, cache string) *mcp.Server {
-	return NewWithLive(store, cache, nil)
+	return NewServer(store, cache, Options{})
+}
+
+// Options are the optional parts of a server.
+type Options struct {
+	Live   *Live     // the live inspection tools, or nil
+	Redact *Redactor // the redaction rules, or nil for the built-in ones
+}
+
+// NewServer returns an MCP server with options.
+func NewServer(store Store, cache string, o Options) *mcp.Server {
+	return NewWithLive(store, cache, o.Live)
 }
 
 // NewWithLive returns an MCP server. With l, it also has the live inspection tools.

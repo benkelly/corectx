@@ -1,0 +1,7 @@
+c = 0xffffd182c540
+api_key = 0xaaaab4c40908 "AKIAIOSFODNN7EXAMPLE"
+header = "Authorization: Bearer abc123def456", '\000' <repeats 29 times>
+note = 0xaaaab4c40870 "card 4111 1111 1111 1111"
+jwt = 0xaaaab4c40890 "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
+No arguments.
+c = {cred = {user = 0xaaaab4c40920 "bob", password = 0xaaaab4c40928 "hunter2", port = 5432}, dsn = 0xaaaab4c40930 "postgres://bob:s3cr3t@db:5432/app"}
