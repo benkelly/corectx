@@ -834,6 +834,24 @@ func TestControllerJobKilledWarns(t *testing.T) {
 	}
 }
 
+// TestControllerJobKilledWithLogs: with FallbackToLogsOnError, a Job that SIGKILL ended
+// has its last log lines as the message. Exit code 137 still means it never checked.
+func TestControllerJobKilledWithLogs(t *testing.T) {
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", "stacks", approvedBy("bob", "u1")))
+	e.reconcile(t)
+	j := e.jobFor(t, "r1")
+	j.Status.Failed = 1
+	j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
+	e.kube.BatchV1().Jobs("corectx").UpdateStatus(t.Context(), j, metav1.UpdateOptions{})
+	e.kube.CoreV1().Pods("corectx").Create(t.Context(), &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: j.Name + "-x", Namespace: "corectx", Labels: map[string]string{batchv1.JobNameLabel: j.Name}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "inspect",
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Message: "copy of the mapped files"}}}}},
+	}, metav1.CreateOptions{})
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Failed, "may be stopped")
+}
+
 func TestPing(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{"1", "2", "30", "self", "sys", "acpi"} {

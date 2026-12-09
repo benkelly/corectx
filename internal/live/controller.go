@@ -249,9 +249,15 @@ func (c *Controller) sync(ctx context.Context, r *Request, j *batchv1.Job) error
 	if !ok {
 		return nil
 	}
-	msg := c.terminationMessage(ctx, j)
+	msg, code := c.terminationMessage(ctx, j)
 	if cond == batchv1.JobComplete {
 		return c.finish(ctx, r, Done, msg)
+	}
+	if stops(r.Spec.Kind) && (msg == "" || code == 137) {
+		// The Job died before it could check the target, for example by SIGKILL during
+		// the attach of dlv. Nothing on the node resumes the process then.
+		msg = fmt.Sprintf("the Job ended before it could check the target. The process in pod %s/%s may be stopped: check its state on the node, and resume it with kill -CONT <pid>",
+			r.Namespace, r.Spec.Pod)
 	}
 	if msg == "" {
 		msg = "the Job failed"
@@ -259,19 +265,20 @@ func (c *Controller) sync(ctx context.Context, r *Request, j *batchv1.Job) error
 	return c.finish(ctx, r, Failed, msg)
 }
 
-func (c *Controller) terminationMessage(ctx context.Context, j *batchv1.Job) string {
+// terminationMessage returns the message and the exit code of the Job's container.
+func (c *Controller) terminationMessage(ctx context.Context, j *batchv1.Job) (string, int32) {
 	pods, err := c.Kube.CoreV1().Pods(c.Namespace).List(ctx, metav1.ListOptions{LabelSelector: batchv1.JobNameLabel + "=" + j.Name})
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	for _, p := range pods.Items {
 		for _, s := range p.Status.ContainerStatuses {
-			if t := s.State.Terminated; t != nil && t.Message != "" {
-				return t.Message
+			if t := s.State.Terminated; t != nil {
+				return t.Message, t.ExitCode
 			}
 		}
 	}
-	return ""
+	return "", 0
 }
 
 // overLimit returns why a new Job for r on pod must wait, or "".

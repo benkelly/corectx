@@ -266,7 +266,13 @@ func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
 // states what /proc shows.
 func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 	p, err := ReadProc(proc, pid)
-	if err != nil || p.Start != before.Start || (p.State != "T" && p.State != "t") {
+	if err != nil {
+		return ""
+	}
+	if p.Start != before.Start {
+		return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
+	}
+	if p.State != "T" && p.State != "t" {
 		return ""
 	}
 	if before.State == "T" {
