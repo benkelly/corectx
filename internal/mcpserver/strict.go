@@ -89,8 +89,8 @@ func (r *Redactor) strictPair(name, v string) string {
 	if m := pointerThen.FindStringSubmatch(out); m != nil && strings.HasPrefix(m[2], "<string,") {
 		return m[2] // the size of the string, without its address
 	}
-	if strings.HasPrefix(out, "<") || strings.HasSuffix(out, "}") || sliceSize.MatchString(out) {
-		return out // a size, a marker, or a struct whose fields were checked one by one
+	if strings.HasPrefix(out, "<") || sliceSize.MatchString(out) {
+		return out // a size or a marker
 	}
 	return redacted
 }
