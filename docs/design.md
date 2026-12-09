@@ -1634,6 +1634,21 @@ R1 decided these points:
 - `get_locals` on a real core of `testdata/secrets`, through gdb 16 and the MCP server,
   showed `password = <redacted>`, `"postgres://bob:<redacted>@db:5432/app"`, and
   `"Authorization: <redacted>"`, and kept `user = … "bob"` and `port = 5432`.
+- From the review of R1: dlv prints a slice as `[]uint8 len: 7, cap: 7, [104,…]`, so a
+  value that starts with that head goes as a whole. A URL password may have no user
+  (`redis://:pw@host`), and runs to the last `@` before the host. `\"name\":\"value\"`
+  in a string (a JSON body) and `NAME='value'` or `NAME=\"value\"` are redacted, also for
+  operator names. `pwd` is a built-in name. An operator pattern that matches the empty
+  text stops the server.
+- Known limits, on purpose:
+  - `NAME=value` without quotes ends at a space, so `DB_PASSWORD=two words` keeps
+    `words`.
+  - The form `password=0xaaaa "hunter2"` of a gdb frame line keeps the string. No frame
+    line holds values, because of `frame-arguments none`.
+  - A name and a value in two fields, such as `name = "Authorization", value = "Basic …"`,
+    pass. That is a secret with no known name and no known shape.
+  - A path of 32 or more token characters is redacted, because `/` is a token character
+    (the M3 rule). B1 looks at that, because it hides useful text.
 
 ### R2: strict mode and a record of reads
 
