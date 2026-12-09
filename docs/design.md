@@ -1500,6 +1500,175 @@ owns. These risks remain after the fixes:
   can differ. L1a checks this in kind before any tool ships.
 - The admission policy needs Kubernetes 1.30 or later, and `openat2` needs Linux 5.6.
 
+## Next: redaction, deadlocks, and output size (M4)
+
+This section is a proposal for review. No code exists for it yet.
+
+M4 had four topics: deadlock detection, JVM and Rust, redaction, and a token budget.
+This proposal builds three of them, in this order, and moves JVM and Rust to a later
+milestone:
+
+| Stage | Result | Size | Needs |
+| --- | --- | --- | --- |
+| R1 | redaction that the operator can configure, and that catches the leaks below | medium | nothing |
+| R2 | a strict mode for live cores, and a record of each read of values | small | R1 |
+| D1 | Go deadlocks: WHERE names a deadlock when every goroutine with application code waits | small | nothing |
+| D2 | C lock cycles: the owner of each mutex that a thread waits for | medium | D1 |
+| B1 | one size budget for each tool result, with a note when the result is cut | small | nothing |
+
+R1 comes first, because M5 L3 (the core snapshot) waits for it. R2 comes before L3 too.
+The rules in "How we build each stage" of M3.5 apply: test first, one PR for each stage.
+
+### What leaks today
+
+`testdata/secrets` holds a C and a Go program with fake secrets in their locals. Each one
+crashes. I read the frame values of their cores with gdb 16 and dlv 1.27.2 in the corectx
+image, then ran the redaction of M3 over the output. These values passed it:
+
+| Value in the program | gdb or dlv output | Why the M3 rules miss it |
+| --- | --- | --- |
+| a struct field `password` | `c = {cred = {user = … "bob", password = … "hunter2", port = 5432}, …}` | the name rule looks only at the start of a line |
+| a password in a URL | `dsn = … "postgres://bob:s3cr3t@db:5432/app"` | no rule for URLs |
+| a short bearer token | `header = "Authorization: Bearer abc123def456"` | the token has fewer than 32 characters |
+| a JWT | `jwt = … "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"` | the dots split it into parts shorter than 32 characters |
+| a card number | `note = … "card 4111 1111 1111 1111"` | no rule for card numbers |
+
+The name rule caught `api_key` and `apiKey`, because they are at the start of a line.
+
+The stacks of a crash card and of a snapshot carry no values. gdb prints arguments in
+each frame of `bt`, for example `use (c=…, api_key=… "AKIAIOSFODNN7EXAMPLE")`, but the
+parser keeps only the function, the file, and the line. A test must keep it so.
+
+```mermaid
+flowchart LR
+  T[get_frame, get_locals] --> D[gdb or dlv]
+  D --> R[redaction R1: names, shapes, operator rules]
+  R --> S{strict mode R2?}
+  S -- yes --> N[names and types only, no string values]
+  S -- no --> B[size budget B1]
+  N --> B
+  B --> A[agent]
+  R -. counts, never values .-> L[log event: values read]
+```
+
+### R1: redaction
+
+- The name rule works on every pair of a name and a value, also inside a struct. gdb
+  prints `{user = … "bob", password = … "hunter2", port = 5432}` on one line. dlv prints
+  `main.Login {User: "bob", Password: "hunter2", Port: 5432}`, and spreads a larger struct
+  over several lines (checked with `print *c` on the Go core). A pair with a secret name
+  shows `<redacted>` as its value, and the rest of the struct stays.
+- Shape rules, for any text:
+  - a URL with a password: `scheme://user:<redacted>@host`,
+  - `Authorization:` or `Bearer` and the rest of the value,
+  - a JWT: three base64url parts with dots, the first one starting with `eyJ`,
+  - AWS access key IDs (`AKIA` or `ASIA` and 16 characters),
+  - PEM blocks (`-----BEGIN … PRIVATE KEY-----`),
+  - card numbers of 13 to 19 digits, with spaces or dashes, that pass the Luhn check,
+  - runs of 32 or more token characters, as today.
+- The operator adds rules with chart values: `redaction.names` (more secret names) and
+  `redaction.patterns` (regular expressions in Go syntax, RE2, so no pattern can take
+  exponential time). The MCP server refuses to start with a pattern that does not
+  compile. No chart value turns a built-in rule off.
+- Redaction runs in one function in `internal/mcpserver`, on the output of `get_frame`
+  and `get_locals`, before the size limits.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | The five leaks in the table above are redacted, for gdb and for dlv, with the real outputs of `testdata/secrets` as fixtures | `TestRedactLeaks` |
+| 2 | Each shape rule redacts its shape and keeps a near miss, for example a card number that fails the Luhn check, or a URL with no password | `TestRedactShapes` |
+| 3 | A struct with a secret field keeps its other fields | `TestRedactStructFields` |
+| 4 | `redaction.names` and `redaction.patterns` add rules. A bad pattern stops the server with an error that names it | `TestRedactConfig` |
+| 5 | A crash card, a snapshot card, and `crash.json` hold no frame argument values | `TestCardsHoldNoValues` |
+| 6 | The chart passes the two values, and Terraform has `redaction_names` and `redaction_patterns` | `helm template` check in `make lint` |
+
+Redaction by shape cannot be complete. A secret with no known name and no known shape
+passes. The docs say so, and R2 gives a mode for the cases where that is not good enough.
+
+### R2: strict mode and a record of reads
+
+- The chart value `redaction.strict` (default `false`) and the MCP environment variable
+  `CORECTX_REDACT_STRICT` replace every string and every byte array with its length, for
+  example `<string, 24 bytes>`. Numbers, pointers, booleans, names, and types stay. The
+  live core of L3 always uses strict mode, whatever this value says.
+- Each call of `get_frame` or `get_locals` logs one event "values read": the crash or
+  live ID, the thread, the frame, the number of values, and the number of redactions for
+  each rule. It never holds a value.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | Strict mode shows no string value, and keeps numbers, pointers, and names | `TestRedactStrict` |
+| 2 | A live result always uses strict mode | `TestLiveValuesStrict` |
+| 3 | The "values read" event has the counts and no value | `TestValuesReadEvent` |
+
+### D1: Go deadlocks
+
+The Go runtime prints "all goroutines are asleep - deadlock!" to stderr, and that text is
+not in the core. But the goroutine states are. In the deadlock demo, each goroutine with
+application code waits: 52 in `chan receive`, one in `sync.Mutex.Lock`, and one in
+`sync.WaitGroup.Wait`. None runs. The runtime goroutines wait too.
+
+- If a Go crash has no crashing goroutine, and each goroutine with application code is in
+  a wait state, WHERE says `deadlock: all <n> goroutines with application code wait`,
+  and the card adds one line for each wait state, with the count.
+- A goroutine that runs, or is runnable, means no deadlock. Then WHERE stays as today.
+- D1 does not prove a cycle. The channel addresses would need the locals of each
+  goroutine. A later stage can add them.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | The deadlock demo card says `deadlock: all 54 goroutines with application code wait` | golden card `dlv-deadlock.card.md` |
+| 2 | A crash where one goroutine with application code runs keeps WHERE unknown | `TestDeadlockNeedsAllWaiting` |
+| 3 | A crash with a crashing goroutine is never a deadlock | `TestDeadlockNotCrash` |
+
+### D2: C lock cycles
+
+The card already ranks lock waits (`pthread_mutex_lock`). D2 adds the owner. For each
+thread in a lock wait, the analysis reads the mutex argument of the frame, and gdb prints
+its owner field. If thread A waits for a mutex that thread B holds, and B waits for one
+that A holds, the card names the cycle.
+
+Two things need a check before this stage, so they are criteria and not facts yet:
+
+- that gdb reads the owner field of a `pthread_mutex_t` from a core of a stripped libc,
+  with the `libc6-dbg` package of the image,
+- that the mutex argument is readable in the lock frame on amd64 and arm64.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | A C program where two threads take two locks in the opposite order gets a card that names the cycle and both threads | `TestLockCycleC`, with a new crasher |
+| 2 | A lock wait with no cycle shows the owner thread | `TestLockOwner` |
+| 3 | If the owner is not readable, the card says so, and keeps the lock wait as today | `TestLockOwnerUnknown` |
+
+### B1: one size budget
+
+Today each tool has its own limits: 80 frames, 100 lines, 200 characters in a line. B1
+keeps them, and adds one budget for the whole text of a tool result, 16,000 characters by
+default (`CORECTX_MCP_MAX_RESULT`). A result over the budget is cut at a line, with a
+last line that says how much was cut and which tool call gives the rest.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | No tool result has more characters than the budget | `TestResultBudget`, for each tool |
+| 2 | A cut result ends with a note that names the rest | `TestResultBudgetNote` |
+| 3 | The budget never cuts inside a line, and never inside a redaction | `TestResultBudgetLines` |
+
+### Not in M4
+
+- JVM and Rust. Each needs its own debugger (`jhsdb` for the JVM, and `rust-gdb` or
+  demangling checks for Rust), its own crasher, and its own image size check. They move
+  to a later milestone, after a check of what gdb 16 shows for a Rust core.
+- Struct members in `get_frame` beyond what gdb and dlv print today.
+- Redaction of cores themselves. The core stays in S3 as it is. Redaction applies to what
+  the MCP server returns.
+
+### Risks
+
+- Shape rules redact some values that are not secrets, for example a long hex ID. That
+  costs a little detail. A missed secret costs more, so the rules lean to redact.
+- A pattern from an operator can redact too much. The "values read" event shows the
+  counts for each rule, so an operator can see which rule fires.
+
 ## Milestones
 
 1. **M1 (done):** CLI: `corectx analyse core binary` for C and Go, Markdown card, dedupe and ranking.
@@ -1514,7 +1683,13 @@ owns. These risks remain after the fixes:
    - **S1 (done):** stdio transport, the S3 credential chain, and the build version.
    - **S2 (done):** bearer token for HTTP.
    - **S3 (done):** crash cards in the resource list.
-5. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
+5. **M4 (proposed):** redaction, deadlocks, and output size. Each stage is built test
+   first. JVM and Rust move to a later milestone.
+   - **R1:** redaction that the operator can configure.
+   - **R2:** strict mode for live cores, and a record of each read of values.
+   - **D1:** Go deadlocks.
+   - **D2:** C lock cycles.
+   - **B1:** one size budget for each tool result.
 6. **M5 (in progress):** live inspection of a running service. Each stage is built test
    first.
    - **L1a (done, 0.8.0):** `InspectRequest`, the approval policy, the controller, and a
