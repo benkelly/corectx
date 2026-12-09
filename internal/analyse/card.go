@@ -3,6 +3,7 @@ package analyse
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -137,7 +138,72 @@ func (c *Crash) Where() string {
 		}
 		return fmt.Sprintf("%s:%d %s()", filepath.Base(f.File), f.Line, f.Func)
 	}
+	if _, n, ok := c.deadlocked(); ok {
+		return fmt.Sprintf("possible deadlock: all %d goroutines with application code wait", n)
+	}
 	return "unknown: no thread or goroutine marked as crashing"
+}
+
+// blocking lists the Go wait states that no timer, I/O, or system call ends. "select" is
+// not in the list, because its state does not show whether one case is a timer.
+var blocking = map[string]bool{
+	"chan receive": true, "chan send": true, "chan receive (nil chan)": true, "chan send (nil chan)": true,
+	"select (no cases)": true, "semacquire": true, "sync.Cond.Wait": true, "sync.Mutex.Lock": true,
+	"sync.RWMutex.Lock": true, "sync.RWMutex.RLock": true, "sync.WaitGroup.Wait": true,
+}
+
+type waitCount struct {
+	State string
+	N     int
+}
+
+// waits counts the wait states of the goroutines with application code, most first.
+// n is the number of those goroutines, and blocked tells whether each one blocks.
+func (c *Crash) waits() (waits []waitCount, n int, blocked bool) {
+	index := map[string]int{}
+	blocked = true
+	for _, t := range c.Threads {
+		if !slices.ContainsFunc(t.Frames, c.own) {
+			continue
+		}
+		n++
+		blocked = blocked && blocking[t.State]
+		if t.State == "" {
+			continue
+		}
+		if i, ok := index[t.State]; ok {
+			waits[i].N++
+			continue
+		}
+		index[t.State] = len(waits)
+		waits = append(waits, waitCount{t.State, 1})
+	}
+	sort.Slice(waits, func(i, j int) bool {
+		if waits[i].N != waits[j].N {
+			return waits[i].N > waits[j].N
+		}
+		return waits[i].State < waits[j].State
+	})
+	return waits, n, blocked && n > 0
+}
+
+// deadlocked tells whether a Go crash looks like a deadlock: no goroutine crashed, and
+// each goroutine with application code blocks. It proves no cycle.
+func (c *Crash) deadlocked() ([]waitCount, int, bool) {
+	if c.Runtime != "go" || slices.ContainsFunc(c.Threads, func(t Thread) bool { return t.Crashing }) {
+		return nil, 0, false
+	}
+	return c.waits()
+}
+
+func writeWaits(b *strings.Builder, waits []waitCount) {
+	for i, w := range waits {
+		label := "WAITS"
+		if i > 0 {
+			label = ""
+		}
+		fmt.Fprintf(b, "%-8s %d %s\n", label, w.N, w.State)
+	}
 }
 
 // Card renders the crash as Markdown.
@@ -159,6 +225,9 @@ func (c *Crash) Card() string {
 		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
 	}
 	fmt.Fprintf(&b, "WHERE    %s\n", c.Where())
+	if waits, _, ok := c.deadlocked(); ok {
+		writeWaits(&b, waits)
+	}
 	c.writeGroups(&b, groups)
 	b.WriteString("```\n")
 	return b.String()
@@ -207,6 +276,10 @@ func (c *Crash) SnapshotCard(pause time.Duration, notes []string) string {
 	fmt.Fprintf(&b, "PAUSE    %d ms\n", pause.Milliseconds())
 	for _, n := range notes {
 		b.WriteString(n + "\n")
+	}
+	if c.Runtime == "go" {
+		waits, _, _ := c.waits()
+		writeWaits(&b, waits)
 	}
 	c.writeGroups(&b, c.Groups())
 	b.WriteString("```\n")

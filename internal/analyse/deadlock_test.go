@@ -40,6 +40,10 @@ func TestDeadlockNeedsAllWaiting(t *testing.T) {
 			t.Errorf("one goroutine in %q: Where() = %q, want %q", state, got, noCrashing)
 		}
 	}
+	c := &Crash{Runtime: "go", Threads: []Thread{{ID: "2", State: "chan receive", Frames: []Frame{{Func: "runtime.gopark"}}}}}
+	if got := c.Where(); got != noCrashing {
+		t.Errorf("no goroutine with application code: Where() = %q, want %q", got, noCrashing)
+	}
 }
 
 func TestDeadlockNotCrash(t *testing.T) {
