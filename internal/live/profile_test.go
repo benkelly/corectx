@@ -146,3 +146,39 @@ func TestProfileCleansText(t *testing.T) {
 		t.Errorf("profile.folded %q: want 4 frames", folded)
 	}
 }
+
+// TestProfilePIDChanges: perf must never sample another process, and a profile of another
+// process must never get a card.
+func TestProfilePIDChanges(t *testing.T) {
+	for _, when := range []string{"copy", "record"} {
+		p := newFakeProc(t)
+		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 1, 100)
+		f := &profileRun{out: perfFixture(t)}
+		o := profileOpts(f)
+		change := func() { p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) }
+		if when == "copy" {
+			o.Copy = func(int, string) (string, []Skip, error) { change(); return "/proc/7/exe", nil, nil }
+		} else {
+			o.Run = func(ctx context.Context, name string, args []string, in string) (string, error) {
+				if args[0] == "record" {
+					change()
+				}
+				return f.run(ctx, name, args, in)
+			}
+		}
+		files, _, err := Profile(t.Context(), p.fs(), cid, "", o, ResultMeta{Kind: "profile"})
+		if err == nil || !strings.Contains(err.Error(), "start time") || files != nil {
+			t.Errorf("change during %s: %v; want a start time error and no files", when, err)
+		}
+		if when == "copy" && len(f.calls) != 0 {
+			t.Errorf("perf ran %v after the PID changed during the copy", f.calls)
+		}
+		if when == "record" {
+			for _, c := range f.calls {
+				if c[1] == "script" {
+					t.Error("perf script ran after the PID changed during perf record")
+				}
+			}
+		}
+	}
+}

@@ -290,3 +290,13 @@ func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 	}
 	return fmt.Sprintf("The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", pid, p.State, pid)
 }
+
+// stderrMark separates the stdout of a debugger from its stderr in the output of
+// RunDebugger. stderr comes last, so it never lands inside the lines of stdout.
+const stderrMark = "\n--- corectx: stderr of the debugger ---\n"
+
+// splitStderr returns the stdout and the stderr of an output of RunDebugger.
+func splitStderr(out string) (string, string) {
+	stdout, stderr, _ := strings.Cut(out, stderrMark)
+	return stdout, stderr
+}

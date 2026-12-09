@@ -156,8 +156,9 @@ func TestRunDebuggerTimeout(t *testing.T) {
 
 func TestRunDebuggerOutput(t *testing.T) {
 	out, err := RunDebugger(5*time.Second)(t.Context(), "sh", []string{"-c", "cat; echo warning >&2"}, "hello\n")
-	if err != nil || out != "hello\n" {
-		t.Errorf("out %q, %v; want only stdout", out, err)
+	stdout, stderr := splitStderr(out)
+	if err != nil || stdout != "hello\n" || stderr != "warning\n" {
+		t.Errorf("out %q, %v; want stdout, then stderr after the mark", out, err)
 	}
 	_, err = RunDebugger(5*time.Second)(t.Context(), "sh", []string{"-c", "echo broken >&2; exit 3"}, "")
 	if err == nil || !strings.Contains(err.Error(), "broken") {
@@ -343,5 +344,19 @@ func TestSnapshotThreadLimit(t *testing.T) {
 	json.Unmarshal(files["crash.json"], &c)
 	if len(c.Threads) != 10000 || !strings.Contains(string(files["card.md"]), "the first 10000 of 10005 threads") {
 		t.Errorf("%d threads in crash.json, card:\n%s", len(c.Threads), files["card.md"])
+	}
+}
+
+// TestSnapshotNoStacksShowsStderr: the warnings of the debugger explain an empty result.
+func TestSnapshotNoStacksShowsStderr(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	o := snapshotOpts(&fakeDebugger{}, "/bin/sh", nil)
+	o.Run = func(context.Context, string, []string, string) (string, error) {
+		return stderrMark + "ptrace: Operation not permitted.", nil
+	}
+	_, _, err := Snapshot(t.Context(), p.fs(), cid, "", o, stacksMeta)
+	if err == nil || !strings.Contains(err.Error(), "Operation not permitted") {
+		t.Errorf("err %v; want the stderr of the debugger", err)
 	}
 }
