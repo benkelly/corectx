@@ -47,6 +47,8 @@ spec:
               value: {{ .Values.redaction.names | toJson | quote }}
             - name: CORECTX_REDACT_PATTERNS
               value: {{ .Values.redaction.patterns | toJson | quote }}
+            - name: CORECTX_REDACT_STRICT
+              value: {{ .Values.redaction.strict | quote }}
             {{- if .Values.live.enabled }}
             - name: CORECTX_LIVE_ENABLED
               value: "true"

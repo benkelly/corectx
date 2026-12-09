@@ -92,7 +92,9 @@ func TestLiveValuesStrict(t *testing.T) {
 // okStore downloads nothing: the tests replace the debugger.
 type okStore struct{ dirStore }
 
-func (okStore) Fetch(context.Context, string, string) error { return nil }
+func (okStore) Fetch(_ context.Context, _, dir string) error {
+	return os.WriteFile(dir+"/core", nil, 0o644)
+}
 
 func valuesServer(t *testing.T, strict bool, logs *bytes.Buffer) func(tool string) string {
 	root := t.TempDir()

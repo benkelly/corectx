@@ -21,18 +21,19 @@ var (
 
 	// Shape rules. Each runs on the whole text, after the name rule.
 	shapes = []struct {
+		rule string
 		re   *regexp.Regexp
 		repl string
 	}{
 		// a password in a URL: keep the scheme, the user (also none), and the host. The
 		// password runs to the last @ before the host, so it can hold an @.
-		{regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"]*:)[^\s/"]+@`), "${1}" + redacted + "@"},
-		{regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|set-cookie|cookie|x-api-key)(\s*:\s*)[^"\n]*`), "${1}${2}" + redacted},
-		{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+`), "${1} " + redacted},
-		{regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`), redacted},
-		{regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`), redacted},
-		{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[^"]*`), redacted},
-		{regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`), redacted},
+		{"url", regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"]*:)[^\s/"]+@`), "${1}" + redacted + "@"},
+		{"header", regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|set-cookie|cookie|x-api-key)(\s*:\s*)[^"\n]*`), "${1}${2}" + redacted},
+		{"bearer", regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+`), "${1} " + redacted},
+		{"jwt", regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`), redacted},
+		{"aws", regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`), redacted},
+		{"pem", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[^"]*`), redacted},
+		{"long-token", regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`), redacted},
 	}
 	cardNumber = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
 	// dlv prints a slice as "[]T len: 7, cap: 8, [...]", with commas before the data.
@@ -111,21 +112,46 @@ func redact(s string) string { return defaultRedactor.Redact(s) }
 
 // Redact masks secret values, then shortens long lines and long output.
 func (r *Redactor) Redact(s string) string {
-	s = r.byName(strings.TrimSpace(s))
-	s = r.jsonValue.ReplaceAllString(s, `${1}\"`+redacted+`\"`)
-	s = r.nameValue.ReplaceAllString(s, "${1}="+redacted)
+	out, _ := r.RedactCount(s)
+	return out
+}
+
+// RedactCount redacts s, and counts the redactions of each rule. The counts hold no
+// value, so they can go into a log event.
+func (r *Redactor) RedactCount(s string) (string, map[string]int) {
+	counts := map[string]int{}
+	add := func(rule string, n int) {
+		if n > 0 {
+			counts[rule] += n
+		}
+	}
+	var n int
+	s, n = r.byName(strings.TrimSpace(s))
+	add("name", n)
+	replace := func(rule string, re *regexp.Regexp, repl string) {
+		add(rule, len(re.FindAllStringIndex(s, -1)))
+		s = re.ReplaceAllString(s, repl)
+	}
+	replace("json", r.jsonValue, `${1}\"`+redacted+`\"`)
+	replace("name-value", r.nameValue, "${1}="+redacted)
 	for _, sh := range shapes {
-		s = sh.re.ReplaceAllString(s, sh.repl)
+		replace(sh.rule, sh.re, sh.repl)
 	}
 	s = cardNumber.ReplaceAllStringFunc(s, func(m string) string {
 		if luhn(m) {
+			counts["card"]++
 			return redacted
 		}
 		return m
 	})
-	for _, re := range r.patterns {
-		s = re.ReplaceAllString(s, redacted)
+	for i, re := range r.patterns {
+		replace("operator-"+strconv.Itoa(i+1), re, redacted)
 	}
+	return limit(s), counts
+}
+
+// limit shortens long lines and long output.
+func limit(s string) string {
 	lines := strings.Split(s, "\n")
 	extra := 0
 	if len(lines) > maxLines {
@@ -148,8 +174,9 @@ func (r *Redactor) Redact(s string) string {
 // "Name: value" (dlv fields), and "\"key\": value" (dlv maps), also inside a struct. A
 // value ends at a comma, a closing bracket, or a new line at its own depth, outside
 // strings, so a struct value over several lines goes as a whole.
-func (r *Redactor) byName(s string) string {
+func (r *Redactor) byName(s string) (string, int) {
 	var b strings.Builder
+	n := 0
 	start := true // at a place where a name can begin
 	for i := 0; i < len(s); {
 		c := s[i]
@@ -157,9 +184,10 @@ func (r *Redactor) byName(s string) string {
 			end := literalEnd(s, i)
 			lit := s[i:end]
 			if c == '"' && start {
-				if n := pairSep(s, end); n > 0 && r.names.MatchString(lit[1:len(lit)-1]) {
-					b.WriteString(lit + s[end:end+n] + redacted)
-					i = valueEnd(s, end+n)
+				if k := pairSep(s, end); k > 0 && r.names.MatchString(lit[1:len(lit)-1]) {
+					b.WriteString(lit + s[end:end+k] + redacted)
+					i = valueEnd(s, end+k)
+					n++
 					start = false
 					continue
 				}
@@ -170,9 +198,10 @@ func (r *Redactor) byName(s string) string {
 		}
 		if start {
 			if m := identifier.FindString(s[i:]); m != "" {
-				if n := pairSep(s, i+len(m)); n > 0 && r.names.MatchString(m) {
-					b.WriteString(m + s[i+len(m):i+len(m)+n] + redacted)
-					i = valueEnd(s, i+len(m)+n)
+				if k := pairSep(s, i+len(m)); k > 0 && r.names.MatchString(m) {
+					b.WriteString(m + s[i+len(m):i+len(m)+k] + redacted)
+					i = valueEnd(s, i+len(m)+k)
+					n++
 					start = false
 					continue
 				}
@@ -186,7 +215,7 @@ func (r *Redactor) byName(s string) string {
 		start = strings.IndexByte(" \t\n{([,", c) >= 0
 		i++
 	}
-	return b.String()
+	return b.String(), n
 }
 
 // pairSep returns the length of " = " or ": " at i, or 0.
@@ -260,10 +289,3 @@ func luhn(s string) bool {
 	}
 	return sum%10 == 0
 }
-
-// Strict keeps only single numbers, booleans, pointers, nil, names, and types, and
-// replaces every other value with its kind and size.
-func (r *Redactor) Strict(s string) string { return r.Redact(s) }
-
-// RedactCount redacts s, and counts the redactions of each rule.
-func (r *Redactor) RedactCount(s string) (string, map[string]int) { return r.Redact(s), nil }

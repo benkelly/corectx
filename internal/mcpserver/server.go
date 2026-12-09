@@ -72,7 +72,7 @@ type Options struct {
 // NewServer returns an MCP server with options.
 func NewServer(store Store, cache string, o Options) *mcp.Server {
 	h := &handlers{store: store, cache: cache, redactor: cmp.Or(o.Redact, defaultRedactor),
-		events: cmp.Or(o.Events, slog.Default()), frameVars: o.frameVars}
+		strict: o.Strict, events: cmp.Or(o.Events, slog.Default()), frameVars: o.frameVars}
 	if h.frameVars == nil {
 		h.frameVars = analyse.FrameVars
 	}
@@ -383,7 +383,20 @@ func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, 
 	if f.File != "" {
 		head += fmt.Sprintf(" at %s:%d", f.File, f.Line)
 	}
-	return head + "\n" + what + ":\n" + h.redactor.Redact(out), nil
+	strict := h.strictFor(a.ID)
+	values := countValues(out)
+	var body string
+	var counts map[string]int
+	if strict {
+		body, counts = h.redactor.Strict(out), map[string]int{"strict": values}
+	} else {
+		body, counts = h.redactor.RedactCount(out)
+	}
+	// The record of a read: counts only, never a value. Over HTTP it has no user
+	// identity, because of the shared token.
+	h.events.Info("values read", "id", a.ID, "thread", a.Thread, "frame", a.Frame, "what", what,
+		"values", values, "strict", strict, "redactions", counts)
+	return head + "\n" + what + ":\n" + body, nil
 }
 
 // redactedVars runs vars, and redacts its errors too: an error of a debugger run can
@@ -465,4 +478,10 @@ func compare(idA string, a *analyse.Crash, idB string, b *analyse.Crash) string 
 }
 
 // strictFor reports whether the values of a crash or a live result use strict mode.
-func (h *handlers) strictFor(id string) bool { return h.strict }
+// A live result is always strict: it holds current values of a healthy service.
+func (h *handlers) strictFor(id string) bool { return h.strict || live.IDPattern.MatchString(id) }
+
+var topValue = regexp.MustCompile(`(?m)^[A-Za-z_][\w.\[\]*]* = `)
+
+// countValues counts the values at the top level of debugger output.
+func countValues(out string) int { return len(topValue.FindAllStringIndex(out, -1)) }
