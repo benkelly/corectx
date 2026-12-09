@@ -6,11 +6,20 @@ cd "$(mktemp -d)"
 
 gcc -g -O0 -pthread -o uaf /src/testdata/crashers/uaf/uaf.c
 (cd /src/testdata/crashers/deadlock && go build -o "$OLDPWD/deadlock" main.go)
+(cd /src/testdata/crashers/idle && go build -o "$OLDPWD/idle" main.go)
 
 ./uaf || true
 mv core core.uaf
 GOTRACEBACK=crash ./deadlock 2>/dev/null || true
 mv core core.deadlock
+GOTRACEBACK=crash ./idle 2>/dev/null &
+sleep 1
+kill -ABRT $!
+wait $! || true
+mv core core.idle
 
 corectx analyse core.uaf uaf
-corectx analyse core.deadlock deadlock
+corectx analyse core.deadlock deadlock | tee card.deadlock
+grep -q "WHERE    possible deadlock" card.deadlock || { echo "e2e: the deadlock card names no deadlock" >&2; exit 1; }
+corectx analyse core.idle idle | tee card.idle
+if grep -q deadlock card.idle; then echo "e2e: the idle server card names a deadlock" >&2; exit 1; fi

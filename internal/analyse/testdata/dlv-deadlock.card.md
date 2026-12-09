@@ -2,7 +2,10 @@
 
 ```text
 CRASH    SIGABRT in deadlock (go)
-WHERE    unknown: no thread or goroutine marked as crashing
+WHERE    possible deadlock: all 54 goroutines with application code wait
+WAITS    52 chan receive
+         1 sync.Mutex.Lock
+         1 sync.WaitGroup.Wait
 THREADS  58 total → 8 unique stacks
   1     lock wait              sync.(*Mutex).Lock → main.waitLock  [ids: 56]
   ×50   chan receive           runtime.chanrecv2 → main.pool  [ids: 6 7 8 +47]
