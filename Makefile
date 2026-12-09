@@ -31,6 +31,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --show-only templates/mcp.yaml | grep -q CORECTX_LIVE_ENABLED
 	! grep -nE 'allowedTools mcp__corectx( |$$)|"mcp__corectx"' scripts/demo docs/quickstart.md
 	! grep -nE '^[[:space:]]*UID=' README.md docs/*.md
+	! grep -n '@latest' Dockerfile
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_PAUSE | grep -q '"5s"'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -c '^kind: RoleBinding$$')" = 2
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop}' --show-only templates/mcp.yaml | grep -q '^kind: ClusterRoleBinding$$'

@@ -19,6 +19,9 @@ import (
 	"github.com/benkelly/corectx/internal/analyse"
 )
 
+// ErrTimeLimit is the error of a debugger that RunDebugger stopped at live.maxPause.
+var ErrTimeLimit = errors.New("time limit")
+
 // Debugger runs one debugger command with stdin, and returns its output.
 type Debugger func(ctx context.Context, name string, args []string, stdin string) (string, error)
 

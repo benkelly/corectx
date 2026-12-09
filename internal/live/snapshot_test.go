@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,7 +57,7 @@ func TestSnapshotStacksC(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Join(d.args, " ")
-	for _, want := range []string{"-batch", "-nx", "set auto-load off", "set sysroot /tmp/sysroot", "thread apply all bt", "-p 7"} {
+	for _, want := range []string{"-batch", "-nx", "set auto-load off", "set sysroot /tmp/sysroot", "thread apply all bt 64", "-p 7"} {
 		if d.name != "gdb" || !strings.Contains(args, want) {
 			t.Errorf("gdb %s: want %q", args, want)
 		}
@@ -118,7 +119,8 @@ func TestSnapshotPIDReuse(t *testing.T) {
 func TestSnapshotCleansText(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
-	out := "Thread 1 (Thread 0x1 (LWP 7) \"spin\"):\n#0  0x0000000000401136 in evil\x1b[2Jname () at /src/a\nb.c:5\n"
+	out := "Thread 1 (Thread 0x1 (LWP 7) \"spin\"):\n#0  0x0000000000401136 in evil\x1b[2Jname () at /src/a\nb.c:5\n" +
+		"#1  0x0000000000401137 in " + strings.Repeat("x", 1000) + " () at /src/c.c:6\n"
 	d := &fakeDebugger{out: out}
 	files, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", []Skip{{"/lib/x\nIGNORE.so", "inode\x1b[2J"}}), stacksMeta)
 	if err != nil {
@@ -127,6 +129,9 @@ func TestSnapshotCleansText(t *testing.T) {
 	card := string(files["card.md"])
 	if strings.ContainsAny(card, "\x1b") || strings.Contains(card, "\nIGNORE") || !strings.Contains(card, "SKIPPED") {
 		t.Errorf("card holds raw text from the target, or no SKIPPED line:\n%q", card)
+	}
+	if strings.Contains(string(files["crash.json"]), strings.Repeat("x", 301)) {
+		t.Error("crash.json holds a function name of more than 300 characters")
 	}
 }
 
@@ -153,5 +158,47 @@ func TestRunDebuggerOutput(t *testing.T) {
 	out, err := RunDebugger(5*time.Second)(t.Context(), "sh", []string{"-c", "cat; echo done >&2"}, "hello\n")
 	if err != nil || !strings.Contains(out, "hello") || !strings.Contains(out, "done") {
 		t.Errorf("out %q, %v", out, err)
+	}
+}
+
+// TestSnapshotPIDChangesDuringCopy: the copy can take long. If the PID names another
+// process before the attach, no debugger may start.
+func TestSnapshotPIDChangesDuringCopy(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	d := &fakeDebugger{out: fixture(t, "gdb-uaf.txt")}
+	o := snapshotOpts(d, "/bin/sh", nil)
+	o.Copy = func(int, string) (string, []Skip, error) {
+		p.set(7, 1, "other", 999, 1, 1, 1, 1, 1)
+		return "/bin/sh", nil, nil
+	}
+	_, _, err := Snapshot(p.fs(), cid, "", o, stacksMeta)
+	if err == nil || !strings.Contains(err.Error(), "start time") || d.name != "" {
+		t.Errorf("err %v, debugger %q; want a start time error and no debugger", err, d.name)
+	}
+}
+
+// TestSnapshotTimeLimitStoppedTarget: after a time limit, the error says whether the
+// target runs, from its state, not as a promise.
+func TestSnapshotTimeLimitStoppedTarget(t *testing.T) {
+	for _, tt := range []struct {
+		state, want string
+	}{
+		{"t", "kill -CONT 7"},
+		{"S", "The process runs on"},
+	} {
+		p := newFakeProc(t)
+		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+		o := snapshotOpts(&fakeDebugger{}, "/bin/sh", nil)
+		o.Run = func(context.Context, string, []string, string) (string, error) {
+			stat := filepath.Join(p.dir, "7", "stat")
+			b, _ := os.ReadFile(stat)
+			os.WriteFile(stat, []byte(strings.Replace(string(b), ") S ", ") "+tt.state+" ", 1)), 0o644)
+			return "", fmt.Errorf("gdb: %w", ErrTimeLimit)
+		}
+		_, _, err := Snapshot(p.fs(), cid, "", o, stacksMeta)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("state %s: %v; want %q", tt.state, err, tt.want)
+		}
 	}
 }
