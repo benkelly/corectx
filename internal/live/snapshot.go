@@ -114,9 +114,11 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	if _, err := same("after the snapshot"); err != nil {
 		return nil, "", err
 	}
-	threads := analyse.ParseStacks(rt, out)
+	stdout, stderr := splitStderr(out)
+	threads := analyse.ParseStacks(rt, stdout)
 	if len(threads) == 0 {
-		return nil, "", fmt.Errorf("%s returned no stacks: %s", name, CleanName(out[:min(len(out), 300)]))
+		msg := strings.TrimSpace(stderr + "\n" + stdout)
+		return nil, "", fmt.Errorf("%s returned no stacks: %s", name, CleanName(msg[:min(len(msg), 300)]))
 	}
 	total := len(threads)
 	// About 540 bytes for each goroutine in make e2e-live, so crash.json stays near 5 MB.
@@ -202,6 +204,9 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		if err != nil {
 			msg := stderr.String() + out.String()
 			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(msg[:min(len(msg), 300)]))
+		}
+		if stderr.Len() > 0 {
+			return out.String() + stderrMark + stderr.String(), nil
 		}
 		return out.String(), nil
 	}

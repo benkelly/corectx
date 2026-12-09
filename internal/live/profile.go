@@ -140,7 +140,8 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	if err != nil {
 		return nil, "", fmt.Errorf("perf script: %w", err)
 	}
-	p := ParsePerf(before.Comm, out)
+	stdout, _ := splitStderr(out)
+	p := ParsePerf(before.Comm, stdout)
 
 	var b strings.Builder
 	b.WriteString("# corectx profile card\n\n```text\n")
