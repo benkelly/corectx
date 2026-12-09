@@ -1438,6 +1438,27 @@ flame graph tools such as speedscope read.
 Docs: the quickstart section, and a troubleshooting entry "the profile shows short
 stacks".
 
+L4 decided these points:
+
+- L4 comes before L3, because L3 needs the redaction of M4, and L4 needs only L1b.
+- The Job copies the mapped files with `CopyMapped`, records with `perf record -q -e
+  cpu-clock -F 99 -g -N -p <pid> -- sleep <seconds>`, and reads with `perf script --symfs`
+  and the copy. `-N` keeps no build-id cache under `$HOME`.
+- `ParsePerf` folds each sample from the root to the leaf, with the process name first.
+  A frame with no symbol is named by its module, such as `[libc.so.6]`. Each symbol
+  passes through `clip`, and a `;` in a symbol becomes `:`, because `;` separates the
+  frames.
+- The card notes short stacks when half or more of the samples have 2 frames or fewer,
+  and a stripped binary when half or more end with no symbol.
+- `RunDebugger` returns stdout only. perf writes warnings such as `unwind:
+  get_proc_name unsupported` to stderr, and they landed inside the lines of stdout.
+  stderr goes into the error.
+- On arm64, gcc keeps frame records in functions that call others, also with
+  `-fomit-frame-pointer`, so the stacks of the test stay long. The check for criterion 5
+  with C runs on amd64 in CI, where the stacks are short and the card says so.
+- The Job of `profile` gets `/tmp` with a size limit and `HOME=/tmp`, like `stacks`. It
+  never stops the process, so the pause rules do not apply.
+
 ### Demo
 
 `make demo-live` starts opted-in pods in the kind cluster: a busy C program with frame
@@ -1484,17 +1505,19 @@ owns. These risks remain after the fixes:
    - **Tooling (done):** Helm chart, Terraform module, JSON and OTLP log outputs, and
      the release workflow to GitHub Packages.
    - **Claude Code (done):** `.mcp.json`, prompts, resources, and tool hints.
-4. **M3.5 (proposed):** agent access. Each stage is built test first.
+4. **M3.5 (done):** agent access. Each stage is built test first.
    - **S1 (done):** stdio transport, the S3 credential chain, and the build version.
-   - **S2:** bearer token for HTTP.
-   - **S3:** crash cards in the resource list.
+   - **S2 (done):** bearer token for HTTP.
+   - **S3 (done):** crash cards in the resource list.
 5. **M4:** deadlock detection, JVM and Rust, redaction, token budget.
-6. **M5 (proposed):** live inspection of a running service. Each stage is built test first.
-   - **L1a:** `InspectRequest`, the approval policy, the controller, and a `ping` Job.
-   - **L1b:** process statistics, and the choice of container and process.
-   - **L2:** live stack snapshot.
-   - **L3:** core snapshot.
-   - **L4:** CPU profile.
+6. **M5 (in progress):** live inspection of a running service. Each stage is built test
+   first.
+   - **L1a (done, 0.8.0):** `InspectRequest`, the approval policy, the controller, and a
+     `ping` Job.
+   - **L1b (done, 0.9.0):** process statistics, and the choice of container and process.
+   - **L2 (done, 0.10.0):** live stack snapshot.
+   - **L3:** core snapshot. It needs the redaction of M4.
+   - **L4 (done, 0.11.0):** CPU profile.
 
 ## Findings from M2
 

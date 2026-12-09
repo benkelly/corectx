@@ -149,3 +149,13 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
 - `/proc` on the node is mounted with `hidepid`. Then the Job, which runs as user 65534
   for `stats` without `full`, cannot see other processes. Use `full: true`, which runs as
   root with two capabilities and needs an approval, or remove `hidepid` on the node.
+
+## The profile shows short stacks, or no function names
+
+- `most stacks have 2 frames or fewer`: perf follows frame pointers. C and C++ code built
+  with `-fomit-frame-pointer`, the default of `-O2` on amd64, has none. Build it with
+  `-fno-omit-frame-pointer`. Go keeps frame pointers.
+- `most samples have no symbols`: the binary is stripped, for Go with `-ldflags="-s -w"`.
+  The profile then names only the modules, such as `[app]`.
+- A frame can be missing when the compiler turned a call into a jump (a tail call), for
+  example `main` at `-O2`. That is not an error of corectx.
