@@ -1674,6 +1674,23 @@ R1 decided these points:
 | 2 | A live result always uses strict mode | `TestLiveValuesStrict` |
 | 3 | The "values read" event has the counts and no value | `TestValuesReadEvent` |
 
+R2 decided these points:
+
+- Strict mode on the real fixtures shows, for gdb,
+  `c = {cred = {user = 0x… <string, 3 bytes>, password = 0x… <string, 7 bytes>, port = 5432}, dsn = 0x… <string, 33 bytes>}`,
+  and for dlv, `SecretKey: []uint8 <array, 7 items>, Tokens: []string <array, 2 items>`.
+- A gdb char array such as `"abc", '\000' <repeats 29 times>` is one string, with all its
+  bytes. A top-level value runs to the end of its line, so its comma does not split it.
+- Strict output does not go through the name rule again: it holds no text of the
+  program, and the name rule would hide the sizes, which help.
+- Errors of `get_frame` and `get_locals` keep the normal redaction in strict mode too.
+  They are not structured, so strict mode would show nothing of them.
+- The event names its rules: `name`, `json`, `name-value`, `url`, `header`, `bearer`,
+  `jwt`, `aws`, `pem`, `long-token`, `card`, `operator-<n>`, and `strict`. It has the
+  number of values at the top level.
+- A live result is strict through `strictFor`. L3 routes live cores through `get_frame`
+  and `get_locals`, so the rule holds there by construction.
+
 ### D1: Go deadlocks
 
 The Go runtime prints "all goroutines are asleep - deadlock!" to stderr, and that text is
