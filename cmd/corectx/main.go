@@ -123,9 +123,13 @@ func main() {
 			fmt.Printf("skipped %s: %s\n", live.CleanName(s.Path), live.CleanName(s.Reason))
 		}
 	case cmd == "inspect" && len(args) == 1 && args[0] == "stacks":
+		// Kubernetes sends SIGTERM before SIGKILL. The Job then stops the debugger, and
+		// resumes a target that it left stopped.
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			maxPause := envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second)
-			files, _, err := live.Snapshot(context.Background(), os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
+			files, _, err := live.Snapshot(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
 				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot"}, m)
 			return files, err
 		})

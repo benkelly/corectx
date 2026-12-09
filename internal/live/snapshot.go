@@ -97,16 +97,16 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	began := time.Now()
 	out, err := o.Run(ctx, name, args, stdin)
 	pause := time.Since(began)
-	if errors.Is(err, ErrTimeLimit) {
-		// The kernel resumes a tracee when its tracer dies, but ptrace(2) calls that path
-		// buggy, so the error states what /proc shows.
-		if p, perr := ReadProc(proc, pid); perr == nil && (p.State == "T" || p.State == "t") {
-			return nil, "", fmt.Errorf("%w. The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", err, pid, p.State, pid)
-		}
-		return nil, "", fmt.Errorf("%w. The process runs on", err)
+	resume := o.Resume
+	if resume == nil {
+		resume = func(pid int) error { return syscall.Kill(pid, syscall.SIGCONT) }
 	}
+	note := settle(proc, pid, before, resume)
 	if err != nil {
-		return nil, "", err
+		if note == "" {
+			note = "The process runs on"
+		}
+		return nil, "", fmt.Errorf("%w. %s", err, note)
 	}
 	if _, err := same("after the snapshot"); err != nil {
 		return nil, "", err
@@ -138,6 +138,13 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 		c.Pod = m.Namespace + "/" + m.Pod
 	}
 	notes := []string{"WHY      " + reason}
+	if note != "" {
+		label := "STATE    "
+		if strings.Contains(note, "resumed") {
+			label = "RESUMED  "
+		}
+		notes = append(notes, label+note)
+	}
 	for i, s := range skipped {
 		if i == maxListed {
 			notes = append(notes, fmt.Sprintf("SKIPPED  and %d more files", len(skipped)-maxListed))
@@ -178,6 +185,9 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		err = cmd.Run()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("the debugger did not finish within live.maxPause of %s, so the Job stopped it: %w", maxPause, ErrTimeLimit)
+		}
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("the Job was stopped while the debugger ran, so it stopped the debugger: %w", ErrStopped)
 		}
 		if err != nil {
 			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(out.String()[:min(out.Len(), 300)]))
@@ -238,4 +248,28 @@ func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
 		return path[strings.LastIndexByte(path, '/')+1:], addr - start + off, true
 	}
 	return "", 0, false
+}
+
+// settle checks the target after the debugger ended, and returns a note, or "" if the
+// target runs. A debugger that dies during the attach can leave a SIGSTOP behind. So a
+// target that ran before and is in state T now gets SIGCONT. A target that its owner
+// stopped stays stopped. ptrace(2) calls the resume of a tracee buggy, so every note
+// states what /proc shows.
+func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
+	p, err := ReadProc(proc, pid)
+	if err != nil || p.Start != before.Start || (p.State != "T" && p.State != "t") {
+		return ""
+	}
+	if before.State == "T" {
+		return fmt.Sprintf("The process %d was stopped before the snapshot (state T), so the Job left it stopped", pid)
+	}
+	if p.State == "T" && resume(pid) == nil {
+		if q, err := ReadProc(proc, pid); err == nil && q.State != "T" && q.State != "t" {
+			return fmt.Sprintf("The debugger left the process %d stopped, and the Job resumed it with SIGCONT", pid)
+		}
+	}
+	if q, err := ReadProc(proc, pid); err == nil {
+		p = q
+	}
+	return fmt.Sprintf("The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", pid, p.State, pid)
 }

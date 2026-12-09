@@ -170,8 +170,21 @@ func startHelper(t *testing.T, pid int, debug string) *exec.Cmd {
 	t.Helper()
 	helper := exec.Command(os.Args[0], "-test.run=^TestLiveSnapshotHelper$")
 	helper.Env = append(os.Environ(), "CORECTX_TEST_DEBUGGER="+fmt.Sprintf(debug, pid), fmt.Sprintf("CORECTX_TEST_PID=%d", pid))
-	stdin, _ := helper.StdinPipe() // stays open: the debugger waits for commands
-	t.Cleanup(func() { stdin.Close() })
+	var out strings.Builder
+	helper.Stdout = &out
+	t.Cleanup(func() {
+		if strings.Contains(out.String(), "resumed") {
+			t.Log("the Job resumed a target that the debugger left stopped")
+		}
+	})
+	// The test keeps the write end open, so the debugger waits for commands. Wait closes a
+	// StdinPipe, and the debugger would then end at EOF, with no need for Pdeathsig.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper.Stdin = r
+	t.Cleanup(func() { w.Close(); r.Close() })
 	if err := helper.Start(); err != nil {
 		t.Fatal(err)
 	}
