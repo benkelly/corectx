@@ -53,9 +53,13 @@ A Go crash from `SIGABRT` that a person sent, for example to a server with no tr
 has no crashing goroutine. The goroutine lines still show each stack.
 
 A Go deadlock also has no crashing goroutine, because the runtime aborts on its own
-thread. If each goroutine with application code blocks, WHERE says `possible deadlock`
-instead, and WAITS counts the wait states. If one of them waits in a `select` with cases,
-WHERE stays unknown, because the state does not show whether a case is a timer.
+thread. If each goroutine with application code blocks, and no other goroutine can wake,
+WHERE says `possible deadlock` instead, and WAITS counts the wait states.
+
+WHERE stays unknown if any goroutine can wake, also one with no application code. For
+example, a listener in `IO wait`, a goroutine in `sleep` or a system call, or a goroutine
+in a `select` with cases. The state does not show whether a case is a timer. A program
+that calls `signal.Notify` always has such goroutines, so it never gets a deadlock claim.
 
 ## The image is empty in `meta.json`
 

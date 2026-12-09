@@ -1718,10 +1718,23 @@ application code waits: 52 in `chan receive`, one in `sync.Mutex.Lock`, and one 
   waits on a channel, a lock, a `select` with no timer, or a `WaitGroup`, WHERE says
   `possible deadlock: all <n> goroutines with application code wait`, and the card adds
   one line for each wait state, with the count. "Possible", because D1 proves no cycle.
-- A goroutine with application code that runs, is runnable, or can wake by itself means
-  no deadlock: `IO wait`, `sleep`, a system call, or a `select` with a timer. A healthy
-  server with no traffic waits in `IO wait` on its listener, so a `SIGABRT` dump of it is
-  not called a deadlock. Then WHERE stays as today.
+- Any goroutine that runs, is runnable, or can wake by itself means no deadlock, also
+  one with no application code: `IO wait`, `sleep`, a system call, or a `select` with a
+  timer. A healthy server with no traffic waits in `IO wait` on its listener. That
+  listener often runs in its own goroutine with only `net/http` frames, as in
+  `go srv.ListenAndServe()`. A `SIGABRT` dump of such a server is not called a deadlock.
+  Then WHERE stays as today.
+- The runtime's own idle states do not stop the claim: `force gc (idle)`,
+  `GC sweep wait`, `GC scavenge wait`, `finalizer wait`, `cleanup wait`,
+  `GOMAXPROCS updater (idle)`, `GC worker (idle)`, and `GC worker (active)`. A dead
+  goroutine of an extra M (status `_Gdeadextra`, used by cgo) does not stop it either.
+  dlv shows it with only a `runtime.goexit` frame and no state.
+- Known limit: a program that calls `signal.Notify` always has a goroutine in `select`
+  (`runtime.ensureSigM`), and one with no state (the `os/signal` loop, in a system
+  call). So it never gets a deadlock claim. The Go runtime does not report such a
+  deadlock either.
+- After a GC, dlv adds the raw `waitsince` value of the runtime to the state, for
+  example `[chan receive 5528134198806]`. corectx drops the number.
 - D1 does not apply to `snapshot_stacks`. When no goroutine can run, the Go runtime stops
   the process itself, so a running process always has a goroutine that can wake. A hung
   service is a partial deadlock, which needs a cycle proof. A snapshot card shows a
@@ -1734,7 +1747,7 @@ application code waits: 52 in `chan receive`, one in `sync.Mutex.Lock`, and one 
 - The wait states that block are `chan receive`, `chan send`, both `(nil chan)` forms,
   `select (no cases)`, `semacquire`, `sync.Cond.Wait`, `sync.Mutex.Lock`,
   `sync.RWMutex.Lock`, `sync.RWMutex.RLock`, and `sync.WaitGroup.Wait`. A goroutine with
-  no state runs or is runnable.
+  no state runs, is runnable, or is in a system call.
 - The crash card shows WAITS only for a possible deadlock. The snapshot card of a Go
   process always shows it, with each state of the goroutines with application code.
 
@@ -1745,6 +1758,9 @@ application code waits: 52 in `chan receive`, one in `sync.Mutex.Lock`, and one 
 | 5 | A snapshot card has a `WAITS` line and no deadlock claim | `TestSnapshotWaits` |
 | 2 | A crash where one goroutine with application code runs keeps WHERE unknown | `TestDeadlockNeedsAllWaiting` |
 | 3 | A crash with a crashing goroutine is never a deadlock | `TestDeadlockNotCrash` |
+| 6 | A server whose listener runs in a goroutine with no application code is not called a deadlock | `TestDeadlockWakerWithoutOwnCode`, with the crasher `shutdown` |
+| 7 | The runtime's idle states and a dead goroutine of an extra M keep the claim | `TestDeadlockRuntimeIdle` |
+| 8 | A state with the `waitsince` of dlv reads as the plain state | `TestParseDLVWaitSince` |
 
 ### D2: C lock cycles
 

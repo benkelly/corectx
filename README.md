@@ -152,5 +152,6 @@ pushes it to `ghcr.io/benkelly/corectx:0.4.0`, and pushes the chart to
   JWTs, keys, card numbers), plus the operator's own rules. It cannot find a secret with
   no known name and no known shape. It protects what the MCP server returns, not the cores
   in S3.
-- Go deadlock detection does not prove a cycle, and it does not see a deadlock in a
-  `select` with cases. C lock cycles and a token budget come later in M4.
+- Go deadlock detection does not prove a cycle. It does not see a deadlock in a `select`
+  with cases, or in a program that calls `signal.Notify`, because a goroutine that can
+  wake stops the claim. C lock cycles and a token budget come later in M4.
