@@ -131,7 +131,7 @@ func TestProfileNoFramePointers(t *testing.T) {
 func TestProfileCleansText(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 1, 100)
-	out := "spin 13 1.0:   10101010 cpu-clock: \n\t    1 evil\x1b[2Jname+0x1 (/tmp/spin)\n\t    2 main+0x1 (/tmp/spin)\n\t    3 _start+0x1 (/tmp/spin)\n\n"
+	out := "spin 13 1.0:   10101010 cpu-clock: \n\t    1 evil\x1b[2Jname+0x1 (/tmp/spin)\n\t    2 f;g+0x1 (/tmp/spin)\n\t    3 _start+0x1 (/tmp/spin)\n\n"
 	files, _, err := Profile(t.Context(), p.fs(), cid, "", profileOpts(&profileRun{out: out}), ResultMeta{Kind: "profile"})
 	if err != nil {
 		t.Fatal(err)
@@ -140,5 +140,9 @@ func TestProfileCleansText(t *testing.T) {
 		if strings.ContainsRune(string(b), '\x1b') {
 			t.Errorf("%s holds an escape sequence", name)
 		}
+	}
+	// ";" separates the frames of a folded stack, so a symbol cannot hold one.
+	if folded := strings.TrimSpace(string(files["profile.folded"])); strings.Count(folded, ";") != 3 {
+		t.Errorf("profile.folded %q: want 4 frames", folded)
 	}
 }

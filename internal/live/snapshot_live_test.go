@@ -343,6 +343,11 @@ func TestLiveProfileGo(t *testing.T) {
 // TestLiveProfileNoFramePointers: the card says why the stacks are short or unnamed.
 func TestLiveProfileNoFramePointers(t *testing.T) {
 	t.Run("C without frame pointers", func(t *testing.T) {
+		if runtime.GOARCH == "arm64" {
+			// The stacks are not short there, so the card has nothing to explain. The
+			// frame that is missing, main, is a tail call at -O2.
+			t.Skip("arm64: gcc keeps frame records in functions that call others; CI checks this on amd64")
+		}
 		pid := startTarget(t, "gcc", "-O2", "-fomit-frame-pointer", "/src/testdata/crashers/spin/spin.c")
 		if card := liveProfile(t, pid, 2); !strings.Contains(card, "frame pointers") {
 			t.Errorf("card:\n%s", card)
