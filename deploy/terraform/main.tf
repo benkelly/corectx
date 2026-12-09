@@ -32,7 +32,7 @@ resource "helm_release" "corectx" {
       agent     = { kernelDir = var.kernel_dir }
       mcp       = { existingSecret = var.mcp_existing_secret }
       live      = { enabled = var.live_enabled }
-      redaction = { names = var.redaction_names, patterns = var.redaction_patterns }
+      redaction = { names = var.redaction_names, patterns = var.redaction_patterns, strict = var.redaction_strict }
     }),
     yamlencode(var.extra_values),
   ]

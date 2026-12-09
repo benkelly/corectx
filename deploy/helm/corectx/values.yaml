@@ -74,6 +74,9 @@ redaction:
   # More regular expressions (Go RE2 syntax). Each match shows <redacted>. 100 entries
   # at most, of 500 characters at most. The built-in rules always stay.
   patterns: []
+  # Show no string, array, or map values of crash cores, only numbers, pointers, names,
+  # and types. Live cores always use it.
+  strict: false
 
 # Extra environment variables for both containers, for example OTEL_RESOURCE_ATTRIBUTES.
 extraEnv: []

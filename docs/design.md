@@ -1674,6 +1674,35 @@ R1 decided these points:
 | 2 | A live result always uses strict mode | `TestLiveValuesStrict` |
 | 3 | The "values read" event has the counts and no value | `TestValuesReadEvent` |
 
+R2 decided these points:
+
+- Strict mode on the real fixtures shows, for gdb,
+  `c = {cred = {user = 0x… <string, 3 bytes>, password = 0x… <string, 7 bytes>, port = 5432}, dsn = 0x… <string, 33 bytes>}`,
+  and for dlv, `SecretKey: []uint8 <array, 7 items>, Tokens: []string <array, 2 items>`.
+- A gdb char array such as `"abc", '\000' <repeats 29 times>` is one string, with all its
+  bytes. A top-level value runs to the end of its line, so its comma does not split it.
+- Strict output does not go through the name rule again: it holds no text of the
+  program, and the name rule would hide the sizes, which help.
+- Errors of `get_frame` and `get_locals` keep the normal redaction in strict mode too.
+  They are not structured, so strict mode would show nothing of them.
+- The event names its rules: `name`, `json`, `name-value`, `url`, `header`, `bearer`,
+  `jwt`, `aws`, `pem`, `long-token`, `card`, `operator-<n>`, and `strict`. It has the
+  number of values at the top level.
+- A live result is strict through `strictFor`. L3 routes live cores through `get_frame`
+  and `get_locals`, so the rule holds there by construction. L3 adds a test through the
+  MCP client for a live core, as `TestServerStrict` does for a crash core.
+- From the review of R2: strict mode never shows a value that normal mode hides. Under a
+  secret name, built-in or operator, it shows no number or pointer, and of a string only
+  its size. A kept number that passes the Luhn check is redacted.
+- Strict mode shows the names of functions, fields, types, and the symbol that gdb names
+  for a pointer, such as `0x… <the_fill>`. These are code, not data.
+- A failed read writes a "values read" event too, with `"error": true` and no text.
+- `CORECTX_REDACT_STRICT` must be `true`, `false`, or empty. Another value stops the
+  server, so a typo never turns strict mode off by surprise.
+- Later: gdb cuts a long string as `"abc"...`, and dlv as `"abc"...+100 more`. Strict
+  mode shows both as `<value not shown>`, which is safe. `<string, more than N bytes>`
+  would help the agent.
+
 ### D1: Go deadlocks
 
 The Go runtime prints "all goroutines are asleep - deadlock!" to stderr, and that text is

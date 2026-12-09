@@ -37,6 +37,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.maxOpenRequests` | `20` | the MCP server refuses a new request when this many are open in the namespace |
 | `live.controller.resources` | `{}` | controller resources |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
+| `redaction.strict` | `false` | show no string, array, or map value of a crash core, only numbers, pointers, names, and types. Live cores always use it |
 | `redaction.patterns` | `[]` | more regular expressions (Go RE2). Each match shows `<redacted>`. 100 entries at most, of 500 characters at most. The built-in rules always stay |
 | `extraEnv` | `[]` | more environment variables for both containers |
 
@@ -104,7 +105,7 @@ configure the provider. The module needs these variables:
 | `kernel_dir` | `agent.kernelDir` |
 | `mcp_existing_secret` | `mcp.existingSecret` |
 | `live_enabled` | `live.enabled` |
-| `redaction_names`, `redaction_patterns` | `redaction.*` |
+| `redaction_names`, `redaction_patterns`, `redaction_strict` | `redaction.*` |
 | `extra_values` | any other value, deep-merged |
 
 `release_name`, `namespace`, and `create_namespace` control the release. The outputs give
@@ -165,6 +166,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_KUBE_CONTEXT` | mcp | current context | in stdio mode, the kubeconfig context for the live tools |
 | `CORECTX_LIVE_WAIT` | mcp | `30s` | how long `ping_pod` waits for a result before it returns the live ID |
 | `CORECTX_REDACT_NAMES` | mcp | `[]` | `redaction.names`, as a JSON array of strings. A bad list stops the server |
+| `CORECTX_REDACT_STRICT` | mcp | not set | `true` turns strict mode on for crash cores. Another value than `true`, `false`, or empty stops the server. `redaction.strict` |
 | `CORECTX_REDACT_PATTERNS` | mcp | `[]` | `redaction.patterns`, as a JSON array of strings. A bad list or pattern stops the server |
 | `CORECTX_MCP_TOKEN` | mcp | not set | bearer token for HTTP, 32 characters or more, with no spaces or newline at the ends. Not set means every request is accepted, with one warning at start. Set but empty, the server does not start. stdio mode ignores it. Since 0.6.0 |
 | `CORECTX_CACHE` | mcp | `$TMPDIR/corectx-cache` for HTTP, the user cache folder plus `corectx` for stdio | folder for downloaded crashes. Processes can share it |

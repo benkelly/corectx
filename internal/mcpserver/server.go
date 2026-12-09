@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,11 +43,14 @@ var crashID = regexp.MustCompile(`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`)
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type handlers struct {
-	store    Store
-	cache    string
-	live     *Live
-	redactor *Redactor
-	mu       sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
+	store     Store
+	cache     string
+	live      *Live
+	redactor  *Redactor
+	strict    bool
+	events    *slog.Logger
+	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error)
+	mu        sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
 }
 
 // New returns an MCP server. cache is a folder for downloaded crashes.
@@ -57,13 +61,21 @@ func New(store Store, cache string) *mcp.Server {
 
 // Options are the optional parts of a server.
 type Options struct {
-	Live   *Live     // the live inspection tools, or nil
-	Redact *Redactor // the redaction rules, or nil for the built-in ones
+	Live   *Live        // the live inspection tools, or nil
+	Redact *Redactor    // the redaction rules, or nil for the built-in ones
+	Strict bool         // strict mode for every result of get_frame and get_locals
+	Events *slog.Logger // the "values read" events, or nil for slog.Default()
+
+	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error) // tests
 }
 
 // NewServer returns an MCP server with options.
 func NewServer(store Store, cache string, o Options) *mcp.Server {
-	h := &handlers{store: store, cache: cache, redactor: cmp.Or(o.Redact, defaultRedactor)}
+	h := &handlers{store: store, cache: cache, redactor: cmp.Or(o.Redact, defaultRedactor),
+		strict: o.Strict, events: cmp.Or(o.Events, slog.Default()), frameVars: o.frameVars}
+	if h.frameVars == nil {
+		h.frameVars = analyse.FrameVars
+	}
 	return h.server(o.Live)
 }
 
@@ -361,7 +373,7 @@ func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, 
 	if err != nil {
 		return "", err
 	}
-	out, err := analyse.FrameVars(ctx, filepath.Join(dir, "core"), filepath.Join(dir, "binary"),
+	out, err := h.frameVars(ctx, filepath.Join(dir, "core"), filepath.Join(dir, "binary"),
 		filepath.Join(dir, "root"), a.Thread, a.Frame, what)
 	if err != nil {
 		return "", err
@@ -371,7 +383,20 @@ func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, 
 	if f.File != "" {
 		head += fmt.Sprintf(" at %s:%d", f.File, f.Line)
 	}
-	return head + "\n" + what + ":\n" + h.redactor.Redact(out), nil
+	strict := h.strictFor(a.ID)
+	values := countValues(out)
+	var body string
+	var counts map[string]int
+	if strict {
+		body, counts = h.redactor.Strict(out), map[string]int{"strict": values}
+	} else {
+		body, counts = h.redactor.RedactCount(out)
+	}
+	// The record of a read: counts only, never a value. Over HTTP it has no user
+	// identity, because of the shared token.
+	h.events.Info("values read", "id", a.ID, "thread", a.Thread, "frame", a.Frame, "what", what,
+		"values", values, "strict", strict, "redactions", counts)
+	return head + "\n" + what + ":\n" + body, nil
 }
 
 // redactedVars runs vars, and redacts its errors too: an error of a debugger run can
@@ -379,6 +404,8 @@ func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, 
 func (h *handlers) redactedVars(ctx context.Context, a frameArgs, what string) (string, error) {
 	out, err := h.vars(ctx, a, what)
 	if err != nil {
+		// A failed read is recorded too, with no text: its error can quote values.
+		h.events.Info("values read", "id", a.ID, "thread", a.Thread, "frame", a.Frame, "what", what, "error", true)
 		return "", errors.New(h.redactor.Redact(err.Error()))
 	}
 	return out, nil
@@ -451,3 +478,12 @@ func compare(idA string, a *analyse.Crash, idB string, b *analyse.Crash) string 
 	}
 	return out.String()
 }
+
+// strictFor reports whether the values of a crash or a live result use strict mode.
+// A live result is always strict: it holds current values of a healthy service.
+func (h *handlers) strictFor(id string) bool { return h.strict || live.IDPattern.MatchString(id) }
+
+var topValue = regexp.MustCompile(`(?m)^[A-Za-z_][\w.\[\]*]* = `)
+
+// countValues counts the values at the top level of debugger output.
+func countValues(out string) int { return len(topValue.FindAllStringIndex(out, -1)) }

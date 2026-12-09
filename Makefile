@@ -33,6 +33,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! grep -nE '^[[:space:]]*UID=' README.md docs/*.md
 	! grep -n '@latest' Dockerfile
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --show-only templates/mcp.yaml | grep -A1 CORECTX_REDACT_PATTERNS | grep -qF 'value: "[]"'
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set redaction.strict=true --show-only templates/mcp.yaml | grep -A1 CORECTX_REDACT_STRICT | grep -qF 'value: "true"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set-json 'redaction.patterns=["a,b\"c"]' --set-json 'redaction.names=["pin"]' --show-only templates/mcp.yaml | grep -A1 CORECTX_REDACT_PATTERNS | grep -qF 'value: "[\"a,b\\\"c\"]"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_PAUSE | grep -q '"5s"'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -c '^kind: RoleBinding$$')" = 2

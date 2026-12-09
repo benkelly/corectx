@@ -91,6 +91,12 @@ variable "redaction_patterns" {
   default     = []
 }
 
+variable "redaction_strict" {
+  description = "Show no string, array, or map values of crash cores."
+  type        = bool
+  default     = false
+}
+
 variable "kernel_dir" {
   description = "Node folder as the host kernel sees it. Empty on normal nodes."
   type        = string
