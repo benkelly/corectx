@@ -1458,6 +1458,11 @@ L4 decided these points:
   with C runs on amd64 in CI, where the stacks are short and the card says so.
 - The Job of `profile` gets `/tmp` with a size limit and `HOME=/tmp`, like `stacks`. It
   never stops the process, so the pause rules do not apply.
+- From the review of L4: `RunDebugger` puts stderr after a mark line, after all of
+  stdout. The callers split it off before they parse, and the error for an empty result
+  shows it. The two PID checks of the profile have a test.
+- The Job deadline is `seconds + 60`, and the copy of up to 2 GiB runs before perf. For a
+  large target and 60 s, it can be tight. Check it with criterion 7 on a real node.
 
 ### Demo
 
@@ -1517,7 +1522,8 @@ owns. These risks remain after the fixes:
    - **L1b (done, 0.9.0):** process statistics, and the choice of container and process.
    - **L2 (done, 0.10.0):** live stack snapshot.
    - **L3:** core snapshot. It needs the redaction of M4.
-   - **L4 (done, 0.11.0):** CPU profile.
+   - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is not
+     checked yet.
 
 ## Findings from M2
 

@@ -159,3 +159,6 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
   The profile then names only the modules, such as `[app]`.
 - A frame can be missing when the compiler turned a call into a jump (a tail call), for
   example `main` at `-O2`. That is not an error of corectx.
+- The profile Job fails, or the request says that the Job ended early: `perf script`
+  keeps all samples in memory, and on a node with many cores a long profile can pass the
+  1 GiB limit of the Job. Ask for fewer seconds.
