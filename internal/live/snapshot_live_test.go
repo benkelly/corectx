@@ -121,8 +121,10 @@ func TestLiveSnapshotTimeout(t *testing.T) {
 			p, _ := ReadProc(os.DirFS("/proc"), pid)
 			o := SnapshotOptions{MaxPause: 20 * time.Millisecond, Run: RunDebugger(20 * time.Millisecond), Copy: CopyFiles, Dir: t.TempDir()}
 			_, _, err := SnapshotPID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
-			if !errors.Is(err, ErrTimeLimit) || !strings.Contains(err.Error(), "runs on") {
-				t.Fatalf("err %v; want the time limit, and a target that runs on", err)
+			// A limit during the attach of dlv can leave a SIGSTOP. Then the Job resumes the
+			// target, and says so. runsOn below checks the real state either way.
+			if !errors.Is(err, ErrTimeLimit) || (!strings.Contains(err.Error(), "runs on") && !strings.Contains(err.Error(), "resumed it")) {
+				t.Fatalf("err %v; want the time limit, and a target that runs on or that the Job resumed", err)
 			}
 			runsOn(t, pid)
 			noDebugger(t)
