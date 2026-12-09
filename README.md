@@ -154,4 +154,6 @@ pushes it to `ghcr.io/benkelly/corectx:0.4.0`, and pushes the chart to
   in S3.
 - Go deadlock detection does not prove a cycle. It does not see a deadlock in a `select`
   with cases, or in a program that calls `signal.Notify`, because a goroutine that can
-  wake stops the claim. C lock cycles and a token budget come later in M4.
+  wake stops the claim. C lock cycles come later in M4.
+- A tool result or a resource read over 16,000 characters (`mcp.maxResult`) is cut at a
+  line. The last line says how much was cut, and how to narrow the request.

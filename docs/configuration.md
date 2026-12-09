@@ -25,6 +25,7 @@ from chart values. The Terraform module sets the chart values.
 | `mcp.existingSecret` | empty | Secret with the key `token` (32 characters or more). Each HTTP request must then send `Authorization: Bearer <token>`. Since 0.6.0 |
 | `mcp.port` | `8080` | MCP server port |
 | `mcp.cacheSizeLimit` | `2Gi` | size limit of the crash download cache |
+| `mcp.maxResult` | `16000` | the size budget of each tool result and resource read, in characters, 1000 or more. A longer result is cut at a line, with a note |
 | `mcp.resources` | `{}` | MCP server resources |
 | `live.enabled` | `false` | install the `InspectRequest` resource, its admission policy, the roles `corectx-requester` and `corectx-approver`, and the controller. Preview since 0.8.0: this version runs the kinds `ping`, `stats` (since 0.9.0), `stacks` (since 0.10.0), and `profile` (since 0.11.0) |
 | `live.autoApprove` | `[ping, stats]` | kinds that run with no approval: `ping`, `stats`, or both. `[]` means every request needs an approval. Another name stops the controller at start |
@@ -152,6 +153,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_HOST_DIR` | agent | same as `CORECTX_DIR` | the same folder, as the kernel sees it |
 | `NODE_NAME` | agent | none | node name, added to each crash ID |
 | `CORECTX_MCP_ADDR` | mcp | `:8080` | listen address |
+| `CORECTX_MCP_MAX_RESULT` | mcp | `16000` | `mcp.maxResult`. A value that is not a number of 1000 or more stops the server |
 | `POD_NAMESPACE` | controller | none (required) | namespace of the inspection Jobs. The chart sets it |
 | `CORECTX_LIVE_IMAGE` | controller | none (required) | image of the inspection Jobs. The chart sets the corectx image |
 | `CORECTX_LIVE_AUTO_APPROVE` | controller | `ping,stats` | `live.autoApprove`. Set but empty means none |

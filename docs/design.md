@@ -1801,6 +1801,19 @@ request: a `limit` or a `namespace` for the lists, one thread with `get_thread` 
 card. No tool has an offset today, and B1 adds none, so the note never promises "the
 rest".
 
+- The note is the last line. For example, `list_crashes` with a limit of 100 on 63
+  crashes, with a budget of 1000, ends with
+  `… 4453 of 5293 characters not shown (result limit 1000). Pass a smaller limit, or a namespace.`
+  Characters are Unicode characters, not bytes.
+- The hint for `list_live` names only `limit`, because `list_live` does not filter by
+  namespace. The hint for the crash list resource names `list_crashes`. The hint for a
+  card is for any result that has `[ids: ...]`. Other results get no hint.
+- An error result keeps the budget too. The cut runs after redaction, at a line, so it
+  never cuts a redaction marker.
+- A first line longer than the budget is dropped. Then the note is the only line.
+- `CORECTX_MCP_MAX_RESULT` must be a number of 1000 or more. Another value stops the
+  server. The chart value is `mcp.maxResult`.
+
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
 | 1 | No tool result has more characters than the budget | `TestResultBudget`, for each tool |
@@ -1844,7 +1857,7 @@ rest".
    - **R2 (done, 0.12.0):** strict mode for live cores, and a record of each read of values.
    - **D1 (done):** Go deadlocks.
    - **D2:** C lock cycles.
-   - **B1:** one size budget for each tool result.
+   - **B1 (done):** one size budget for each tool result.
 6. **M5 (in progress):** live inspection of a running service. Each stage is built test
    first.
    - **L1a (done, 0.8.0):** `InspectRequest`, the approval policy, the controller, and a
