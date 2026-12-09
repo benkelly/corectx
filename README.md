@@ -60,7 +60,7 @@ When a process crashes, the kernel gives the core to the helper. The agent then 
 the pod metadata, writes the card, and uploads everything to S3.
 
 ```sh
-helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.10.0 \
+helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.11.0 \
   -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
 ```
 
