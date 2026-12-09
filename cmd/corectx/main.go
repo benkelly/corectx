@@ -277,18 +277,22 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 		log.Fatal(err)
 	}
 	store := mcpserver.S3Store{Client: client, Bucket: bucket}
+	red, err := mcpserver.NewRedactor(os.Getenv("CORECTX_REDACT_NAMES"), os.Getenv("CORECTX_REDACT_PATTERNS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	o := mcpserver.Options{Redact: red}
 	if !liveEnabled(stdio) {
 		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
 			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")
 		}
-		return mcpserver.New(store, cache)
+		return mcpserver.NewServer(store, cache, o)
 	}
-	l, err := newLive(stdio)
-	if err != nil {
+	if o.Live, err = newLive(stdio); err != nil {
 		log.Printf("warning: the live tools are off: %v", err)
-		return mcpserver.New(store, cache)
+		o.Live = nil
 	}
-	return mcpserver.NewWithLive(store, cache, l)
+	return mcpserver.NewServer(store, cache, o)
 }
 
 // newLive connects to the Kubernetes API: in stdio mode with the kubeconfig of the user, in

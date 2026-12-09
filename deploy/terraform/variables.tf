@@ -79,6 +79,18 @@ variable "live_enabled" {
   default     = false
 }
 
+variable "redaction_names" {
+  description = "More secret names for the values that get_frame and get_locals return."
+  type        = list(string)
+  default     = []
+}
+
+variable "redaction_patterns" {
+  description = "More regular expressions (Go RE2) whose matches are redacted."
+  type        = list(string)
+  default     = []
+}
+
 variable "kernel_dir" {
   description = "Node folder as the host kernel sees it. Empty on normal nodes."
   type        = string

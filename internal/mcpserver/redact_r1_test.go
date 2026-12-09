@@ -107,6 +107,12 @@ func TestRedactEscapes(t *testing.T) {
 	out := redact(in)
 	noSecret(t, "escapes", out)
 	keeps(t, "escapes", out, `note = 0x1 "a\", password = \"x {"`, "port = 5432")
+	in = `password = 0x1 "hun,ter}2", port = 5432`
+	out = redact(in)
+	if strings.Contains(out, "ter") {
+		t.Errorf("a comma and a brace inside a secret string cut its value short: %s", out)
+	}
+	keeps(t, "comma in a secret", out, "password = <redacted>, port = 5432")
 	in = `title = "}", key = 0x3 "hunter2", n = 1`
 	out = redact(in)
 	noSecret(t, "brace in a string", out)

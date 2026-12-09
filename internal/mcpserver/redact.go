@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"encoding/json"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -9,49 +11,237 @@ import (
 const (
 	maxLineRunes = 200
 	maxLines     = 100
+	maxRules     = 100 // operator names or patterns
+	maxRuleLen   = 500
+	redacted     = "<redacted>"
 )
 
 var (
-	assignment = regexp.MustCompile(`^(\s*)([\w.\[\]*]+) = `)
-	secretName = regexp.MustCompile(`(?i)pass|secret|token|key|auth|cookie|credential|session`)
-	longToken  = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
+	secretWords = `pass|secret|token|key|auth|cookie|credential|session`
+
+	// Shape rules. Each runs on the whole text, after the name rule.
+	shapes = []struct {
+		re   *regexp.Regexp
+		repl string
+	}{
+		// a password in a URL: keep the scheme, the user, and the host
+		{regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"]+:)[^\s@/"]+@`), "${1}" + redacted + "@"},
+		{regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|set-cookie|cookie|x-api-key)(\s*:\s*)[^"\n]*`), "${1}${2}" + redacted},
+		{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+`), "${1} " + redacted},
+		// NAME=value inside a string, as in environ, argv, and URL queries
+		{regexp.MustCompile(`(?i)\b([\w.-]*(?:` + secretWords + `)[\w.-]*)=([^\s&"',;]+)`), "${1}=" + redacted},
+		{regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`), redacted},
+		{regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`), redacted},
+		{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[^"]*`), redacted},
+		{regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`), redacted},
+	}
+	cardNumber = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
+	identifier = regexp.MustCompile(`^[A-Za-z_][\w.\[\]*]*`)
 )
 
-// Redactor masks secret values in debugger output.
-type Redactor struct{}
+// Redactor masks secret values in debugger output. Redaction by name and shape cannot
+// be complete: a secret with no known name and no known shape passes.
+type Redactor struct {
+	names    *regexp.Regexp
+	patterns []*regexp.Regexp
+}
 
 // NewRedactor builds a Redactor with the built-in rules, and the operator's names and
-// patterns, each a JSON array of strings.
+// patterns, each a JSON array of strings (CORECTX_REDACT_NAMES, CORECTX_REDACT_PATTERNS).
+// An empty value means none. Operator rules add to the built-in ones, and never remove
+// one. Patterns use RE2, so no pattern can take exponential time.
 func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
-	return &Redactor{}, nil
+	names, err := ruleList("CORECTX_REDACT_NAMES", namesJSON)
+	if err != nil {
+		return nil, err
+	}
+	words := secretWords
+	for _, n := range names {
+		words += "|" + regexp.QuoteMeta(n)
+	}
+	r := &Redactor{names: regexp.MustCompile(`(?i)` + words)}
+	patterns, err := ruleList("CORECTX_REDACT_PATTERNS", patternsJSON)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range patterns {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return nil, fmt.Errorf("CORECTX_REDACT_PATTERNS: pattern %q: %w", p, err)
+		}
+		r.patterns = append(r.patterns, re)
+	}
+	return r, nil
+}
+
+func ruleList(env, s string) ([]string, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(s), &list); err != nil {
+		return nil, fmt.Errorf("%s: want a JSON array of strings: %w", env, err)
+	}
+	if len(list) > maxRules {
+		return nil, fmt.Errorf("%s: %d entries, the limit is %d", env, len(list), maxRules)
+	}
+	for _, x := range list {
+		if x == "" || len(x) > maxRuleLen {
+			return nil, fmt.Errorf("%s: each entry needs 1 to %d characters", env, maxRuleLen)
+		}
+	}
+	return list, nil
 }
 
 var defaultRedactor, _ = NewRedactor("", "")
 
 func redact(s string) string { return defaultRedactor.Redact(s) }
 
-// Redact masks values of variables with secret-like names and long token-like strings,
-// then shortens long lines and long output.
+// Redact masks secret values, then shortens long lines and long output.
 func (r *Redactor) Redact(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
+	s = r.byName(strings.TrimSpace(s))
+	for _, sh := range shapes {
+		s = sh.re.ReplaceAllString(s, sh.repl)
+	}
+	s = cardNumber.ReplaceAllStringFunc(s, func(m string) string {
+		if luhn(m) {
+			return redacted
+		}
+		return m
+	})
+	for _, re := range r.patterns {
+		s = re.ReplaceAllString(s, redacted)
+	}
+	lines := strings.Split(s, "\n")
 	extra := 0
 	if len(lines) > maxLines {
 		extra = len(lines) - maxLines
 		lines = lines[:maxLines]
 	}
 	for i, l := range lines {
-		if m := assignment.FindStringSubmatch(l); m != nil && secretName.MatchString(m[2]) {
-			l = m[0] + "<redacted>"
+		if rs := []rune(l); len(rs) > maxLineRunes {
+			lines[i] = string(rs[:maxLineRunes]) + "…"
 		}
-		l = longToken.ReplaceAllString(l, "<redacted>")
-		if r := []rune(l); len(r) > maxLineRunes {
-			l = string(r[:maxLineRunes]) + "…"
-		}
-		lines[i] = l
 	}
 	out := strings.Join(lines, "\n")
 	if extra > 0 {
 		out += "\n… " + strconv.Itoa(extra) + " more lines"
 	}
 	return out
+}
+
+// byName replaces the value of each pair whose name is secret: "name = value" (gdb),
+// "Name: value" (dlv fields), and "\"key\": value" (dlv maps), also inside a struct. A
+// value ends at a comma, a closing bracket, or a new line at its own depth, outside
+// strings, so a struct value over several lines goes as a whole.
+func (r *Redactor) byName(s string) string {
+	var b strings.Builder
+	start := true // at a place where a name can begin
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c == '"' || c == '\'' {
+			end := literalEnd(s, i)
+			lit := s[i:end]
+			if c == '"' && start {
+				if n := pairSep(s, end); n > 0 && r.names.MatchString(lit[1:len(lit)-1]) {
+					b.WriteString(lit + s[end:end+n] + redacted)
+					i = valueEnd(s, end+n)
+					start = false
+					continue
+				}
+			}
+			b.WriteString(lit)
+			i, start = end, false
+			continue
+		}
+		if start {
+			if m := identifier.FindString(s[i:]); m != "" {
+				if n := pairSep(s, i+len(m)); n > 0 && r.names.MatchString(m) {
+					b.WriteString(m + s[i+len(m):i+len(m)+n] + redacted)
+					i = valueEnd(s, i+len(m)+n)
+					start = false
+					continue
+				}
+				b.WriteString(m)
+				i += len(m)
+				start = false
+				continue
+			}
+		}
+		b.WriteByte(c)
+		start = strings.IndexByte(" \t\n{([,", c) >= 0
+		i++
+	}
+	return b.String()
+}
+
+// pairSep returns the length of " = " or ": " at i, or 0.
+func pairSep(s string, i int) int {
+	for _, sep := range []string{" = ", ": "} {
+		if strings.HasPrefix(s[i:], sep) {
+			return len(sep)
+		}
+	}
+	return 0
+}
+
+// literalEnd returns the end of the string or char literal that starts at i.
+func literalEnd(s string, i int) int {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			j++
+		case q:
+			return j + 1
+		case '\n':
+			if q == '\'' {
+				return j // a lone quote in text, not a literal
+			}
+		}
+	}
+	return len(s)
+}
+
+// valueEnd returns where the value that starts at i ends.
+func valueEnd(s string, i int) int {
+	depth := 0
+	for j := i; j < len(s); {
+		switch c := s[j]; {
+		case c == '"' || c == '\'':
+			j = literalEnd(s, j)
+			continue
+		case c == '{' || c == '[' || c == '(':
+			depth++
+		case c == '}' || c == ']' || c == ')':
+			if depth == 0 {
+				return j
+			}
+			depth--
+		case (c == ',' || c == '\n') && depth == 0:
+			return j
+		}
+		j++
+	}
+	return len(s)
+}
+
+// luhn reports whether the digits of s pass the Luhn check of card numbers.
+func luhn(s string) bool {
+	sum, double := 0, false
+	for i := len(s) - 1; i >= 0; i-- {
+		c := s[i]
+		if c < '0' || c > '9' {
+			continue
+		}
+		d := int(c - '0')
+		if double {
+			if d *= 2; d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+		double = !double
+	}
+	return sum%10 == 0
 }

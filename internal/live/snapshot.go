@@ -88,7 +88,7 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	if _, err := same("after the copy, so the debugger did not attach"); err != nil {
 		return nil, "", err
 	}
-	rt, name, args, stdin := "c", "gdb", []string{"-batch", "-nx", "-iex", "set auto-load off",
+	rt, name, args, stdin := "c", "gdb", []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none",
 		"-iex", "set sysroot " + o.Dir, "-iex", "set solib-search-path " + analyse.LibDirs(o.Dir),
 		"-ex", "set pagination off", "-ex", "set width 0", "-ex", "thread apply all bt 64", exe, "-p", strconv.Itoa(pid)}, ""
 	if _, err := buildinfo.ReadFile(exe); err == nil {

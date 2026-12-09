@@ -42,10 +42,11 @@ var crashID = regexp.MustCompile(`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`)
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type handlers struct {
-	store Store
-	cache string
-	live  *Live
-	mu    sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
+	store    Store
+	cache    string
+	live     *Live
+	redactor *Redactor
+	mu       sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
 }
 
 // New returns an MCP server. cache is a folder for downloaded crashes.
@@ -62,12 +63,16 @@ type Options struct {
 
 // NewServer returns an MCP server with options.
 func NewServer(store Store, cache string, o Options) *mcp.Server {
-	return NewWithLive(store, cache, o.Live)
+	h := &handlers{store: store, cache: cache, redactor: cmp.Or(o.Redact, defaultRedactor)}
+	return h.server(o.Live)
 }
 
 // NewWithLive returns an MCP server. With l, it also has the live inspection tools.
 func NewWithLive(store Store, cache string, l *Live) *mcp.Server {
-	h := &handlers{store: store, cache: cache}
+	return NewServer(store, cache, Options{Live: l})
+}
+
+func (h *handlers) server(l *Live) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "corectx", Version: Version}, &mcp.ServerOptions{Instructions: instructions})
 	closed := false // the tools read only the crash store
 	tool := func(name, title, description string) *mcp.Tool {
@@ -366,11 +371,21 @@ func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, 
 	if f.File != "" {
 		head += fmt.Sprintf(" at %s:%d", f.File, f.Line)
 	}
-	return head + "\n" + what + ":\n" + redact(out), nil
+	return head + "\n" + what + ":\n" + h.redactor.Redact(out), nil
+}
+
+// redactedVars runs vars, and redacts its errors too: an error of a debugger run can
+// quote its output, with values.
+func (h *handlers) redactedVars(ctx context.Context, a frameArgs, what string) (string, error) {
+	out, err := h.vars(ctx, a, what)
+	if err != nil {
+		return "", errors.New(h.redactor.Redact(err.Error()))
+	}
+	return out, nil
 }
 
 func (h *handlers) getFrame(ctx context.Context, _ *mcp.CallToolRequest, a frameArgs) (*mcp.CallToolResult, any, error) {
-	out, err := h.vars(ctx, a, "args")
+	out, err := h.redactedVars(ctx, a, "args")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -378,7 +393,7 @@ func (h *handlers) getFrame(ctx context.Context, _ *mcp.CallToolRequest, a frame
 }
 
 func (h *handlers) getLocals(ctx context.Context, _ *mcp.CallToolRequest, a frameArgs) (*mcp.CallToolResult, any, error) {
-	out, err := h.vars(ctx, a, "locals")
+	out, err := h.redactedVars(ctx, a, "locals")
 	if err != nil {
 		return nil, nil, err
 	}
