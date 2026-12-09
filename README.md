@@ -148,5 +148,8 @@ pushes it to `ghcr.io/benkelly/corectx:0.4.0`, and pushes the chart to
 
 - Linux 64-bit core files only.
 - The agent runs gdb on untrusted cores in a privileged pod.
-- Redaction uses fixed rules on variable names and token-like strings only.
-- No token budget or deadlock detection yet. These come in M4.
+- Redaction uses rules on names and on the shape of values (URLs with passwords, tokens,
+  JWTs, keys, card numbers), plus the operator's own rules. It cannot find a secret with
+  no known name and no known shape. It protects what the MCP server returns, not the cores
+  in S3.
+- No token budget or deadlock detection yet. These come later in M4.
