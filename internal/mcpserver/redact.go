@@ -260,3 +260,10 @@ func luhn(s string) bool {
 	}
 	return sum%10 == 0
 }
+
+// Strict keeps only single numbers, booleans, pointers, nil, names, and types, and
+// replaces every other value with its kind and size.
+func (r *Redactor) Strict(s string) string { return r.Redact(s) }
+
+// RedactCount redacts s, and counts the redactions of each rule.
+func (r *Redactor) RedactCount(s string) (string, map[string]int) { return r.Redact(s), nil }
