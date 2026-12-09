@@ -26,7 +26,7 @@ from chart values. The Terraform module sets the chart values.
 | `mcp.port` | `8080` | MCP server port |
 | `mcp.cacheSizeLimit` | `2Gi` | size limit of the crash download cache |
 | `mcp.resources` | `{}` | MCP server resources |
-| `live.enabled` | `false` | install the `InspectRequest` resource, its admission policy, the roles `corectx-requester` and `corectx-approver`, and the controller. Preview since 0.8.0: this version runs the kinds `ping`, `stats` (since 0.9.0), and `stacks` (since 0.10.0) |
+| `live.enabled` | `false` | install the `InspectRequest` resource, its admission policy, the roles `corectx-requester` and `corectx-approver`, and the controller. Preview since 0.8.0: this version runs the kinds `ping`, `stats` (since 0.9.0), `stacks` (since 0.10.0), and `profile` (since 0.11.0) |
 | `live.autoApprove` | `[ping, stats]` | kinds that run with no approval: `ping`, `stats`, or both. `[]` means every request needs an approval. Another name stops the controller at start |
 | `live.requestTTL` | `15m` | a request expires this long after its creation |
 | `live.keepRequests` | `24h` | the controller deletes a finished request after this time |
@@ -112,7 +112,7 @@ module "corectx" {
   source = "github.com/benkelly/corectx//deploy/terraform"
 
   image_repository = "registry.example.com/corectx"
-  image_tag        = "0.10.0"
+  image_tag        = "0.11.0"
   s3_endpoint      = "s3.eu-west-1.amazonaws.com"
   s3_bucket        = "example-corectx"
   otel_endpoint    = "http://otel-collector.observability:4318"

@@ -33,7 +33,7 @@ host. Always run `make demo-down` when you finish.
 3. Install the chart from GitHub Packages. Replace the version with the latest release:
 
    ```sh
-   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.10.0 \
+   helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.11.0 \
      -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
    ```
 
@@ -65,7 +65,7 @@ characters or more, and set the chart value `mcp.existingSecret`:
 
 ```sh
 kubectl -n corectx create secret generic corectx-mcp-token --from-literal=token="$(openssl rand -hex 32)"
-helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.10.0 -n corectx \
+helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.11.0 -n corectx \
   --reuse-values --set mcp.existingSecret=corectx-mcp-token
 export CORECTX_MCP_TOKEN="$(kubectl -n corectx get secret corectx-mcp-token -o jsonpath='{.data.token}' | base64 -d)"
 ```
@@ -116,7 +116,7 @@ or later:
 claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
   -e AWS_PROFILE=default \
   -- docker run -i --rm -e S3_ENDPOINT -e S3_SECURE -e AWS_PROFILE \
-  -v "$HOME/.aws:/root/.aws:ro" ghcr.io/benkelly/corectx:0.10.0 corectx mcp --stdio
+  -v "$HOME/.aws:/root/.aws:ro" ghcr.io/benkelly/corectx:0.11.0 corectx mcp --stdio
 ```
 
 In the image, a `credential_process` must name a command that exists in the image.
@@ -168,14 +168,15 @@ Live inspection is a preview, since 0.8.0. An agent can ping a pod: a short Job 
 node of the pod returns the node name and the number of processes. Since 0.9.0, it can
 also sample the statistics of a process (see "Inspect a running service"). Since 0.10.0,
 it can take a stack snapshot, which stops the process for a short time and always needs
-a person to approve. Later versions add cores and profiles.
+a person to approve. Since 0.11.0, it can profile the CPU (see "Profile the CPU"). A
+later version adds cores.
 
 1. Install the chart with `live.enabled`. The Jobs run in the release namespace with
    `hostPID`, so that namespace needs the Pod Security level `privileged`:
 
    ```sh
    kubectl label namespace corectx pod-security.kubernetes.io/enforce=privileged
-   helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.10.0 -n corectx \
+   helm upgrade corectx oci://ghcr.io/benkelly/charts/corectx --version 0.11.0 -n corectx \
      --reuse-values --set live.enabled=true
    ```
 
