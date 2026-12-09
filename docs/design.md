@@ -1288,6 +1288,9 @@ L2-3a decided these points:
   keep the limits, so the kubelet of a full node admits them.
 - For L2-3b: the test for a killed Job (criterion 6) must fail without `Pdeathsig`. No
   test in L2-3a covers that flag.
+- For L2-3b: a limit on the number of threads in `crash.json`. The time limit already
+  bounds the output, and a cap changes the merge of equal stacks on the card, so L2-3b
+  measures it with the target of 1,000 goroutines (criterion 11) first.
 
 L2-2 decided these points:
 
