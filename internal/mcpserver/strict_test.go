@@ -163,6 +163,8 @@ func TestStrictNeverShowsMore(t *testing.T) {
 		{`employee_ref = 42`, `employee_ref = <redacted>`},
 		{`password = 0x1 "hunter2"`, `password = <string, 7 bytes>`},
 		{`c = {pass = 0xaaaa <x>, port = 5432}`, `c = {pass = <redacted>, port = 5432}`},
+		{`secret = {a = 1, b = 2}`, `secret = <redacted>`},
+		{`main.X {Secret: main.Pair {Hi: 12345, Lo: 67890}, Port: 1}`, `main.X {Secret: <redacted>, Port: 1}`},
 	} {
 		if out := r.Strict(tt.in); out != tt.want {
 			t.Errorf("Strict(%s) = %s; want %s", tt.in, out, tt.want)
