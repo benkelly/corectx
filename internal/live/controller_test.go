@@ -391,6 +391,7 @@ func TestControllerJobSpec(t *testing.T) {
 	}
 	p := pod("web-0", "n1", "u1", true)
 	pt := []corev1.Capability{"DAC_READ_SEARCH", "SYS_PTRACE"}
+	stop := append(slices.Clone(pt), "KILL") // to resume a target that a dead debugger left stopped
 	for _, tt := range []struct {
 		name string
 		spec Spec
@@ -399,8 +400,8 @@ func TestControllerJobSpec(t *testing.T) {
 		{"ping", Spec{Kind: "ping"}, nil},
 		{"stats", Spec{Kind: "stats", Seconds: 5}, nil},
 		{"stats full", Spec{Kind: "stats", Full: true}, pt},
-		{"stacks", Spec{Kind: "stacks"}, pt},
-		{"core", Spec{Kind: "core"}, pt},
+		{"stacks", Spec{Kind: "stacks"}, stop},
+		{"core", Spec{Kind: "core"}, stop},
 		{"profile", Spec{Kind: "profile", Seconds: 10}, append(slices.Clone(pt), "PERFMON")},
 	} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"}, Spec: tt.spec}
@@ -815,6 +816,40 @@ func TestSnapshotJobSpec(t *testing.T) {
 	if !slices.Equal(ct.Args, []string{"corectx", "inspect", "stacks"}) {
 		t.Errorf("args %v", ct.Args)
 	}
+}
+
+// TestControllerJobKilledWarns: a stopping Job that ended with no message died before it
+// could check the target. The request must tell a person that the process may be stopped.
+func TestControllerJobKilledWarns(t *testing.T) {
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil), pod("web-1", "n1", "u2", true)),
+		req("stacks", "web-0", "stacks", approvedBy("bob", "u1")), req("ping", "web-1", "ping"))
+	e.reconcile(t)
+	e.finishJob(t, "stacks", "", false)
+	e.finishJob(t, "ping", "", false)
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "stacks"), Failed, "may be stopped")
+	wantPhase(t, e.get(t, "stacks"), Failed, "kill -CONT")
+	if m := e.get(t, "ping").Status.Message; strings.Contains(m, "may be stopped") {
+		t.Errorf("ping never stops a process: %q", m)
+	}
+}
+
+// TestControllerJobKilledWithLogs: with FallbackToLogsOnError, a Job that SIGKILL ended
+// has its last log lines as the message. Exit code 137 still means it never checked.
+func TestControllerJobKilledWithLogs(t *testing.T) {
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", "stacks", approvedBy("bob", "u1")))
+	e.reconcile(t)
+	j := e.jobFor(t, "r1")
+	j.Status.Failed = 1
+	j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue}}
+	e.kube.BatchV1().Jobs("corectx").UpdateStatus(t.Context(), j, metav1.UpdateOptions{})
+	e.kube.CoreV1().Pods("corectx").Create(t.Context(), &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: j.Name + "-x", Namespace: "corectx", Labels: map[string]string{batchv1.JobNameLabel: j.Name}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "inspect",
+			State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Message: "copy of the mapped files"}}}}},
+	}, metav1.CreateOptions{})
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Failed, "may be stopped")
 }
 
 func TestPing(t *testing.T) {

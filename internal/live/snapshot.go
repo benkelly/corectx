@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -19,8 +20,15 @@ import (
 	"github.com/benkelly/corectx/internal/analyse"
 )
 
+// maxThreads is the number of threads that a snapshot keeps.
+const maxThreads = 10000
+
 // ErrTimeLimit is the error of a debugger that RunDebugger stopped at live.maxPause.
 var ErrTimeLimit = errors.New("time limit")
+
+// ErrStopped is the error of a debugger that RunDebugger stopped because its context
+// ended: Kubernetes sent SIGTERM to the Job.
+var ErrStopped = errors.New("stopped")
 
 // Debugger runs one debugger command with stdin, and returns its output.
 type Debugger func(ctx context.Context, name string, args []string, stdin string) (string, error)
@@ -33,10 +41,12 @@ type SnapshotOptions struct {
 	// of the executable, and the mapped files that it skipped.
 	Copy func(pid int, dir string) (exe string, skipped []Skip, err error)
 	Dir  string
+	// Resume sends SIGCONT to a target that the debugger left stopped. Nil means kill(2).
+	Resume func(pid int) error
 }
 
 // Snapshot picks the process of a container, and takes the stacks of all its threads.
-func Snapshot(proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+func Snapshot(ctx context.Context, proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
 	pids, err := ContainerPIDs(proc, containerID)
 	if err != nil {
 		return nil, "", err
@@ -51,14 +61,14 @@ func Snapshot(proc fs.FS, containerID, process string, o SnapshotOptions, m Resu
 	if err != nil {
 		return nil, "", err
 	}
-	return SnapshotPID(proc, chosen.PID, chosen.Start, reason, o, m)
+	return SnapshotPID(ctx, proc, chosen.PID, chosen.Start, reason, o, m)
 }
 
 // SnapshotPID takes the stacks of all threads of one process. start is its start time
 // from the choice of the process. The PID must keep it at the start, directly before the
 // attach, and at the end, so that the debugger never stops another process. Every
 // function name and path in the card is text from the target, so it is cleaned.
-func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
 	same := func(when string) (Proc, error) {
 		p, err := ReadProc(proc, pid)
 		if err != nil || p.Start != start {
@@ -88,18 +98,18 @@ func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOpt
 			"goroutines -t 50\nexit\nn\n"
 	}
 	began := time.Now()
-	out, err := o.Run(context.Background(), name, args, stdin)
+	out, err := o.Run(ctx, name, args, stdin)
 	pause := time.Since(began)
-	if errors.Is(err, ErrTimeLimit) {
-		// The kernel resumes a tracee when its tracer dies, but ptrace(2) calls that path
-		// buggy, so the error states what /proc shows.
-		if p, perr := ReadProc(proc, pid); perr == nil && (p.State == "T" || p.State == "t") {
-			return nil, "", fmt.Errorf("%w. The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", err, pid, p.State, pid)
-		}
-		return nil, "", fmt.Errorf("%w. The process runs on", err)
+	resume := o.Resume
+	if resume == nil {
+		resume = func(pid int) error { return syscall.Kill(pid, syscall.SIGCONT) }
 	}
+	note := settle(proc, pid, before, resume)
 	if err != nil {
-		return nil, "", err
+		if note == "" {
+			note = "The process runs on"
+		}
+		return nil, "", fmt.Errorf("%w. %s", err, note)
 	}
 	if _, err := same("after the snapshot"); err != nil {
 		return nil, "", err
@@ -108,8 +118,20 @@ func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOpt
 	if len(threads) == 0 {
 		return nil, "", fmt.Errorf("%s returned no stacks: %s", name, CleanName(out[:min(len(out), 300)]))
 	}
+	total := len(threads)
+	// About 540 bytes for each goroutine in make e2e-live, so crash.json stays near 5 MB.
+	threads = threads[:min(total, maxThreads)]
+	maps, _ := fs.ReadFile(proc, fmt.Sprintf("%d/maps", pid))
 	for i := range threads {
 		t := &threads[i]
+		for j := range t.Frames {
+			// A stripped binary has no symbols. The module and the offset still help.
+			if f := &t.Frames[j]; f.Func == "??" && f.Addr != 0 {
+				if mod, off, ok := ModuleOf(maps, f.Addr); ok {
+					f.Func = fmt.Sprintf("?? (%s+%#x)", mod, off)
+				}
+			}
+		}
 		t.Crashing = false // a snapshot has no crashing thread
 		t.ID, t.State = clip(t.ID), clip(t.State)
 		for j := range t.Frames {
@@ -122,6 +144,16 @@ func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOpt
 		c.Pod = m.Namespace + "/" + m.Pod
 	}
 	notes := []string{"WHY      " + reason}
+	if total > maxThreads {
+		notes = append(notes, fmt.Sprintf("LIMIT    the card and crash.json show the first %d of %d threads", maxThreads, total))
+	}
+	if note != "" {
+		label := "STATE    "
+		if strings.Contains(note, "resumed") {
+			label = "RESUMED  "
+		}
+		notes = append(notes, label+note)
+	}
 	for i, s := range skipped {
 		if i == maxListed {
 			notes = append(notes, fmt.Sprintf("SKIPPED  and %d more files", len(skipped)-maxListed))
@@ -153,13 +185,9 @@ func RunDebugger(maxPause time.Duration) Debugger {
 			return "", err
 		}
 		defer os.RemoveAll(dir)
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
+		cmd := debuggerCmd(ctx, name, args, strings.NewReader(stdin), dir)
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
-		cmd.SysProcAttr = debuggerAttr()
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-		cmd.WaitDelay = time.Second
 		// Pdeathsig follows the OS thread that starts the child, so this goroutine keeps it.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -167,11 +195,25 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("the debugger did not finish within live.maxPause of %s, so the Job stopped it: %w", maxPause, ErrTimeLimit)
 		}
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("the Job was stopped while the debugger ran, so it stopped the debugger: %w", ErrStopped)
+		}
 		if err != nil {
 			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(out.String()[:min(out.Len(), 300)]))
 		}
 		return out.String(), nil
 	}
+}
+
+// debuggerCmd builds the command of a debugger: its own process group, Pdeathsig on
+// Linux, and a cancel that kills the whole group. The caller locks its OS thread.
+func debuggerCmd(ctx context.Context, name string, args []string, stdin io.Reader, dir string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir, cmd.Stdin = dir, stdin
+	cmd.SysProcAttr = debuggerAttr()
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	return cmd
 }
 
 // CopyFiles copies the mapped files of pid into dir with CopyMapped, and returns the path
@@ -195,4 +237,54 @@ func clip(s string) string {
 		return string(r[:299]) + "…"
 	}
 	return string(r)
+}
+
+// ModuleOf names the file that maps addr in /proc/<pid>/maps, and the offset in that file.
+func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
+	for line := range strings.Lines(string(maps)) {
+		f := strings.Fields(line)
+		if len(f) < 6 || !strings.HasPrefix(f[5], "/") {
+			continue
+		}
+		lo, hi, _ := strings.Cut(f[0], "-")
+		start, err1 := strconv.ParseUint(lo, 16, 64)
+		end, err2 := strconv.ParseUint(hi, 16, 64)
+		off, err3 := strconv.ParseUint(f[2], 16, 64)
+		if err1 != nil || err2 != nil || err3 != nil || addr < start || addr >= end {
+			continue
+		}
+		path := strings.Join(f[5:], " ")
+		return path[strings.LastIndexByte(path, '/')+1:], addr - start + off, true
+	}
+	return "", 0, false
+}
+
+// settle checks the target after the debugger ended, and returns a note, or "" if the
+// target runs. A debugger that dies during the attach can leave a SIGSTOP behind. So a
+// target that ran before and is in state T now gets SIGCONT. A target that its owner
+// stopped stays stopped. ptrace(2) calls the resume of a tracee buggy, so every note
+// states what /proc shows.
+func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
+	p, err := ReadProc(proc, pid)
+	if err != nil {
+		return ""
+	}
+	if p.Start != before.Start {
+		return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
+	}
+	if p.State != "T" && p.State != "t" {
+		return ""
+	}
+	if before.State == "T" {
+		return fmt.Sprintf("The process %d was stopped before the snapshot (state T), so the Job left it stopped", pid)
+	}
+	if p.State == "T" && resume(pid) == nil {
+		if q, err := ReadProc(proc, pid); err == nil && q.State != "T" && q.State != "t" {
+			return fmt.Sprintf("The debugger left the process %d stopped, and the Job resumed it with SIGCONT", pid)
+		}
+	}
+	if q, err := ReadProc(proc, pid); err == nil {
+		p = q
+	}
+	return fmt.Sprintf("The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", pid, p.State, pid)
 }

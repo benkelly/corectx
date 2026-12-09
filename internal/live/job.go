@@ -75,6 +75,9 @@ func capabilities(s Spec) []corev1.Capability {
 		return nil
 	case s.Kind == "profile":
 		return append(trace, "PERFMON")
+	case stops(s.Kind):
+		// KILL sends SIGCONT to a target, with any user ID, that a dead debugger left stopped.
+		return append(trace, "KILL")
 	}
 	return trace
 }

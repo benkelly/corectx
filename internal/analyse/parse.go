@@ -9,7 +9,7 @@ import (
 var (
 	gdbThread  = regexp.MustCompile(`^Thread (\d+) \(`)
 	gdbCurrent = regexp.MustCompile(`^\[Current thread is (\d+) `)
-	gdbFrame   = regexp.MustCompile(`^#(\d+)\s+(?:0x[0-9a-f]+ (?:\[PAC\] )?in )?(.+?) \(`)
+	gdbFrame   = regexp.MustCompile(`^#(\d+)\s+(?:0x([0-9a-f]+) (?:\[PAC\] )?in )?(.+?) \(`)
 	gdbAt      = regexp.MustCompile(`.* at (.+):(\d+)$`) // last " at ": paths can contain spaces
 
 	ansi       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -30,7 +30,10 @@ func parseGDB(out string) []Thread {
 			threads = append(threads, Thread{ID: m[1]})
 		} else if m := gdbFrame.FindStringSubmatch(line); m != nil && len(threads) > 0 {
 			n, _ := strconv.Atoi(m[1])
-			f := Frame{Index: n, Func: m[2]}
+			f := Frame{Index: n, Func: m[3]}
+			if f.Func == "??" {
+				f.Addr, _ = strconv.ParseUint(m[2], 16, 64) // no symbol: keep the address
+			}
 			if at := gdbAt.FindStringSubmatch(line); at != nil {
 				f.File = at[1]
 				f.Line, _ = strconv.Atoi(at[2])

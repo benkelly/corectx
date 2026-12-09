@@ -52,7 +52,7 @@ func TestSnapshotStacksC(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
 	d := &fakeDebugger{out: fixture(t, "gdb-uaf.txt")}
-	files, summary, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
+	files, summary, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestSnapshotStacksGo(t *testing.T) {
 	p.add(7, 1, "deadlock", cgroupOf(cid), 20, 1000, 3, 100)
 	exe, _ := os.Executable() // a Go binary, so the snapshot uses dlv
 	d := &fakeDebugger{out: fixture(t, "dlv-deadlock.txt")}
-	files, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, exe, nil), stacksMeta)
+	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(d, exe, nil), stacksMeta)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestSnapshotPIDReuse(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
 	d := &fakeDebugger{out: fixture(t, "gdb-uaf.txt"), during: func() { p.set(7, 1, "spin", 999, 1, 1, 1, 1, 1) }}
-	_, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
+	_, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
 	if err == nil || !strings.Contains(err.Error(), "start time") {
 		t.Errorf("err %v, want an error about the start time", err)
 	}
@@ -122,7 +122,7 @@ func TestSnapshotCleansText(t *testing.T) {
 	out := "Thread 1 (Thread 0x1 (LWP 7) \"spin\"):\n#0  0x0000000000401136 in evil\x1b[2Jname () at /src/a\nb.c:5\n" +
 		"#1  0x0000000000401137 in " + strings.Repeat("x", 1000) + " () at /src/c.c:6\n"
 	d := &fakeDebugger{out: out}
-	files, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", []Skip{{"/lib/x\nIGNORE.so", "inode\x1b[2J"}}), stacksMeta)
+	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(d, "/bin/sh", []Skip{{"/lib/x\nIGNORE.so", "inode\x1b[2J"}}), stacksMeta)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestSnapshotPIDChangesDuringCopy(t *testing.T) {
 		p.set(7, 1, "other", 999, 1, 1, 1, 1, 1)
 		return "/bin/sh", nil, nil
 	}
-	_, _, err := Snapshot(p.fs(), cid, "", o, stacksMeta)
+	_, _, err := Snapshot(t.Context(), p.fs(), cid, "", o, stacksMeta)
 	if err == nil || !strings.Contains(err.Error(), "start time") || d.name != "" {
 		t.Errorf("err %v, debugger %q; want a start time error and no debugger", err, d.name)
 	}
@@ -196,9 +196,148 @@ func TestSnapshotTimeLimitStoppedTarget(t *testing.T) {
 			os.WriteFile(stat, []byte(strings.Replace(string(b), ") S ", ") "+tt.state+" ", 1)), 0o644)
 			return "", fmt.Errorf("gdb: %w", ErrTimeLimit)
 		}
-		_, _, err := Snapshot(p.fs(), cid, "", o, stacksMeta)
+		_, _, err := Snapshot(t.Context(), p.fs(), cid, "", o, stacksMeta)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("state %s: %v; want %q", tt.state, err, tt.want)
 		}
+	}
+}
+
+const stripMaps = `aaaac1080000-aaaac1081000 r-xp 00000000 00:3f 577208                     /tmp/target
+aaaac109f000-aaaac10a0000 r--p 0000f000 00:3f 577208                     /tmp/target
+ffff94820000-ffff949a8000 r-xp 00010000 fd:01 1234                       /usr/lib/aarch64-linux-gnu/libc.so.6
+ffffe6400000-ffffe6421000 rw-p 00000000 00:00 0                          [stack]
+`
+
+func TestModuleOf(t *testing.T) {
+	for _, tt := range []struct {
+		addr uint64
+		name string
+		off  uint64
+		ok   bool
+	}{
+		{0xaaaac10807a4, "target", 0x7a4, true},
+		{0xffff9485225c, "libc.so.6", 0x3225c + 0x10000, true}, // address - start + file offset
+		{0xffffe6401000, "", 0, false},                         // the stack is no file
+		{0x1000, "", 0, false},
+	} {
+		name, off, ok := ModuleOf([]byte(stripMaps), tt.addr)
+		if name != tt.name || off != tt.off || ok != tt.ok {
+			t.Errorf("ModuleOf(%#x) = %q, %#x, %t; want %q, %#x, %t", tt.addr, name, off, ok, tt.name, tt.off, tt.ok)
+		}
+	}
+}
+
+// TestSnapshotStripped: gdb prints "??" for a stripped binary. The card names the module
+// and the offset instead.
+func TestSnapshotStripped(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "target", cgroupOf(cid), 20, 1000, 3, 100)
+	os.WriteFile(filepath.Join(p.dir, "7", "maps"), []byte(stripMaps), 0o644)
+	d := &fakeDebugger{out: "Thread 1 (Thread 0xffff (LWP 7) \"target\"):\n#0  0x0000aaaac10807a4 in ?? ()\n#1  0x0000aaaac10807c8 in ?? ()\n"}
+	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card := string(files["card.md"]); !strings.Contains(card, "?? (target+0x7a4)") || !strings.Contains(card, "?? (target+0x7c8)") {
+		t.Errorf("card:\n%s", card)
+	}
+}
+
+// TestSnapshotResumesStoppedTarget: a debugger that dies during the attach can leave a
+// SIGSTOP. If the target ran before and is in state T now, the Job resumes it.
+func TestSnapshotResumesStoppedTarget(t *testing.T) {
+	setState := func(p *fakeProc, state string) {
+		stat := filepath.Join(p.dir, "7", "stat")
+		b, _ := os.ReadFile(stat)
+		s := string(b)
+		i := strings.LastIndexByte(s, ')')
+		os.WriteFile(stat, []byte(s[:i+2]+state+s[i+3:]), 0o644)
+	}
+	for _, tt := range []struct {
+		name, before, resumed string
+		runErr                error
+		resumeFails           bool
+		want                  string
+		calls                 int
+	}{
+		{"time limit, left stopped", "S", "S", ErrTimeLimit, false, "the Job resumed it", 1},
+		{"stopped by SIGTERM", "S", "S", ErrStopped, false, "the Job resumed it", 1},
+		{"resume fails", "S", "", ErrTimeLimit, true, "kill -CONT 7", 1},
+		{"stopped by its owner before", "T", "", ErrTimeLimit, false, "was stopped before the snapshot", 0},
+		{"the PID names another process", "S", "", ErrTimeLimit, false, "may name another process", 0},
+	} {
+		p := newFakeProc(t)
+		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+		setState(p, tt.before)
+		calls := 0
+		o := snapshotOpts(&fakeDebugger{}, "/bin/sh", nil)
+		o.Run = func(context.Context, string, []string, string) (string, error) {
+			if tt.name == "the PID names another process" {
+				p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) // another start time
+			}
+			setState(p, "T") // the leftover SIGSTOP
+			return "", fmt.Errorf("gdb: %w", tt.runErr)
+		}
+		o.Resume = func(int) error {
+			calls++
+			if tt.resumeFails {
+				return errors.New("operation not permitted")
+			}
+			setState(p, tt.resumed)
+			return nil
+		}
+		_, _, err := Snapshot(t.Context(), p.fs(), cid, "", o, stacksMeta)
+		if err == nil || !strings.Contains(err.Error(), tt.want) || calls != tt.calls {
+			t.Errorf("%s: %v, %d resumes; want %q and %d", tt.name, err, calls, tt.want, tt.calls)
+		}
+	}
+	// After a snapshot with no error, a target left in T is resumed too, and the card says so.
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	d := &fakeDebugger{out: fixture(t, "gdb-uaf.txt"), during: func() { setState(p, "T") }}
+	o := snapshotOpts(d, "/bin/sh", nil)
+	o.Resume = func(int) error { setState(p, "S"); return nil }
+	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", o, stacksMeta)
+	if err != nil || !strings.Contains(string(files["card.md"]), "RESUMED") {
+		t.Errorf("%v:\n%s", err, files["card.md"])
+	}
+}
+
+func TestRunDebuggerCanceled(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(300*time.Millisecond, cancel) // as SIGTERM to the Job
+	_, err := RunDebugger(time.Minute)(ctx, "sh", []string{"-c", "sleep 30 & echo $! > " + pidFile + "; wait"}, "")
+	if !errors.Is(err, ErrStopped) {
+		t.Fatalf("err %v, want ErrStopped", err)
+	}
+	b, _ := os.ReadFile(pidFile)
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	for range 50 {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Errorf("child %d of the debugger still runs", pid)
+}
+
+// TestSnapshotThreadLimit: a service with very many threads keeps crash.json small.
+func TestSnapshotThreadLimit(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	var out strings.Builder
+	for i := 1; i <= 10005; i++ {
+		fmt.Fprintf(&out, "Thread %d (Thread 0x1 (LWP %d) \"spin\"):\n#0  0x0000000000401136 in hot_inner () at /src/spin.c:5\n", i, i)
+	}
+	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(&fakeDebugger{out: out.String()}, "/bin/sh", nil), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c analyse.Crash
+	json.Unmarshal(files["crash.json"], &c)
+	if len(c.Threads) != 10000 || !strings.Contains(string(files["card.md"]), "the first 10000 of 10005 threads") {
+		t.Errorf("%d threads in crash.json, card:\n%s", len(c.Threads), files["card.md"])
 	}
 }
