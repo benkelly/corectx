@@ -125,7 +125,7 @@ func main() {
 	case cmd == "inspect" && len(args) == 1 && args[0] == "stacks":
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			maxPause := envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second)
-			files, _, err := live.Snapshot(os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
+			files, _, err := live.Snapshot(context.Background(), os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
 				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot"}, m)
 			return files, err
 		})

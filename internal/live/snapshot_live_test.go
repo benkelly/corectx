@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -57,7 +60,7 @@ func liveSnapshot(t *testing.T, pid int) (card, crash string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, _, err := SnapshotPID(os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
+	files, _, err := SnapshotPID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +120,7 @@ func TestLiveSnapshotTimeout(t *testing.T) {
 			pid := startTarget(t, build...)
 			p, _ := ReadProc(os.DirFS("/proc"), pid)
 			o := SnapshotOptions{MaxPause: 20 * time.Millisecond, Run: RunDebugger(20 * time.Millisecond), Copy: CopyFiles, Dir: t.TempDir()}
-			_, _, err := SnapshotPID(os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
+			_, _, err := SnapshotPID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
 			if !errors.Is(err, ErrTimeLimit) || !strings.Contains(err.Error(), "runs on") {
 				t.Fatalf("err %v; want the time limit, and a target that runs on", err)
 			}
@@ -127,52 +130,89 @@ func TestLiveSnapshotTimeout(t *testing.T) {
 	}
 }
 
-// TestLiveSnapshotHelper is the Job of TestLiveSnapshotJobKilled: it starts a debugger
-// as RunDebugger does, keeps it attached on an open stdin, and waits to be killed.
+// TestLiveSnapshotHelper is the Job of the two tests below. It runs SnapshotPID with a
+// debugger that stays attached on an open stdin, and stops at SIGTERM, as the Job does.
 func TestLiveSnapshotHelper(t *testing.T) {
 	args := strings.Fields(os.Getenv("CORECTX_TEST_DEBUGGER"))
 	if len(args) == 0 {
-		t.Skip("helper of TestLiveSnapshotJobKilled")
+		t.Skip("helper of TestLiveSnapshotJobStopped and TestLiveSnapshotJobKilled")
 	}
-	runtime.LockOSThread()
-	cmd := debuggerCmd(context.Background(), args[0], args[1:], os.Stdin, os.TempDir())
-	cmd.Run()
+	pid, _ := strconv.Atoi(os.Getenv("CORECTX_TEST_PID"))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	hold := func(ctx context.Context, _ string, _ []string, _ string) (string, error) {
+		runtime.LockOSThread()
+		cmd := debuggerCmd(ctx, args[0], args[1:], os.Stdin, os.TempDir())
+		err := cmd.Run()
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("the Job was stopped: %w", ErrStopped)
+		}
+		return "", err
+	}
+	p, _ := ReadProc(os.DirFS("/proc"), pid)
+	o := SnapshotOptions{MaxPause: time.Minute, Run: hold, Dir: os.TempDir(),
+		Copy: func(int, string) (string, []Skip, error) { return fmt.Sprintf("/proc/%d/exe", pid), nil, nil }}
+	_, _, err := SnapshotPID(ctx, os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{})
+	fmt.Println("helper:", err)
 	os.Exit(0)
 }
 
-// TestLiveSnapshotJobKilled: Kubernetes kills the Job pod while the debugger is attached.
-// Pdeathsig kills the debugger, and the kernel resumes the target.
-func TestLiveSnapshotJobKilled(t *testing.T) {
-	for name, tt := range map[string]struct {
-		build []string
-		debug string
-	}{
-		"gdb": {[]string{"gcc", "-g", "-O0", "/src/testdata/crashers/spin/spin.c"}, "gdb -nx -q -p %[1]d"},
-		"dlv": {[]string{"go", "build", "/src/testdata/crashers/serve/main.go"}, "dlv attach %[1]d /proc/%[1]d/exe --allow-non-terminal-interactive=true"},
-	} {
+var debuggers = map[string]struct {
+	build []string
+	debug string
+}{
+	"gdb": {[]string{"gcc", "-g", "-O0", "/src/testdata/crashers/spin/spin.c"}, "gdb -nx -q -p %[1]d"},
+	"dlv": {[]string{"go", "build", "/src/testdata/crashers/serve/main.go"}, "dlv attach %[1]d /proc/%[1]d/exe --allow-non-terminal-interactive=true"},
+}
+
+// startHelper starts the helper for a target, and waits until the debugger stopped it.
+func startHelper(t *testing.T, pid int, debug string) *exec.Cmd {
+	t.Helper()
+	helper := exec.Command(os.Args[0], "-test.run=^TestLiveSnapshotHelper$")
+	helper.Env = append(os.Environ(), "CORECTX_TEST_DEBUGGER="+fmt.Sprintf(debug, pid), fmt.Sprintf("CORECTX_TEST_PID=%d", pid))
+	stdin, _ := helper.StdinPipe() // stays open: the debugger waits for commands
+	t.Cleanup(func() { stdin.Close() })
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for range 500 {
+		if p, err := ReadProc(os.DirFS("/proc"), pid); err == nil && p.State == "t" {
+			return helper
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	helper.Process.Kill()
+	t.Fatal("the debugger never stopped the target")
+	return nil
+}
+
+// TestLiveSnapshotJobStopped: Kubernetes sends SIGTERM to the Job at the worst time, at
+// the first stop of the attach. The Job stops the debugger, and resumes a target that a
+// leftover SIGSTOP stopped. Ten times for each debugger.
+func TestLiveSnapshotJobStopped(t *testing.T) {
+	for name, d := range debuggers {
 		t.Run(name, func(t *testing.T) {
-			pid := startTarget(t, tt.build...)
-			debug := fmt.Sprintf(tt.debug, pid)
-			helper := exec.Command(os.Args[0], "-test.run=^TestLiveSnapshotHelper$")
-			helper.Env = append(os.Environ(), "CORECTX_TEST_DEBUGGER="+debug)
-			stdin, _ := helper.StdinPipe() // stays open: the debugger waits for commands
-			defer stdin.Close()
-			if err := helper.Start(); err != nil {
-				t.Fatal(err)
+			for range 10 {
+				pid := startTarget(t, d.build...)
+				helper := startHelper(t, pid, d.debug)
+				helper.Process.Signal(syscall.SIGTERM)
+				helper.Wait()
+				runsOn(t, pid)
+				noDebugger(t)
 			}
-			stopped := false
-			for range 100 {
-				if p, err := ReadProc(os.DirFS("/proc"), pid); err == nil && p.State == "t" {
-					stopped = true
-					break
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-			if !stopped {
-				helper.Process.Kill()
-				t.Fatalf("%s never stopped the target", name)
-			}
-			helper.Process.Kill() // as Kubernetes kills the Job pod
+		})
+	}
+}
+
+// TestLiveSnapshotJobKilled: SIGKILL, with no grace time, after the attach. Pdeathsig
+// kills the debugger, and the kernel resumes the target.
+func TestLiveSnapshotJobKilled(t *testing.T) {
+	for name, d := range debuggers {
+		t.Run(name, func(t *testing.T) {
+			pid := startTarget(t, d.build...)
+			helper := startHelper(t, pid, d.debug)
+			time.Sleep(time.Second) // the attach has ended
+			helper.Process.Kill()   // as Kubernetes kills the Job pod
 			helper.Wait()
 			runsOn(t, pid)
 			noDebugger(t)

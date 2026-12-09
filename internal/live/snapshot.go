@@ -23,6 +23,10 @@ import (
 // ErrTimeLimit is the error of a debugger that RunDebugger stopped at live.maxPause.
 var ErrTimeLimit = errors.New("time limit")
 
+// ErrStopped is the error of a debugger that RunDebugger stopped because its context
+// ended: Kubernetes sent SIGTERM to the Job.
+var ErrStopped = errors.New("stopped")
+
 // Debugger runs one debugger command with stdin, and returns its output.
 type Debugger func(ctx context.Context, name string, args []string, stdin string) (string, error)
 
@@ -34,10 +38,12 @@ type SnapshotOptions struct {
 	// of the executable, and the mapped files that it skipped.
 	Copy func(pid int, dir string) (exe string, skipped []Skip, err error)
 	Dir  string
+	// Resume sends SIGCONT to a target that the debugger left stopped. Nil means kill(2).
+	Resume func(pid int) error
 }
 
 // Snapshot picks the process of a container, and takes the stacks of all its threads.
-func Snapshot(proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+func Snapshot(ctx context.Context, proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
 	pids, err := ContainerPIDs(proc, containerID)
 	if err != nil {
 		return nil, "", err
@@ -52,14 +58,14 @@ func Snapshot(proc fs.FS, containerID, process string, o SnapshotOptions, m Resu
 	if err != nil {
 		return nil, "", err
 	}
-	return SnapshotPID(proc, chosen.PID, chosen.Start, reason, o, m)
+	return SnapshotPID(ctx, proc, chosen.PID, chosen.Start, reason, o, m)
 }
 
 // SnapshotPID takes the stacks of all threads of one process. start is its start time
 // from the choice of the process. The PID must keep it at the start, directly before the
 // attach, and at the end, so that the debugger never stops another process. Every
 // function name and path in the card is text from the target, so it is cleaned.
-func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
 	same := func(when string) (Proc, error) {
 		p, err := ReadProc(proc, pid)
 		if err != nil || p.Start != start {
@@ -89,7 +95,7 @@ func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOpt
 			"goroutines -t 50\nexit\nn\n"
 	}
 	began := time.Now()
-	out, err := o.Run(context.Background(), name, args, stdin)
+	out, err := o.Run(ctx, name, args, stdin)
 	pause := time.Since(began)
 	if errors.Is(err, ErrTimeLimit) {
 		// The kernel resumes a tracee when its tracer dies, but ptrace(2) calls that path

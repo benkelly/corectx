@@ -391,6 +391,7 @@ func TestControllerJobSpec(t *testing.T) {
 	}
 	p := pod("web-0", "n1", "u1", true)
 	pt := []corev1.Capability{"DAC_READ_SEARCH", "SYS_PTRACE"}
+	stop := append(slices.Clone(pt), "KILL") // to resume a target that a dead debugger left stopped
 	for _, tt := range []struct {
 		name string
 		spec Spec
@@ -399,8 +400,8 @@ func TestControllerJobSpec(t *testing.T) {
 		{"ping", Spec{Kind: "ping"}, nil},
 		{"stats", Spec{Kind: "stats", Seconds: 5}, nil},
 		{"stats full", Spec{Kind: "stats", Full: true}, pt},
-		{"stacks", Spec{Kind: "stacks"}, pt},
-		{"core", Spec{Kind: "core"}, pt},
+		{"stacks", Spec{Kind: "stacks"}, stop},
+		{"core", Spec{Kind: "core"}, stop},
 		{"profile", Spec{Kind: "profile", Seconds: 10}, append(slices.Clone(pt), "PERFMON")},
 	} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"}, Spec: tt.spec}
