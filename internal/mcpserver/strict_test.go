@@ -147,3 +147,38 @@ func TestValuesReadEvent(t *testing.T) {
 		}
 	}
 }
+
+// TestStrictNeverShowsMore: strict mode never shows a value that normal mode hides.
+func TestStrictNeverShowsMore(t *testing.T) {
+	r, err := NewRedactor(`["employee_ref"]`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ in, want string }{
+		{`otp_secret = 918273`, `otp_secret = <redacted>`},
+		{`main.Login {Token: 99887766, Port: 5432}`, `main.Login {Token: <redacted>, Port: 5432}`},
+		{`seed_key = 0xdeadbeefcafe`, `seed_key = <redacted>`},
+		{`card = 4111111111111111`, `card = <redacted>`},
+		{`n = 4111111111111112`, `n = 4111111111111112`}, // fails the Luhn check
+		{`employee_ref = 42`, `employee_ref = <redacted>`},
+		{`password = 0x1 "hunter2"`, `password = <string, 7 bytes>`},
+		{`c = {pass = 0xaaaa <x>, port = 5432}`, `c = {pass = <redacted>, port = 5432}`},
+	} {
+		if out := r.Strict(tt.in); out != tt.want {
+			t.Errorf("Strict(%s) = %s; want %s", tt.in, out, tt.want)
+		}
+	}
+}
+
+// TestValuesReadEventOnError: a failed read ran the debugger too, so it is recorded,
+// with no text.
+func TestValuesReadEventOnError(t *testing.T) {
+	root := t.TempDir()
+	writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
+	var logs bytes.Buffer
+	cs := connect(t, NewServer(errStore{dirStore(root)}, t.TempDir(), Options{Events: slog.New(slog.NewJSONHandler(&logs, nil))}))
+	call(t, cs, "get_locals", map[string]any{"id": "1796653023-10255", "thread": "1", "frame": 0})
+	if !strings.Contains(logs.String(), `"msg":"values read"`) || !strings.Contains(logs.String(), `"error":true`) || strings.Contains(logs.String(), "hunter2") {
+		t.Errorf("want one values read event with error true and no value:\n%s", logs.String())
+	}
+}

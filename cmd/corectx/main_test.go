@@ -254,3 +254,23 @@ users:
 		}
 	}
 }
+
+// TestRedactStrictValue: a wrong value of CORECTX_REDACT_STRICT stops the server, so a
+// typo never turns strict mode off by surprise.
+func TestRedactStrictValue(t *testing.T) {
+	for _, v := range []string{"yes", "TRUE", "1"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		cmd := exec.CommandContext(ctx, corectxBinary(t), "mcp", "--stdio")
+		cmd.Env = append(os.Environ(), "CORECTX_REDACT_STRICT="+v, "S3_ENDPOINT=127.0.0.1:1", "S3_ACCESS_KEY=k", "S3_SECRET_KEY=s",
+			"CORECTX_CACHE="+t.TempDir())
+		cmd.Stdin = strings.NewReader("")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		cancel()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || !strings.Contains(stderr.String(), "CORECTX_REDACT_STRICT") {
+			t.Errorf("CORECTX_REDACT_STRICT=%s: %v, stderr %q; want an exit with an error that names the variable", v, err, stderr.String())
+		}
+	}
+}
