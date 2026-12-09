@@ -152,17 +152,33 @@ var blocking = map[string]bool{
 	"sync.RWMutex.Lock": true, "sync.RWMutex.RLock": true, "sync.WaitGroup.Wait": true,
 }
 
+// runtimeIdle lists the states of the runtime's own goroutines that wait for work.
+var runtimeIdle = map[string]bool{
+	"force gc (idle)": true, "GC sweep wait": true, "GC scavenge wait": true, "finalizer wait": true,
+	"cleanup wait": true, "GOMAXPROCS updater (idle)": true, "GC worker (idle)": true, "GC worker (active)": true,
+}
+
+// canWake reports whether t can run again with no other goroutine: it runs, waits for
+// I/O, a timer, or a system call, or waits in a select. A dead goroutine of an extra M
+// shows only runtime.goexit and no state.
+func canWake(t Thread) bool {
+	dead := t.State == "" && len(t.Frames) == 1 && t.Frames[0].Func == "runtime.goexit"
+	return !blocking[t.State] && !runtimeIdle[t.State] && !dead
+}
+
 type waitCount struct {
 	State string
 	N     int
 }
 
 // waits counts the wait states of the goroutines with application code, most first.
-// n is the number of those goroutines, and blocked tells whether each one blocks.
+// n is the number of those goroutines. blocked tells whether each one blocks, and no
+// goroutine, also one with no application code, can wake.
 func (c *Crash) waits() (waits []waitCount, n int, blocked bool) {
 	index := map[string]int{}
 	blocked = true
 	for _, t := range c.Threads {
+		blocked = blocked && !canWake(t)
 		if !slices.ContainsFunc(t.Frames, c.own) {
 			continue
 		}

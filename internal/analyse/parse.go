@@ -13,7 +13,7 @@ var (
 	gdbAt      = regexp.MustCompile(`.* at (.+):(\d+)$`) // last " at ": paths can contain spaces
 
 	ansi       = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-	dlvRoutine = regexp.MustCompile(`^(\*?)\s*Goroutine (\d+) - .*?(?:\[([^\]]*)\])?$`)
+	dlvRoutine = regexp.MustCompile(`^(\*?)\s*Goroutine (\d+) - .*?(?:\[([^\]]*?)(?: \d+)?\])?$`) // drops the waitsince that dlv adds
 	dlvFrame   = regexp.MustCompile(`^(\d+)\s+0x[0-9a-f]+ in (.+)$`)
 	dlvAt      = regexp.MustCompile(`^at (.+):(\d+)$`)
 	goWrapper  = regexp.MustCompile(`\.gowrap\d+$`)
