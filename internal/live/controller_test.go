@@ -852,6 +852,28 @@ func TestControllerJobKilledWithLogs(t *testing.T) {
 	wantPhase(t, e.get(t, "r1"), Failed, "may be stopped")
 }
 
+// TestProfileJobSpec: profile runs, with PERFMON, and a /tmp for perf.data and the copy.
+func TestProfileJobSpec(t *testing.T) {
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)),
+		req("r1", "web-0", "profile", approvedBy("bob", "u1"), func(r *Request) { r.Spec.Seconds = 20 }))
+	e.reconcile(t)
+	j := e.jobFor(t, "r1")
+	if j == nil {
+		t.Fatalf("no Job: %+v", e.get(t, "r1").Status)
+	}
+	ps := j.Spec.Template.Spec
+	ct := ps.Containers[0]
+	if !slices.Equal(ct.Args, []string{"corectx", "inspect", "profile"}) || !slices.Contains(ct.SecurityContext.Capabilities.Add, "PERFMON") {
+		t.Errorf("args %v, capabilities %v", ct.Args, ct.SecurityContext.Capabilities.Add)
+	}
+	if len(ps.Volumes) != 1 || ps.Volumes[0].EmptyDir == nil || len(ct.VolumeMounts) != 1 || ct.VolumeMounts[0].MountPath != "/tmp" {
+		t.Errorf("volumes %+v; want an emptyDir at /tmp", ps.Volumes)
+	}
+	if *j.Spec.ActiveDeadlineSeconds < 20 {
+		t.Errorf("deadline %d s, want more than the 20 s of the profile", *j.Spec.ActiveDeadlineSeconds)
+	}
+}
+
 func TestPing(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{"1", "2", "30", "self", "sys", "acpi"} {

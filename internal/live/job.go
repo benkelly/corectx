@@ -183,9 +183,10 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 			corev1.EnvVar{Name: "CORECTX_LIVE_FULL", Value: strconv.FormatBool(r.Spec.Full)})
 	}
 	if stops(r.Spec.Kind) {
-		env = append(env,
-			corev1.EnvVar{Name: "CORECTX_LIVE_MAX_PAUSE", Value: c.MaxPause.String()},
-			corev1.EnvVar{Name: "HOME", Value: "/tmp"}) // dlv writes its configuration under $HOME
+		env = append(env, corev1.EnvVar{Name: "CORECTX_LIVE_MAX_PAUSE", Value: c.MaxPause.String()})
+	}
+	if scratch(r.Spec.Kind) {
+		env = append(env, corev1.EnvVar{Name: "HOME", Value: "/tmp"}) // dlv and perf write under $HOME
 	}
 	if c.S3.Endpoint == "" {
 		return env
@@ -202,35 +203,38 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		corev1.EnvVar{Name: "S3_SECRET_KEY", ValueFrom: key("secret-key")})
 }
 
-// scratch is the size of /tmp for a kind that copies the mapped files: the limits of
-// DefaultLimits, and room for the debugger.
-var scratch = resource.MustParse("3Gi")
+// scratchSize is the size of /tmp for a kind that copies the mapped files: the limits of
+// DefaultLimits, and room for the debugger or perf.data.
+var scratchSize = resource.MustParse("3Gi")
+
+// scratch is true for the kinds that copy the mapped files into /tmp.
+func scratch(kind string) bool { return stops(kind) || kind == "profile" }
 
 // jobResources sets small requests and the real limits. With limits only, the requests
 // equal them, and the kubelet of a full node, where a person wants a snapshot most,
 // rejects the Job.
 func jobResources(s Spec) corev1.ResourceRequirements {
 	small := corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")}
-	if !stops(s.Kind) {
+	if !scratch(s.Kind) {
 		return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")}}
 	}
 	small[corev1.ResourceEphemeralStorage] = resource.MustParse("100Mi")
 	return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{
 		corev1.ResourceMemory:           resource.MustParse("1Gi"),
-		corev1.ResourceEphemeralStorage: scratch,
+		corev1.ResourceEphemeralStorage: scratchSize,
 	}}
 }
 
 func jobMounts(s Spec) []corev1.VolumeMount {
-	if !stops(s.Kind) {
+	if !scratch(s.Kind) {
 		return nil
 	}
 	return []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}}
 }
 
 func jobVolumes(s Spec) []corev1.Volume {
-	if !stops(s.Kind) {
+	if !scratch(s.Kind) {
 		return nil
 	}
-	return []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &scratch}}}}
+	return []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &scratchSize}}}}
 }

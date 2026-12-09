@@ -40,3 +40,5 @@
   `/proc/<pid>/root` only with `openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`, with
   `O_NONBLOCK`, regular files only, and a check that the device and inode from `fstat`
   match `/proc/<pid>/maps`.
+- Never merge a PR or push a release tag while any CI check is red, also a check that
+  failed once and passed on a rerun. Stop, find the cause, and report it first.

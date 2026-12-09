@@ -35,7 +35,7 @@ const (
 )
 
 // available lists the kinds that this version can run. Later stages add the others.
-var available = []string{"ping", "stats", "stacks"}
+var available = []string{"ping", "stats", "stacks", "profile"}
 
 // Controller turns approved InspectRequest objects into Jobs, and writes their status.
 type Controller struct {

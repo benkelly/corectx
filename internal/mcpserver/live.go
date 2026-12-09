@@ -59,6 +59,12 @@ func (h *handlers) addLive(s *mcp.Server, l *Live) {
 			"It returns a card like a crash card, and get_thread works on its live ID.",
 		Annotations: &mcp.ToolAnnotations{Title: "Snapshot stacks", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
 		h.snapshotStacks)
+	mcp.AddTool(s, &mcp.Tool{Name: "profile_cpu", Title: "Profile CPU",
+		Description: "Sample where one process of a running container spends CPU time, with perf, for 1 to 60 s. " +
+			"The process never stops. A person must approve it, because perf can read the process. " +
+			"The card shows the top stacks and functions, and the result has profile.folded for flame graph tools.",
+		Annotations: &mcp.ToolAnnotations{Title: "Profile CPU", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
+		h.profileCPU)
 	read := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &closed}
 	mcp.AddTool(s, &mcp.Tool{Name: "get_live", Title: "Get live result",
 		Description: "Get the card of one live result, or the state of its request while it waits or runs.", Annotations: read}, h.getLive)
@@ -102,6 +108,26 @@ type snapshotArgs struct {
 func (h *handlers) snapshotStacks(ctx context.Context, _ *mcp.CallToolRequest, a snapshotArgs) (*mcp.CallToolResult, any, error) {
 	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "stacks",
 		Container: a.Container, Process: a.Process, Reason: a.Reason})
+}
+
+type profileArgs struct {
+	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the pod"`
+	Pod       string `json:"pod" jsonschema:"name of a pod with the annotation corectx.dev/inspect: \"true\""`
+	Container string `json:"container,omitempty" jsonschema:"container name. Default: the default-container annotation, or the only container"`
+	Process   string `json:"process,omitempty" jsonschema:"process name (comm). Default: the only process, the only child of the oldest process, or the one with the most CPU time"`
+	Seconds   int    `json:"seconds,omitempty" jsonschema:"how long to sample, 1 to 60, default 10"`
+	Reason    string `json:"reason,omitempty" jsonschema:"why you ask, for the approver and the audit log, 500 characters at most"`
+}
+
+func (h *handlers) profileCPU(ctx context.Context, _ *mcp.CallToolRequest, a profileArgs) (*mcp.CallToolResult, any, error) {
+	if a.Seconds == 0 {
+		a.Seconds = 10
+	}
+	if a.Seconds < 1 || a.Seconds > 60 {
+		return nil, nil, fmt.Errorf("seconds is %d; it must be from 1 to 60", a.Seconds)
+	}
+	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "profile",
+		Container: a.Container, Process: a.Process, Seconds: a.Seconds, Reason: a.Reason})
 }
 
 // createRequest checks the input and the limit of open requests, creates the request, and

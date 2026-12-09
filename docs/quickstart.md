@@ -251,6 +251,15 @@ card, with the pause time, and `get_thread` works on its live ID. The controller
 a snapshot when the pause could fail the liveness probe, while the container starts, and
 within 60 s after another snapshot of the pod.
 
+### Profile the CPU
+
+Since 0.11.0, the tool `profile_cpu` samples where one process spends CPU time, with
+`perf record -e cpu-clock -F 99 -g`, for 1 to 60 seconds (default 10). The process never
+stops, but a person must approve the request, because perf can read the process. The card
+shows the 20 stacks with the most samples, and the functions with the most samples of
+their own. The result also has `profile.folded`, which flame graph tools such as
+speedscope read. Read it from S3 at `live/<id>/profile.folded`.
+
 ## Analyse one core file
 
 You need gdb 16 or later for C, C++, and Rust, or dlv for Go.

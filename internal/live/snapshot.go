@@ -114,9 +114,11 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	if _, err := same("after the snapshot"); err != nil {
 		return nil, "", err
 	}
-	threads := analyse.ParseStacks(rt, out)
+	stdout, stderr := splitStderr(out)
+	threads := analyse.ParseStacks(rt, stdout)
 	if len(threads) == 0 {
-		return nil, "", fmt.Errorf("%s returned no stacks: %s", name, CleanName(out[:min(len(out), 300)]))
+		msg := strings.TrimSpace(stderr + "\n" + stdout)
+		return nil, "", fmt.Errorf("%s returned no stacks: %s", name, CleanName(msg[:min(len(msg), 300)]))
 	}
 	total := len(threads)
 	// About 540 bytes for each goroutine in make e2e-live, so crash.json stays near 5 MB.
@@ -186,8 +188,9 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		}
 		defer os.RemoveAll(dir)
 		cmd := debuggerCmd(ctx, name, args, strings.NewReader(stdin), dir)
-		var out bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &out
+		// Only stdout is the result. Warnings on stderr would land inside its lines.
+		var out, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &stderr
 		// Pdeathsig follows the OS thread that starts the child, so this goroutine keeps it.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -199,7 +202,11 @@ func RunDebugger(maxPause time.Duration) Debugger {
 			return "", fmt.Errorf("the Job was stopped while the debugger ran, so it stopped the debugger: %w", ErrStopped)
 		}
 		if err != nil {
-			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(out.String()[:min(out.Len(), 300)]))
+			msg := stderr.String() + out.String()
+			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(msg[:min(len(msg), 300)]))
+		}
+		if stderr.Len() > 0 {
+			return out.String() + stderrMark + stderr.String(), nil
 		}
 		return out.String(), nil
 	}
@@ -287,4 +294,14 @@ func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 		p = q
 	}
 	return fmt.Sprintf("The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", pid, p.State, pid)
+}
+
+// stderrMark separates the stdout of a debugger from its stderr in the output of
+// RunDebugger. stderr comes last, so it never lands inside the lines of stdout.
+const stderrMark = "\n--- corectx: stderr of the debugger ---\n"
+
+// splitStderr returns the stdout and the stderr of an output of RunDebugger.
+func splitStderr(out string) (string, string) {
+	stdout, stderr, _ := strings.Cut(out, stderrMark)
+	return stdout, stderr
 }

@@ -1,0 +1,800 @@
+spin      13 84034.735315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.745313:   10101010 cpu-clock: 
+	    aaaaaf720794 hot_inner+0x2c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.755313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.765312:   10101010 cpu-clock: 
+	    aaaaaf720794 hot_inner+0x2c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.775313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.785312:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.795315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.805313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.815327:   10101010 cpu-clock: 
+	    aaaaaf720774 hot_inner+0xc (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.826315:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.836315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.846314:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.856318:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.866324:   10101010 cpu-clock: 
+	    aaaaaf720774 hot_inner+0xc (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.876315:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.886327:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.896318:   10101010 cpu-clock: 
+	    aaaaaf72079c hot_inner+0x34 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.906314:   10101010 cpu-clock: 
+	    aaaaaf72079c hot_inner+0x34 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.916313:   10101010 cpu-clock: 
+	    aaaaaf72079c hot_inner+0x34 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.927312:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.937314:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.947319:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.957333:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.967315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.977315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.987332:   10101010 cpu-clock: 
+	    aaaaaf720780 hot_inner+0x18 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84034.997314:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.007320:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.018316:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.028317:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.038314:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.048321:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.058315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.068315:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.078336:   10101010 cpu-clock: 
+	    aaaaaf720780 hot_inner+0x18 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.088315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.098324:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.108315:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.119323:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.129315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.139313:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.149313:   10101010 cpu-clock: 
+	    aaaaaf72079c hot_inner+0x34 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.159313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.169314:   10101010 cpu-clock: 
+	    aaaaaf720790 hot_inner+0x28 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.179316:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.189316:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.199313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.209315:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.220313:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.230314:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.240314:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.250313:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.260312:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.270313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.280312:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.290313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.300330:   10101010 cpu-clock: 
+	    aaaaaf720774 hot_inner+0xc (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.310321:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.321314:   10101010 cpu-clock: 
+	    aaaaaf72079c hot_inner+0x34 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.331315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.341314:   10101010 cpu-clock: 
+	    aaaaaf720794 hot_inner+0x2c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.351314:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.361315:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.371314:   10101010 cpu-clock: 
+	    aaaaaf72079c hot_inner+0x34 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.381313:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.391314:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.401313:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.411313:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.422313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.432312:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.442314:   10101010 cpu-clock: 
+	    aaaaaf720794 hot_inner+0x2c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.452330:   10101010 cpu-clock: 
+	    aaaaaf720780 hot_inner+0x18 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.462315:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.472313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.482317:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.492385:   10101010 cpu-clock: 
+	    aaaaaf720774 hot_inner+0xc (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.502316:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.513314:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.523312:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.533313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.543313:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.553313:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.563312:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.573315:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.583313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.593313:   10101010 cpu-clock: 
+	    aaaaaf7207ac hot_inner+0x44 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.603312:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.614312:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.624314:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.634316:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.644316:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.654313:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.664313:   10101010 cpu-clock: 
+	    aaaaaf72079c hot_inner+0x34 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.674313:   10101010 cpu-clock: 
+	    aaaaaf720794 hot_inner+0x2c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.684313:   10101010 cpu-clock: 
+	    aaaaaf720798 hot_inner+0x30 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.694312:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.704313:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.715312:   10101010 cpu-clock: 
+	    aaaaaf7207a0 hot_inner+0x38 (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.725315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
+spin      13 84035.735315:   10101010 cpu-clock: 
+	    aaaaaf7207a4 hot_inner+0x3c (/tmp/spin)
+	    aaaaaf7207c7 hot_loop+0xb (/tmp/spin)
+	    aaaaaf7207d8 main+0xc (/tmp/spin)
+	    ffffa96b225c [unknown] (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    ffffa96b233c __libc_start_main+0x9c (/usr/lib/aarch64-linux-gnu/libc.so.6)
+	    aaaaaf720670 _start+0x30 (/tmp/spin)
+
