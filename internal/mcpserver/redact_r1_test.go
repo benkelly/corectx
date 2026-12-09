@@ -147,6 +147,11 @@ func TestRedactConfig(t *testing.T) {
 	}
 	out := r.Redact("pin = 1234\nid = 0x1 \"ACME-42 rest\"\nport = 5432")
 	keeps(t, "config", out, "pin = <redacted>", `"<redacted> rest"`, "port = 5432")
+	// Operator names work in strings too: NAME=value and JSON.
+	out = r.Redact(`e = "PIN=4321 x" b = "{\"pin\":\"4321\"}"`)
+	if strings.Contains(out, "4321") {
+		t.Errorf("an operator name in a string passed: %s", out)
+	}
 	// The built-in rules stay.
 	noSecret(t, "config", r.Redact(`password = "hunter2"`))
 	for _, bad := range []struct{ names, patterns, want string }{

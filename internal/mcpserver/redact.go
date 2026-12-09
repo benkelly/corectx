@@ -17,33 +17,36 @@ const (
 )
 
 var (
-	secretWords = `pass|secret|token|key|auth|cookie|credential|session`
+	secretWords = `pass|pwd|secret|token|key|auth|cookie|credential|session`
 
 	// Shape rules. Each runs on the whole text, after the name rule.
 	shapes = []struct {
 		re   *regexp.Regexp
 		repl string
 	}{
-		// a password in a URL: keep the scheme, the user, and the host
-		{regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"]+:)[^\s@/"]+@`), "${1}" + redacted + "@"},
+		// a password in a URL: keep the scheme, the user (also none), and the host. The
+		// password runs to the last @ before the host, so it can hold an @.
+		{regexp.MustCompile(`(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@"]*:)[^\s/"]+@`), "${1}" + redacted + "@"},
 		{regexp.MustCompile(`(?i)\b((?:proxy-)?authorization|set-cookie|cookie|x-api-key)(\s*:\s*)[^"\n]*`), "${1}${2}" + redacted},
 		{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+`), "${1} " + redacted},
-		// NAME=value inside a string, as in environ, argv, and URL queries
-		{regexp.MustCompile(`(?i)\b([\w.-]*(?:` + secretWords + `)[\w.-]*)=([^\s&"',;]+)`), "${1}=" + redacted},
 		{regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`), redacted},
 		{regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`), redacted},
 		{regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[^"]*`), redacted},
 		{regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`), redacted},
 	}
 	cardNumber = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
+	// dlv prints a slice as "[]T len: 7, cap: 8, [...]", with commas before the data.
+	sliceHead  = regexp.MustCompile(`^\[\][^\s,]* len: \d+, cap: \d+, `)
 	identifier = regexp.MustCompile(`^[A-Za-z_][\w.\[\]*]*`)
 )
 
 // Redactor masks secret values in debugger output. Redaction by name and shape cannot
 // be complete: a secret with no known name and no known shape passes.
 type Redactor struct {
-	names    *regexp.Regexp
-	patterns []*regexp.Regexp
+	names     *regexp.Regexp
+	nameValue *regexp.Regexp // NAME=value in a string: environ, argv, URL queries
+	jsonValue *regexp.Regexp // \"name\":\"value\" in a string: a JSON body
+	patterns  []*regexp.Regexp
 }
 
 // NewRedactor builds a Redactor with the built-in rules, and the operator's names and
@@ -59,7 +62,13 @@ func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
 	for _, n := range names {
 		words += "|" + regexp.QuoteMeta(n)
 	}
-	r := &Redactor{names: regexp.MustCompile(`(?i)` + words)}
+	name := `[\w.-]*(?:` + words + `)[\w.-]*`
+	quoted := `\\"(?:[^"\\]|\\[^"])*\\"` // a string inside a string, with \" around it
+	r := &Redactor{
+		names:     regexp.MustCompile(`(?i)` + words),
+		nameValue: regexp.MustCompile(`(?i)\b(` + name + `)=('[^']*'|` + quoted + `|[^\s&"',;\\]+)`),
+		jsonValue: regexp.MustCompile(`(?i)(\\"` + name + `\\"\s*:\s*)` + quoted),
+	}
 	patterns, err := ruleList("CORECTX_REDACT_PATTERNS", patternsJSON)
 	if err != nil {
 		return nil, err
@@ -68,6 +77,9 @@ func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
 		re, err := regexp.Compile(p)
 		if err != nil {
 			return nil, fmt.Errorf("CORECTX_REDACT_PATTERNS: pattern %q: %w", p, err)
+		}
+		if re.MatchString("") {
+			return nil, fmt.Errorf("CORECTX_REDACT_PATTERNS: pattern %q matches the empty text, so it would redact everywhere", p)
 		}
 		r.patterns = append(r.patterns, re)
 	}
@@ -100,6 +112,8 @@ func redact(s string) string { return defaultRedactor.Redact(s) }
 // Redact masks secret values, then shortens long lines and long output.
 func (r *Redactor) Redact(s string) string {
 	s = r.byName(strings.TrimSpace(s))
+	s = r.jsonValue.ReplaceAllString(s, `${1}\"`+redacted+`\"`)
+	s = r.nameValue.ReplaceAllString(s, "${1}="+redacted)
 	for _, sh := range shapes {
 		s = sh.re.ReplaceAllString(s, sh.repl)
 	}
@@ -205,6 +219,7 @@ func literalEnd(s string, i int) int {
 
 // valueEnd returns where the value that starts at i ends.
 func valueEnd(s string, i int) int {
+	i += len(sliceHead.FindString(s[i:]))
 	depth := 0
 	for j := i; j < len(s); {
 		switch c := s[j]; {
