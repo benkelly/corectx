@@ -203,11 +203,16 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 // DefaultLimits, and room for the debugger.
 var scratch = resource.MustParse("3Gi")
 
+// jobResources sets small requests and the real limits. With limits only, the requests
+// equal them, and the kubelet of a full node, where a person wants a snapshot most,
+// rejects the Job.
 func jobResources(s Spec) corev1.ResourceRequirements {
+	small := corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")}
 	if !stops(s.Kind) {
-		return corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")}}
+		return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")}}
 	}
-	return corev1.ResourceRequirements{Limits: corev1.ResourceList{
+	small[corev1.ResourceEphemeralStorage] = resource.MustParse("100Mi")
+	return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{
 		corev1.ResourceMemory:           resource.MustParse("1Gi"),
 		corev1.ResourceEphemeralStorage: scratch,
 	}}

@@ -48,7 +48,11 @@ func runsOn(t *testing.T, pid int) {
 func liveSnapshot(t *testing.T, pid int) (card, crash string) {
 	t.Helper()
 	o := SnapshotOptions{MaxPause: 5 * time.Second, Run: RunDebugger(5 * time.Second), Copy: CopyFiles, Dir: t.TempDir()}
-	files, _, err := SnapshotPID(os.DirFS("/proc"), pid, "test", o, ResultMeta{Kind: "stacks"})
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := SnapshotPID(os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,9 @@
 FROM golang:1.27-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends gdb libc6-dbg linux-perf \
 	&& rm -rf /var/lib/apt/lists/*
-RUN go install github.com/go-delve/delve/cmd/dlv@latest
+# Pinned: the safety of a Go target depends on the exit prompt of dlv (see L2-3a in
+# docs/design.md). Raise the version only with a green make e2e-live.
+RUN go install github.com/go-delve/delve/cmd/dlv@v1.27.2
 WORKDIR /src
 COPY . .
 ARG VERSION=dev

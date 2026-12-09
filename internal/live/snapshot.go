@@ -51,14 +51,22 @@ func Snapshot(proc fs.FS, containerID, process string, o SnapshotOptions, m Resu
 	if err != nil {
 		return nil, "", err
 	}
-	return SnapshotPID(proc, chosen.PID, reason, o, m)
+	return SnapshotPID(proc, chosen.PID, chosen.Start, reason, o, m)
 }
 
-// SnapshotPID takes the stacks of all threads of one process. It reads the start time of
-// the PID before and after, so a PID that names another process at the end fails. Every
+// SnapshotPID takes the stacks of all threads of one process. start is its start time
+// from the choice of the process. The PID must keep it at the start, directly before the
+// attach, and at the end, so that the debugger never stops another process. Every
 // function name and path in the card is text from the target, so it is cleaned.
-func SnapshotPID(proc fs.FS, pid int, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
-	before, err := ReadProc(proc, pid)
+func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+	same := func(when string) (Proc, error) {
+		p, err := ReadProc(proc, pid)
+		if err != nil || p.Start != start {
+			return p, fmt.Errorf("pid %d has another start time %s: the process ended, and the PID may name another process now", pid, when)
+		}
+		return p, nil
+	}
+	before, err := same("at the start of the snapshot")
 	if err != nil {
 		return nil, "", err
 	}
@@ -66,23 +74,35 @@ func SnapshotPID(proc fs.FS, pid int, reason string, o SnapshotOptions, m Result
 	if err != nil {
 		return nil, "", fmt.Errorf("copy of the mapped files: %w", err)
 	}
+	// NOTE: a PID can still change between this read and the attach. Only a pidfd closes it.
+	if _, err := same("after the copy, so the debugger did not attach"); err != nil {
+		return nil, "", err
+	}
 	rt, name, args, stdin := "c", "gdb", []string{"-batch", "-nx", "-iex", "set auto-load off",
 		"-iex", "set sysroot " + o.Dir, "-iex", "set solib-search-path " + analyse.LibDirs(o.Dir),
-		"-ex", "set pagination off", "-ex", "set width 0", "-ex", "thread apply all bt", exe, "-p", strconv.Itoa(pid)}, ""
+		"-ex", "set pagination off", "-ex", "set width 0", "-ex", "thread apply all bt 64", exe, "-p", strconv.Itoa(pid)}, ""
 	if _, err := buildinfo.ReadFile(exe); err == nil {
 		// exit asks "Would you like to kill the process? [Y/n]", and the default is yes, so
 		// the answer n must follow. quit -c works only with an --accept-multiclient server.
 		rt, name, args, stdin = "go", "dlv", []string{"attach", strconv.Itoa(pid), exe, "--allow-non-terminal-interactive=true"},
 			"goroutines -t 50\nexit\nn\n"
 	}
-	start := time.Now()
+	began := time.Now()
 	out, err := o.Run(context.Background(), name, args, stdin)
-	pause := time.Since(start)
+	pause := time.Since(began)
+	if errors.Is(err, ErrTimeLimit) {
+		// The kernel resumes a tracee when its tracer dies, but ptrace(2) calls that path
+		// buggy, so the error states what /proc shows.
+		if p, perr := ReadProc(proc, pid); perr == nil && (p.State == "T" || p.State == "t") {
+			return nil, "", fmt.Errorf("%w. The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", err, pid, p.State, pid)
+		}
+		return nil, "", fmt.Errorf("%w. The process runs on", err)
+	}
 	if err != nil {
 		return nil, "", err
 	}
-	if after, err := ReadProc(proc, pid); err != nil || after.Start != before.Start {
-		return nil, "", fmt.Errorf("pid %d has another start time after the snapshot: the process ended, and the PID may name another process now", pid)
+	if _, err := same("after the snapshot"); err != nil {
+		return nil, "", err
 	}
 	threads := analyse.ParseStacks(rt, out)
 	if len(threads) == 0 {
@@ -91,9 +111,9 @@ func SnapshotPID(proc fs.FS, pid int, reason string, o SnapshotOptions, m Result
 	for i := range threads {
 		t := &threads[i]
 		t.Crashing = false // a snapshot has no crashing thread
-		t.ID, t.State = CleanName(t.ID), CleanName(t.State)
+		t.ID, t.State = clip(t.ID), clip(t.State)
 		for j := range t.Frames {
-			t.Frames[j].Func, t.Frames[j].File = CleanName(t.Frames[j].Func), CleanName(t.Frames[j].File)
+			t.Frames[j].Func, t.Frames[j].File = clip(t.Frames[j].Func), clip(t.Frames[j].File)
 		}
 	}
 	when, _ := time.Parse(time.RFC3339, m.Time)
@@ -145,7 +165,7 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		defer runtime.UnlockOSThread()
 		err = cmd.Run()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", fmt.Errorf("the debugger did not finish within live.maxPause of %s, so the Job stopped it. The process runs on", maxPause)
+			return "", fmt.Errorf("the debugger did not finish within live.maxPause of %s, so the Job stopped it: %w", maxPause, ErrTimeLimit)
 		}
 		if err != nil {
 			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(out.String()[:min(out.Len(), 300)]))
@@ -166,4 +186,13 @@ func CopyFiles(pid int, dir string) (string, []Skip, error) {
 	}
 	_, skipped, err := CopyMapped(fmt.Sprintf("/proc/%d/root", pid), ParseMaps(maps), dir, DefaultLimits)
 	return fmt.Sprintf("/proc/%d/exe", pid), skipped, err
+}
+
+// clip cleans text from the target, and cuts it to 300 runes.
+func clip(s string) string {
+	r := []rune(CleanName(s))
+	if len(r) > 300 {
+		return string(r[:299]) + "…"
+	}
+	return string(r)
 }
