@@ -186,8 +186,9 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		}
 		defer os.RemoveAll(dir)
 		cmd := debuggerCmd(ctx, name, args, strings.NewReader(stdin), dir)
-		var out bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &out
+		// Only stdout is the result. Warnings on stderr would land inside its lines.
+		var out, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &stderr
 		// Pdeathsig follows the OS thread that starts the child, so this goroutine keeps it.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -199,7 +200,8 @@ func RunDebugger(maxPause time.Duration) Debugger {
 			return "", fmt.Errorf("the Job was stopped while the debugger ran, so it stopped the debugger: %w", ErrStopped)
 		}
 		if err != nil {
-			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(out.String()[:min(out.Len(), 300)]))
+			msg := stderr.String() + out.String()
+			return "", fmt.Errorf("%s: %w: %s", name, err, CleanName(msg[:min(len(msg), 300)]))
 		}
 		return out.String(), nil
 	}

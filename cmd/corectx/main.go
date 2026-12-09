@@ -36,7 +36,8 @@ const usage = `usage:
   corectx inspect ping                     inspection Job: print the node name and the process count
   corectx inspect stats                    inspection Job: sample one process of a container
   corectx inspect copy <pid> <dir>         copy the files that a process maps, for a debugger
-  corectx inspect stacks                   inspection Job: the stacks of one process of a container`
+  corectx inspect stacks                   inspection Job: the stacks of one process of a container
+  corectx inspect profile                  inspection Job: a CPU profile of one process of a container`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -131,6 +132,15 @@ func main() {
 			maxPause := envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second)
 			files, _, err := live.Snapshot(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
 				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot"}, m)
+			return files, err
+		})
+	case cmd == "inspect" && len(args) == 1 && args[0] == "profile":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
+			seconds, _ := strconv.Atoi(os.Getenv("CORECTX_LIVE_SECONDS"))
+			files, _, err := live.Profile(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
+				live.ProfileOptions{Seconds: seconds, Run: live.RunDebugger(time.Duration(seconds+30) * time.Second), Copy: live.CopyFiles, Dir: "/tmp/profile"}, m)
 			return files, err
 		})
 	case cmd == "inspect" && len(args) == 1 && args[0] == "stats":

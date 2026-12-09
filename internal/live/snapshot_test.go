@@ -155,9 +155,13 @@ func TestRunDebuggerTimeout(t *testing.T) {
 }
 
 func TestRunDebuggerOutput(t *testing.T) {
-	out, err := RunDebugger(5*time.Second)(t.Context(), "sh", []string{"-c", "cat; echo done >&2"}, "hello\n")
-	if err != nil || !strings.Contains(out, "hello") || !strings.Contains(out, "done") {
-		t.Errorf("out %q, %v", out, err)
+	out, err := RunDebugger(5*time.Second)(t.Context(), "sh", []string{"-c", "cat; echo warning >&2"}, "hello\n")
+	if err != nil || out != "hello\n" {
+		t.Errorf("out %q, %v; want only stdout", out, err)
+	}
+	_, err = RunDebugger(5*time.Second)(t.Context(), "sh", []string{"-c", "echo broken >&2; exit 3"}, "")
+	if err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("err %v; want stderr in the error", err)
 	}
 }
 
