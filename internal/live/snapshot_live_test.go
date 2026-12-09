@@ -297,3 +297,93 @@ func TestLiveSnapshotStripped(t *testing.T) {
 	}
 	runsOn(t, run.Process.Pid)
 }
+
+func liveProfile(t *testing.T, pid int, seconds int) string {
+	t.Helper()
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := ProfileOptions{Seconds: seconds, Run: RunDebugger(time.Duration(seconds+30) * time.Second), Copy: CopyFiles, Dir: t.TempDir()}
+	files, _, err := ProfilePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "profile"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(files["card.md"])
+}
+
+const busyGo = `package main
+
+func busy() int {
+	x := 0
+	for i := 0; ; i++ {
+		x += i
+	}
+}
+
+func main() { busy() }
+`
+
+func TestLiveProfileC(t *testing.T) {
+	pid := startTarget(t, "gcc", "-g", "-O0", "-fno-omit-frame-pointer", "/src/testdata/crashers/spin/spin.c")
+	if card := liveProfile(t, pid, 2); !strings.Contains(card, "main → hot_loop → hot_inner") {
+		t.Errorf("card:\n%s", card)
+	}
+}
+
+func TestLiveProfileGo(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "main.go")
+	os.WriteFile(src, []byte(busyGo), 0o644)
+	pid := startTarget(t, "go", "build", "-gcflags=-l", src)
+	if card := liveProfile(t, pid, 2); !strings.Contains(card, "main.busy") {
+		t.Errorf("card:\n%s", card)
+	}
+}
+
+// TestLiveProfileNoFramePointers: the card says why the stacks are short or unnamed.
+func TestLiveProfileNoFramePointers(t *testing.T) {
+	t.Run("C without frame pointers", func(t *testing.T) {
+		pid := startTarget(t, "gcc", "-O2", "-fomit-frame-pointer", "/src/testdata/crashers/spin/spin.c")
+		if card := liveProfile(t, pid, 2); !strings.Contains(card, "frame pointers") {
+			t.Errorf("card:\n%s", card)
+		}
+	})
+	t.Run("Go with -s -w", func(t *testing.T) {
+		src := filepath.Join(t.TempDir(), "main.go")
+		os.WriteFile(src, []byte(busyGo), 0o644)
+		pid := startTarget(t, "go", "build", "-ldflags=-s -w", src)
+		if card := liveProfile(t, pid, 2); !strings.Contains(card, "no symbols") {
+			t.Errorf("card:\n%s", card)
+		}
+	})
+}
+
+// TestLiveProfileNoPause: perf samples the target with no stop, during and after.
+func TestLiveProfileNoPause(t *testing.T) {
+	pid := startTarget(t, "gcc", "-g", "-O0", "-fno-omit-frame-pointer", "/src/testdata/crashers/spin/spin.c")
+	stopped := make(chan string, 1)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				close(stopped)
+				return
+			default:
+			}
+			if p, err := ReadProc(os.DirFS("/proc"), pid); err == nil && (p.State == "T" || p.State == "t") {
+				select {
+				case stopped <- p.State:
+				default:
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	liveProfile(t, pid, 2)
+	close(done)
+	if s, ok := <-stopped; ok {
+		t.Errorf("the target was in state %s during the profile", s)
+	}
+	runsOn(t, pid)
+}

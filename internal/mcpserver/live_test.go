@@ -407,3 +407,21 @@ func TestGetThreadLive(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileSeconds(t *testing.T) {
+	cs, dyn := liveEnv(t, t.TempDir(), &Live{Requester: "alice", MaxOpen: 20, Wait: 50 * time.Millisecond, Poll: 10 * time.Millisecond})
+	for _, seconds := range []int{-1, 61, 600} {
+		got, isErr := call(t, cs, "profile_cpu", map[string]any{"namespace": "shop", "pod": "web-0", "seconds": seconds})
+		if !isErr || !strings.Contains(got, "1 to 60") {
+			t.Errorf("seconds %d: isError %t, %q; want an error that names 1 to 60", seconds, isErr, got)
+		}
+	}
+	if n := len(requests(t, dyn, "shop")); n != 0 {
+		t.Fatalf("%d requests after bad input", n)
+	}
+	got, isErr := call(t, cs, "profile_cpu", map[string]any{"namespace": "shop", "pod": "web-0", "container": "app"})
+	rs := requests(t, dyn, "shop")
+	if isErr || len(rs) != 1 || rs[0].Spec.Kind != "profile" || rs[0].Spec.Seconds != 10 || !strings.HasPrefix(rs[0].Name, "profile-") {
+		t.Errorf("isError %t, %+v:\n%s", isErr, rs, got)
+	}
+}

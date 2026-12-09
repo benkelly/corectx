@@ -55,7 +55,7 @@ e2e: ## Crash the demo programs in Docker and print their cards
 
 e2e-live: ## Attach gdb and dlv to running processes, in a privileged container
 	docker build -t corectx .
-	docker run --rm --privileged corectx sh -c 'cd /src && go test -tags live -count=1 -v -run TestLiveSnapshot ./internal/live'
+	docker run --rm --privileged corectx sh -c 'cd /src && go test -tags live -count=1 -v -run "TestLiveSnapshot|TestLiveProfile" ./internal/live'
 
 e2e-kind: ## Check the InspectRequest schema, admission policy, and RBAC in a kind cluster
 	scripts/e2e-kind
