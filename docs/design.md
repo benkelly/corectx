@@ -1273,6 +1273,21 @@ L2-3a decided these points:
   card, the full source paths, and that the target runs on. CI runs it.
 - In kind, `snapshot_stacks` of `spin`, approved by another user, paused the process for
   482 ms, with the two capabilities of `stacks` under `RuntimeDefault`.
+- From the review of L2-3a: dlv is pinned in the `Dockerfile`, because the safety of a Go
+  target depends on its exit prompt. `TestLiveSnapshotGo` fails if the target does not
+  run after the snapshot, so the version goes up only with a green `make e2e-live`.
+- The start time from the choice of the process counts. The Job checks it at the start,
+  directly before the attach, and at the end. A PID can still change between the last
+  read and the attach. Only a pidfd closes that gap.
+- After a time limit, the error states the state of the target from `/proc`. A stopped
+  target is named, with `kill -CONT <pid>`. ptrace(2) calls the resume of a tracee whose
+  tracer dies buggy, so the text is a checked fact, not a promise.
+- gdb gets `thread apply all bt 64`, and dlv `goroutines -t 50`. Each function name and
+  path is cut to 300 characters.
+- The Jobs set small requests (64 MiB of memory, and 100 MiB of disk for `stacks`), and
+  keep the limits, so the kubelet of a full node admits them.
+- For L2-3b: the test for a killed Job (criterion 6) must fail without `Pdeathsig`. No
+  test in L2-3a covers that flag.
 
 L2-2 decided these points:
 
