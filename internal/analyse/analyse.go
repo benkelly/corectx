@@ -19,6 +19,7 @@ type Frame struct {
 	Func  string
 	File  string
 	Line  int
+	Addr  uint64 `json:",omitempty"` // the program counter, for a frame with no symbol
 }
 
 type Thread struct {

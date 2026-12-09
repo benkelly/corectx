@@ -5,9 +5,14 @@
 package live
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -86,4 +91,154 @@ func TestLiveSnapshotGo(t *testing.T) {
 		}
 	}
 	runsOn(t, pid)
+}
+
+// noDebugger checks that no gdb or dlv is left in the container.
+func noDebugger(t *testing.T) {
+	t.Helper()
+	for range 30 {
+		out, _ := exec.Command("sh", "-c", "pidof gdb dlv || true").Output()
+		if strings.TrimSpace(string(out)) == "" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Error("a debugger is still running")
+}
+
+// TestLiveSnapshotTimeout: at live.maxPause, the Job stops the debugger, and the target
+// runs on. The limit is shorter than the start of gdb or dlv.
+func TestLiveSnapshotTimeout(t *testing.T) {
+	for name, build := range map[string][]string{
+		"gdb": {"gcc", "-g", "-O0", "/src/testdata/crashers/spin/spin.c"},
+		"dlv": {"go", "build", "/src/testdata/crashers/serve/main.go"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pid := startTarget(t, build...)
+			p, _ := ReadProc(os.DirFS("/proc"), pid)
+			o := SnapshotOptions{MaxPause: 20 * time.Millisecond, Run: RunDebugger(20 * time.Millisecond), Copy: CopyFiles, Dir: t.TempDir()}
+			_, _, err := SnapshotPID(os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
+			if !errors.Is(err, ErrTimeLimit) || !strings.Contains(err.Error(), "runs on") {
+				t.Fatalf("err %v; want the time limit, and a target that runs on", err)
+			}
+			runsOn(t, pid)
+			noDebugger(t)
+		})
+	}
+}
+
+// TestLiveSnapshotHelper is the Job of TestLiveSnapshotJobKilled: it starts a debugger
+// as RunDebugger does, keeps it attached on an open stdin, and waits to be killed.
+func TestLiveSnapshotHelper(t *testing.T) {
+	args := strings.Fields(os.Getenv("CORECTX_TEST_DEBUGGER"))
+	if len(args) == 0 {
+		t.Skip("helper of TestLiveSnapshotJobKilled")
+	}
+	runtime.LockOSThread()
+	cmd := debuggerCmd(context.Background(), args[0], args[1:], os.Stdin, os.TempDir())
+	cmd.Run()
+	os.Exit(0)
+}
+
+// TestLiveSnapshotJobKilled: Kubernetes kills the Job pod while the debugger is attached.
+// Pdeathsig kills the debugger, and the kernel resumes the target.
+func TestLiveSnapshotJobKilled(t *testing.T) {
+	for name, tt := range map[string]struct {
+		build []string
+		debug string
+	}{
+		"gdb": {[]string{"gcc", "-g", "-O0", "/src/testdata/crashers/spin/spin.c"}, "gdb -nx -q -p %[1]d"},
+		"dlv": {[]string{"go", "build", "/src/testdata/crashers/serve/main.go"}, "dlv attach %[1]d /proc/%[1]d/exe --allow-non-terminal-interactive=true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pid := startTarget(t, tt.build...)
+			debug := fmt.Sprintf(tt.debug, pid)
+			helper := exec.Command(os.Args[0], "-test.run=^TestLiveSnapshotHelper$")
+			helper.Env = append(os.Environ(), "CORECTX_TEST_DEBUGGER="+debug)
+			stdin, _ := helper.StdinPipe() // stays open: the debugger waits for commands
+			defer stdin.Close()
+			if err := helper.Start(); err != nil {
+				t.Fatal(err)
+			}
+			stopped := false
+			for range 100 {
+				if p, err := ReadProc(os.DirFS("/proc"), pid); err == nil && p.State == "t" {
+					stopped = true
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			if !stopped {
+				helper.Process.Kill()
+				t.Fatalf("%s never stopped the target", name)
+			}
+			helper.Process.Kill() // as Kubernetes kills the Job pod
+			helper.Wait()
+			runsOn(t, pid)
+			noDebugger(t)
+		})
+	}
+}
+
+// TestLiveSnapshotLargeGo: a Go service with 1,000 goroutines and a large binary. The
+// pause must stay under live.maxPause.
+func TestLiveSnapshotLargeGo(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "main.go")
+	os.WriteFile(src, []byte(`package main
+
+import (
+	_ "crypto/tls"
+	_ "database/sql"
+	_ "encoding/xml"
+	_ "net/http"
+	_ "text/template"
+	"time"
+)
+
+func park(ch chan int) { <-ch }
+
+func main() {
+	ch := make(chan int)
+	for range 1000 {
+		go park(ch)
+	}
+	for {
+		time.Sleep(time.Second)
+	}
+}
+`), 0o644)
+	pid := startTarget(t, "go", "build", src)
+	exe, _ := os.Stat(fmt.Sprintf("/proc/%d/exe", pid))
+	start := time.Now()
+	card, crash := liveSnapshot(t, pid)
+	t.Logf("binary %d bytes, snapshot %v, crash.json %d bytes", exe.Size(), time.Since(start), len(crash))
+	if !strings.Contains(card, "main.park") || !regexp.MustCompile(`THREADS  10[0-9][0-9] total`).MatchString(card) {
+		t.Errorf("card:\n%s", card)
+	}
+	var ms int
+	fmt.Sscanf(regexp.MustCompile(`PAUSE    (\d+) ms`).FindString(card), "PAUSE    %d ms", &ms)
+	if ms == 0 || ms >= 5000 {
+		t.Errorf("pause %d ms, want under live.maxPause of 5000 ms", ms)
+	}
+	runsOn(t, pid)
+}
+
+// TestLiveSnapshotStripped: a stripped binary gives addresses and the module name.
+func TestLiveSnapshotStripped(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "target")
+	if out, err := exec.Command("sh", "-c", "gcc -O0 -o "+bin+" /src/testdata/crashers/spin/spin.c && strip "+bin).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	run := exec.Command(bin)
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.Process.Kill(); run.Wait() })
+	time.Sleep(300 * time.Millisecond)
+	card, _ := liveSnapshot(t, run.Process.Pid)
+	if !regexp.MustCompile(`\?\? \(target\+0x[0-9a-f]+\)`).MatchString(card) {
+		t.Errorf("card has no module and offset for a stripped frame:\n%s", card)
+	}
+	runsOn(t, run.Process.Pid)
 }

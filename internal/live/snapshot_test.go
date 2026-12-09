@@ -202,3 +202,44 @@ func TestSnapshotTimeLimitStoppedTarget(t *testing.T) {
 		}
 	}
 }
+
+const stripMaps = `aaaac1080000-aaaac1081000 r-xp 00000000 00:3f 577208                     /tmp/target
+aaaac109f000-aaaac10a0000 r--p 0000f000 00:3f 577208                     /tmp/target
+ffff94820000-ffff949a8000 r-xp 00010000 fd:01 1234                       /usr/lib/aarch64-linux-gnu/libc.so.6
+ffffe6400000-ffffe6421000 rw-p 00000000 00:00 0                          [stack]
+`
+
+func TestModuleOf(t *testing.T) {
+	for _, tt := range []struct {
+		addr uint64
+		name string
+		off  uint64
+		ok   bool
+	}{
+		{0xaaaac10807a4, "target", 0x7a4, true},
+		{0xffff9485225c, "libc.so.6", 0x1225c + 0x10000, true},
+		{0xffffe6401000, "", 0, false}, // the stack is no file
+		{0x1000, "", 0, false},
+	} {
+		name, off, ok := ModuleOf([]byte(stripMaps), tt.addr)
+		if name != tt.name || off != tt.off || ok != tt.ok {
+			t.Errorf("ModuleOf(%#x) = %q, %#x, %t; want %q, %#x, %t", tt.addr, name, off, ok, tt.name, tt.off, tt.ok)
+		}
+	}
+}
+
+// TestSnapshotStripped: gdb prints "??" for a stripped binary. The card names the module
+// and the offset instead.
+func TestSnapshotStripped(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "target", cgroupOf(cid), 20, 1000, 3, 100)
+	os.WriteFile(filepath.Join(p.dir, "7", "maps"), []byte(stripMaps), 0o644)
+	d := &fakeDebugger{out: "Thread 1 (Thread 0xffff (LWP 7) \"target\"):\n#0  0x0000aaaac10807a4 in ?? ()\n#1  0x0000aaaac10807c8 in ?? ()\n"}
+	files, _, err := Snapshot(p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card := string(files["card.md"]); !strings.Contains(card, "?? (target+0x7a4)") || !strings.Contains(card, "?? (target+0x7c8)") {
+		t.Errorf("card:\n%s", card)
+	}
+}

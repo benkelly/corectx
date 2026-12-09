@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -153,13 +154,9 @@ func RunDebugger(maxPause time.Duration) Debugger {
 			return "", err
 		}
 		defer os.RemoveAll(dir)
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Dir, cmd.Stdin = dir, strings.NewReader(stdin)
+		cmd := debuggerCmd(ctx, name, args, strings.NewReader(stdin), dir)
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
-		cmd.SysProcAttr = debuggerAttr()
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-		cmd.WaitDelay = time.Second
 		// Pdeathsig follows the OS thread that starts the child, so this goroutine keeps it.
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -172,6 +169,17 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		}
 		return out.String(), nil
 	}
+}
+
+// debuggerCmd builds the command of a debugger: its own process group, Pdeathsig on
+// Linux, and a cancel that kills the whole group. The caller locks its OS thread.
+func debuggerCmd(ctx context.Context, name string, args []string, stdin io.Reader, dir string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir, cmd.Stdin = dir, stdin
+	cmd.SysProcAttr = debuggerAttr()
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	return cmd
 }
 
 // CopyFiles copies the mapped files of pid into dir with CopyMapped, and returns the path
@@ -195,4 +203,9 @@ func clip(s string) string {
 		return string(r[:299]) + "…"
 	}
 	return string(r)
+}
+
+// ModuleOf names the file that maps addr in /proc/<pid>/maps, and the offset in that file.
+func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
+	return "", 0, false
 }
