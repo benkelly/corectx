@@ -818,6 +818,22 @@ func TestSnapshotJobSpec(t *testing.T) {
 	}
 }
 
+// TestControllerJobKilledWarns: a stopping Job that ended with no message died before it
+// could check the target. The request must tell a person that the process may be stopped.
+func TestControllerJobKilledWarns(t *testing.T) {
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil), pod("web-1", "n1", "u2", true)),
+		req("stacks", "web-0", "stacks", approvedBy("bob", "u1")), req("ping", "web-1", "ping"))
+	e.reconcile(t)
+	e.finishJob(t, "stacks", "", false)
+	e.finishJob(t, "ping", "", false)
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "stacks"), Failed, "may be stopped")
+	wantPhase(t, e.get(t, "stacks"), Failed, "kill -CONT")
+	if m := e.get(t, "ping").Status.Message; strings.Contains(m, "may be stopped") {
+		t.Errorf("ping never stops a process: %q", m)
+	}
+}
+
 func TestPing(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{"1", "2", "30", "self", "sys", "acpi"} {

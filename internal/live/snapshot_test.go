@@ -265,6 +265,7 @@ func TestSnapshotResumesStoppedTarget(t *testing.T) {
 		{"stopped by SIGTERM", "S", "S", ErrStopped, false, "the Job resumed it", 1},
 		{"resume fails", "S", "", ErrTimeLimit, true, "kill -CONT 7", 1},
 		{"stopped by its owner before", "T", "", ErrTimeLimit, false, "was stopped before the snapshot", 0},
+		{"the PID names another process", "S", "", ErrTimeLimit, false, "may name another process", 0},
 	} {
 		p := newFakeProc(t)
 		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
@@ -272,6 +273,9 @@ func TestSnapshotResumesStoppedTarget(t *testing.T) {
 		calls := 0
 		o := snapshotOpts(&fakeDebugger{}, "/bin/sh", nil)
 		o.Run = func(context.Context, string, []string, string) (string, error) {
+			if tt.name == "the PID names another process" {
+				p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) // another start time
+			}
 			setState(p, "T") // the leftover SIGSTOP
 			return "", fmt.Errorf("gdb: %w", tt.runErr)
 		}
