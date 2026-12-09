@@ -376,3 +376,26 @@ func TestRedact(t *testing.T) {
 		t.Errorf("long output not cut: ...%s", got[len(got)-30:])
 	}
 }
+
+// TestServerUsesOperatorRules: the server redacts with the operator's names, not only
+// with the built-in ones.
+func TestServerUsesOperatorRules(t *testing.T) {
+	root := t.TempDir()
+	writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
+	r, err := NewRedactor(`["employee_ref"]`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := connect(t, NewServer(pinStore{dirStore(root)}, t.TempDir(), Options{Redact: r}))
+	got, _ := call(t, cs, "get_locals", map[string]any{"id": "1796653023-10255", "thread": "1", "frame": 0})
+	if strings.Contains(got, "E-77-PRIVATE") || !strings.Contains(got, "employee_ref = <redacted>") {
+		t.Errorf("get_locals: %q; want the operator's name redacted", got)
+	}
+}
+
+// pinStore fails the download with a value that only an operator name catches.
+type pinStore struct{ dirStore }
+
+func (pinStore) Fetch(context.Context, string, string) error {
+	return errors.New("gdb: exit status 1: employee_ref = 0x1 \"E-77-PRIVATE\"")
+}

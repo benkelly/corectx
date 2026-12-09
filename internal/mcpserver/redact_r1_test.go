@@ -9,7 +9,8 @@ import (
 )
 
 // fakeSecrets are the fake secrets of testdata/secrets. None may pass redaction.
-var fakeSecrets = []string{"hunter2", "s3cr3t", "abc123def456", "eyJhbGci", "4111 1111 1111 1111", "AKIAIOSFODNN7EXAMPLE"}
+var fakeSecrets = []string{"hunter2", "s3cr3t", "abc123def456", "eyJhbGci", "4111 1111 1111 1111", "AKIAIOSFODNN7EXAMPLE",
+	"104,117,110,116,101,114,50"} // "hunter2" as dlv prints a []byte
 
 func noSecret(t *testing.T, name, out string) {
 	t.Helper()
@@ -40,12 +41,27 @@ func TestRedactLeaks(t *testing.T) {
 		noSecret(t, f, out)
 		keeps(t, f, out, `"bob"`, "postgres://bob:<redacted>@db:5432/app")
 	}
+	b, _ := os.ReadFile("testdata/dlv-values.txt")
+	keeps(t, "dlv slices", redact(string(b)), "SecretKey: <redacted>,", "Tokens: <redacted>,", "Port: 5432,", "DSN: ")
+}
+
+// TestRedactDlvSlices: dlv prints the length and the capacity of a slice before its data,
+// with commas.
+func TestRedactDlvSlices(t *testing.T) {
+	out := redact(`main.Login {Password: []uint8 len: 7, cap: 8, [104,117,110,116,101,114,50], Port: 5}`)
+	noSecret(t, "[]byte", out)
+	keeps(t, "[]byte", out, "Password: <redacted>, Port: 5}")
+	out = redact("tokens = []string len: 2, cap: 2, [\n\t\"abc123def456\",\n\t\"hunter2\",\n]\nn = 1")
+	noSecret(t, "[]string", out)
+	keeps(t, "[]string", out, "tokens = <redacted>\nn = 1")
 }
 
 func TestRedactShapes(t *testing.T) {
 	for _, tt := range []struct{ in, gone, kept string }{
 		{`u = "postgres://bob:s3cr3t@db/app"`, "s3cr3t", "postgres://bob:<redacted>@db/app"},
 		{`u = "https://db.example:5432/app"`, "", "https://db.example:5432/app"},
+		{`u = 0x1 "redis://:hunter2@cache:6379/0"`, "hunter2", "redis://:<redacted>@cache:6379/0"},
+		{`u = "postgres://bob:ss@w0rd@db/app"`, "w0rd", "postgres://bob:<redacted>@db/app"},
 		{`h = "Bearer abc.def-1"`, "abc.def-1", "Bearer <redacted>"},
 		{`j = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"`, "eyJhbGci", "<redacted>"},
 		{`j = "eyJhbGci only"`, "", "eyJhbGci only"},
@@ -94,6 +110,11 @@ func TestRedactMoreForms(t *testing.T) {
 		{`h = "Cookie: sid=abc123def456"`, "abc123def456", "Cookie: <redacted>"},
 		{`h = "Set-Cookie: sid=abc123def456; Path=/"`, "abc123def456", "Set-Cookie: <redacted>"},
 		{`h = "X-Api-Key: abc123def456"`, "abc123def456", "X-Api-Key: <redacted>"},
+		{`body = 0x1 "{\"user\":\"bob\",\"password\":\"hunter2\"}"`, "hunter2", `\"user\":\"bob\"`},
+		{`body = "{\"api_key\": \"hunter2\", \"n\": 1}"`, "hunter2", `\"n\": 1`},
+		{`dsn = 0x1 "host=db user=bob password='hunter2'"`, "hunter2", "user=bob password=<redacted>"},
+		{`dsn = "password=\"hunter2 x\" port=5"`, "hunter2", "port=5"},
+		{`pwd = 0x1 "hunter2"`, "hunter2", "pwd = <redacted>"},
 	} {
 		out := redact(tt.in)
 		if strings.Contains(out, tt.gone) || !strings.Contains(out, tt.kept) {
@@ -130,6 +151,7 @@ func TestRedactConfig(t *testing.T) {
 	noSecret(t, "config", r.Redact(`password = "hunter2"`))
 	for _, bad := range []struct{ names, patterns, want string }{
 		{``, `["("]`, `"("`},
+		{``, `["a*"]`, "matches the empty text"},
 		{`not json`, ``, "CORECTX_REDACT_NAMES"},
 		{``, `[1]`, "CORECTX_REDACT_PATTERNS"},
 	} {

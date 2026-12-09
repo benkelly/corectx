@@ -2,9 +2,11 @@
 package main
 
 type Login struct {
-	User     string
-	Password string
-	Port     int
+	User      string
+	Password  string
+	Port      int
+	SecretKey []byte
+	Tokens    []string
 }
 
 type Conn struct {
@@ -22,6 +24,6 @@ func use(c *Conn, apiKey string) {
 }
 
 func main() {
-	c := Conn{Login{"bob", "hunter2", 5432}, "postgres://bob:s3cr3t@db:5432/app"}
+	c := Conn{Login{"bob", "hunter2", 5432, []byte("hunter2"), []string{"abc123def456", "hunter2"}}, "postgres://bob:s3cr3t@db:5432/app"}
 	use(&c, "AKIAIOSFODNN7EXAMPLE")
 }
