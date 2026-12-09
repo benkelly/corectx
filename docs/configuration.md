@@ -166,7 +166,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_KUBE_CONTEXT` | mcp | current context | in stdio mode, the kubeconfig context for the live tools |
 | `CORECTX_LIVE_WAIT` | mcp | `30s` | how long `ping_pod` waits for a result before it returns the live ID |
 | `CORECTX_REDACT_NAMES` | mcp | `[]` | `redaction.names`, as a JSON array of strings. A bad list stops the server |
-| `CORECTX_REDACT_STRICT` | mcp | not set | `true` turns strict mode on for crash cores. `redaction.strict` |
+| `CORECTX_REDACT_STRICT` | mcp | not set | `true` turns strict mode on for crash cores. Another value than `true`, `false`, or empty stops the server. `redaction.strict` |
 | `CORECTX_REDACT_PATTERNS` | mcp | `[]` | `redaction.patterns`, as a JSON array of strings. A bad list or pattern stops the server |
 | `CORECTX_MCP_TOKEN` | mcp | not set | bearer token for HTTP, 32 characters or more, with no spaces or newline at the ends. Not set means every request is accepted, with one warning at start. Set but empty, the server does not start. stdio mode ignores it. Since 0.6.0 |
 | `CORECTX_CACHE` | mcp | `$TMPDIR/corectx-cache` for HTTP, the user cache folder plus `corectx` for stdio | folder for downloaded crashes. Processes can share it |
