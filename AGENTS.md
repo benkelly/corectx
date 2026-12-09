@@ -42,3 +42,5 @@
   match `/proc/<pid>/maps`.
 - Never merge a PR or push a release tag while any CI check is red, also a check that
   failed once and passed on a rerun. Stop, find the cause, and report it first.
+- Test fixtures hold only documented fake secrets, such as `AKIAIOSFODNN7EXAMPLE` or the
+  test card number `4111 1111 1111 1111`, so that no reader or secret scanner is in doubt.
