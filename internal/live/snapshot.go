@@ -109,8 +109,17 @@ func SnapshotPID(proc fs.FS, pid int, start uint64, reason string, o SnapshotOpt
 	if len(threads) == 0 {
 		return nil, "", fmt.Errorf("%s returned no stacks: %s", name, CleanName(out[:min(len(out), 300)]))
 	}
+	maps, _ := fs.ReadFile(proc, fmt.Sprintf("%d/maps", pid))
 	for i := range threads {
 		t := &threads[i]
+		for j := range t.Frames {
+			// A stripped binary has no symbols. The module and the offset still help.
+			if f := &t.Frames[j]; f.Func == "??" && f.Addr != 0 {
+				if mod, off, ok := ModuleOf(maps, f.Addr); ok {
+					f.Func = fmt.Sprintf("?? (%s+%#x)", mod, off)
+				}
+			}
+		}
 		t.Crashing = false // a snapshot has no crashing thread
 		t.ID, t.State = clip(t.ID), clip(t.State)
 		for j := range t.Frames {
@@ -207,5 +216,20 @@ func clip(s string) string {
 
 // ModuleOf names the file that maps addr in /proc/<pid>/maps, and the offset in that file.
 func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
+	for line := range strings.Lines(string(maps)) {
+		f := strings.Fields(line)
+		if len(f) < 6 || !strings.HasPrefix(f[5], "/") {
+			continue
+		}
+		lo, hi, _ := strings.Cut(f[0], "-")
+		start, err1 := strconv.ParseUint(lo, 16, 64)
+		end, err2 := strconv.ParseUint(hi, 16, 64)
+		off, err3 := strconv.ParseUint(f[2], 16, 64)
+		if err1 != nil || err2 != nil || err3 != nil || addr < start || addr >= end {
+			continue
+		}
+		path := strings.Join(f[5:], " ")
+		return path[strings.LastIndexByte(path, '/')+1:], addr - start + off, true
+	}
 	return "", 0, false
 }

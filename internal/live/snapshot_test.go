@@ -217,7 +217,7 @@ func TestModuleOf(t *testing.T) {
 		ok   bool
 	}{
 		{0xaaaac10807a4, "target", 0x7a4, true},
-		{0xffff9485225c, "libc.so.6", 0x1225c + 0x10000, true},
+		{0xffff9485225c, "libc.so.6", 0x3225c + 0x10000, true}, // address - start + file offset
 		{0xffffe6401000, "", 0, false}, // the stack is no file
 		{0x1000, "", 0, false},
 	} {
