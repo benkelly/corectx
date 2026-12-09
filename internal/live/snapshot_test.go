@@ -318,3 +318,22 @@ func TestRunDebuggerCanceled(t *testing.T) {
 	}
 	t.Errorf("child %d of the debugger still runs", pid)
 }
+
+// TestSnapshotThreadLimit: a service with very many threads keeps crash.json small.
+func TestSnapshotThreadLimit(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	var out strings.Builder
+	for i := 1; i <= 10005; i++ {
+		fmt.Fprintf(&out, "Thread %d (Thread 0x1 (LWP %d) \"spin\"):\n#0  0x0000000000401136 in hot_inner () at /src/spin.c:5\n", i, i)
+	}
+	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(&fakeDebugger{out: out.String()}, "/bin/sh", nil), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c analyse.Crash
+	json.Unmarshal(files["crash.json"], &c)
+	if len(c.Threads) != 10000 || !strings.Contains(string(files["card.md"]), "the first 10000 of 10005 threads") {
+		t.Errorf("%d threads in crash.json, card:\n%s", len(c.Threads), files["card.md"])
+	}
+}
