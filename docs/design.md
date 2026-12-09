@@ -925,8 +925,8 @@ approval is the consent for each use.
   | `ping` | none | no |
   | `stats` | none | no |
   | `stats` with `full: true` | `DAC_READ_SEARCH`, `SYS_PTRACE` | yes |
-  | `stacks` | `DAC_READ_SEARCH`, `SYS_PTRACE` | yes |
-  | `core` | `DAC_READ_SEARCH`, `SYS_PTRACE`, and maybe `DAC_OVERRIDE` (L3 decides) | yes |
+  | `stacks` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` (L2-3b) | yes |
+  | `core` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL`, and maybe `DAC_OVERRIDE` (L3 decides) | yes |
   | `profile` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `PERFMON` | yes |
 
 - A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its node. It can attach
@@ -1250,6 +1250,36 @@ L2 is three PRs:
 
 L2-3 is two PRs: L2-3a has criteria 1 to 4, 10, and 12, and L2-3b has the robustness
 checks 5, 6, 11, and 13 with real targets in `make e2e-live`.
+
+L2-3b decided these points, from `make e2e-live`:
+
+- At `live.maxPause`, the Job kills the debugger group, and the target runs on, for gdb
+  and dlv, with a limit of 20 ms, shorter than the start of either debugger.
+- A dead debugger can leave the target stopped. When the Job died at the first stop of
+  the attach, dlv left the target in state `T` in 1 of 20 runs, and in 3 of 30 runs in a
+  second check. gdb left none in 50 runs. The attach of dlv sends `SIGSTOP` thread by
+  thread, and a debugger that dies before it takes the signal leaves it pending.
+- So after every end of the debugger, the Job reads the state of the target. A target
+  that ran before and is in `T` now gets `SIGCONT`, and the card or the error says so.
+  A target that its owner stopped stays stopped. `stacks` and `core` get `CAP_KILL`, so the
+  Job can resume a target with another user ID.
+- The Job turns `SIGTERM` into a canceled context. Kubernetes sends `SIGTERM` first, when
+  the pod is deleted and at `activeDeadlineSeconds`. The Job then kills the debugger group
+  and resumes the target, before `SIGKILL`. In `make e2e-live`, `SIGTERM` at the first stop
+  of the attach left every target running, ten times for each debugger.
+- With `SIGKILL` after the attach, `Pdeathsig` kills the debugger, and the kernel resumes
+  the target. The test fails without `Pdeathsig`: the debugger stays attached, and the
+  target stays in `t`.
+- A risk remains: a `SIGKILL` with no grace time, during the attach of dlv, can leave the
+  target stopped, and no process is left to resume it. Then `kill -CONT <pid>` on the node
+  resumes it. The troubleshooting page says so.
+- A Go service with 1,000 goroutines and a 5 MB binary: the snapshot took about 1.3 s
+  in all, under `live.maxPause`, and `crash.json` had 537 KB. A snapshot keeps the first
+  10,000 threads, about 5 MB, and the card names the limit.
+- A stripped binary gives `?? (<module>+<offset>)` for each frame with no symbol: gdb
+  keeps the address, and the Job finds the module in `/proc/<pid>/maps`. The check uses a
+  stripped C program, not busybox, which the image does not have. A stripped Go binary is
+  not checked: dlv needs its debug information.
 
 L2-3a decided these points:
 

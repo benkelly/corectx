@@ -115,6 +115,9 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
 - `live.maxPause ... is more than half the liveness budget`: a stop of that length could
   fail the liveness probe, and the kubelet would restart the container. Lower
   `live.maxPause`, or ask the owner of the workload for a longer liveness budget.
+- `The process <pid> is still stopped (state T)`: a debugger left the process stopped,
+  and the Job could not resume it. On the node, run `kill -CONT <pid>`. `RESUMED` on a card
+  means that the Job did that itself.
 - `the container is still starting`: its startup probe has not passed, so its liveness
   probe is off. Ask again when the container is ready.
 - `the pod had a stopping inspection less than 60s ago`: wait for the time in the
