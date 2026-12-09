@@ -1,0 +1,222 @@
+Type 'help' for list of commands.
+(dlv)   Goroutine 1 - User: ./main.go:39 main.main (0x1fc320) [chan receive]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000024c80 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x00000000000247d4 in [1mruntime.chanrecv1[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:509[0m
+	3  0x00000000001fc320 in [1mmain.main[0m
+	    at ./[1mmain.go:39[0m
+	4  0x000000000005aee0 in [1mruntime.main[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:302[0m
+	5  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 2 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [force gc (idle) 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000005b1c4 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x000000000005b1c4 in [1mruntime.forcegchelper[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:387[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 3 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC sweep wait]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x00000000000464f8 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x00000000000464f8 in [1mruntime.bgsweep[0m
+	    at /usr/local/go/src/runtime/[1mmgcsweep.go:324[0m
+	3  0x0000000000087040 in [1mruntime.gcenable.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:214[0m
+	4  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 4 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC scavenge wait]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000004409c in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x000000000004409c in [1mruntime.(*scavengerState).park[0m
+	    at /usr/local/go/src/runtime/[1mmgcscavenge.go:425[0m
+	3  0x000000000004460c in [1mruntime.bgscavenge[0m
+	    at /usr/local/go/src/runtime/[1mmgcscavenge.go:658[0m
+	4  0x0000000000087000 in [1mruntime.gcenable.gowrap2[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:215[0m
+	5  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 17 - User: /usr/local/go/src/runtime/asm_arm64.s:1040 runtime.goexit (0x96974)
+	0  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1040[0m
+  Goroutine 18 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GOMAXPROCS updater (idle) 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000068ae4 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000068ae4 in [1mruntime.updateMaxProcsGoroutine[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:7146[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 19 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [finalizer wait 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000037630 in [1mruntime.runFinalizers[0m
+	    at /usr/local/go/src/runtime/[1mmfinal.go:210[0m
+	2  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 20 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [cleanup wait 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000034190 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000034190 in [1mruntime.(*cleanupQueue).dequeue[0m
+	    at /usr/local/go/src/runtime/[1mmcleanup.go:522[0m
+	3  0x00000000000348e0 in [1mruntime.runCleanups[0m
+	    at /usr/local/go/src/runtime/[1mmcleanup.go:718[0m
+	4  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 21 - User: ./main.go:17 main.main.gowrap1 (0x1fc404) [chan receive 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000024c80 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x00000000000247f4 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x00000000001fc404 in [1mmain.worker[0m
+	    at ./[1mmain.go:17[0m
+	4  0x00000000001fc404 in [1mmain.main.gowrap1[0m
+	    at ./[1mmain.go:26[0m
+	5  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 22 - User: ./main.go:17 main.main.gowrap1 (0x1fc404) [chan receive 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000024c80 in [1mruntime.chanrecv[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:667[0m
+	2  0x00000000000247f4 in [1mruntime.chanrecv2[0m
+	    at /usr/local/go/src/runtime/[1mchan.go:514[0m
+	3  0x00000000001fc404 in [1mmain.worker[0m
+	    at ./[1mmain.go:17[0m
+	4  0x00000000001fc404 in [1mmain.main.gowrap1[0m
+	    at ./[1mmain.go:26[0m
+	5  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 23 - User: /usr/local/go/src/net/fd_unix.go:149 net.(*netFD).accept (0x12d3a8) [IO wait 5528134198806]
+	 0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	     at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	 1  0x0000000000054460 in [1mruntime.netpollblock[0m
+	     at /usr/local/go/src/runtime/[1mnetpoll.go:575[0m
+	 2  0x000000000008f030 in [1minternal/poll.runtime_pollWait[0m
+	     at /usr/local/go/src/runtime/[1mnetpoll.go:351[0m
+	 3  0x00000000000c9d18 in [1minternal/poll.(*pollDesc).wait[0m
+	     at /usr/local/go/src/internal/poll/[1mfd_poll_runtime.go:84[0m
+	 4  0x00000000000cad60 in [1minternal/poll.(*pollDesc).waitRead[0m
+	     at /usr/local/go/src/internal/poll/[1mfd_poll_runtime.go:89[0m
+	 5  0x00000000000cad60 in [1minternal/poll.(*FD).Accept[0m
+	     at /usr/local/go/src/internal/poll/[1mfd_unix.go:618[0m
+	 6  0x000000000012d3a8 in [1mnet.(*netFD).accept[0m
+	     at /usr/local/go/src/net/[1mfd_unix.go:149[0m
+	 7  0x000000000013b3b4 in [1mnet.(*TCPListener).accept[0m
+	     at /usr/local/go/src/net/[1mtcpsock_posix.go:159[0m
+	 8  0x000000000013a91c in [1mnet.(*TCPListener).Accept[0m
+	     at /usr/local/go/src/net/[1mtcpsock.go:387[0m
+	 9  0x00000000001f3298 in [1mnet/http.(*Server).Serve[0m
+	     at /usr/local/go/src/net/http/[1mserver.go:3578[0m
+	10  0x00000000001f2ee0 in [1mnet/http.(*Server).ListenAndServe[0m
+	     at /usr/local/go/src/net/http/[1mserver.go:3489[0m
+	11  0x00000000001fc370 in [1mmain.main.gowrap2[0m
+	     at ./[1mmain.go:30[0m
+	12  0x0000000000096974 in [1mruntime.goexit[0m
+	     at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 24 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 25 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 26 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 27 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 28 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528134198806]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 29 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528396602973]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 30 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528397327848]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 31 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle)]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 32 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle) 5528390331765]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 33 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fdf8) [GC worker (idle)]
+	0  0x000000000008fdf8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000003a910 in [1mruntime.gcBgMarkWorker[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1807[0m
+	2  0x0000000000087570 in [1mruntime.gcBgMarkStartWorkers.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:1711[0m
+	3  0x0000000000096974 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+[21 goroutines]
+(dlv) 

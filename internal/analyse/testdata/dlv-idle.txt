@@ -1,0 +1,106 @@
+Type 'help' for list of commands.
+(dlv)   Goroutine 1 - User: /usr/local/go/src/net/fd_unix.go:149 net.(*netFD).accept (0x12cf98) [IO wait]
+	 0  0x000000000008fab8 in [1mruntime.gopark[0m
+	     at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	 1  0x00000000000540d0 in [1mruntime.netpollblock[0m
+	     at /usr/local/go/src/runtime/[1mnetpoll.go:575[0m
+	 2  0x000000000008ecf0 in [1minternal/poll.runtime_pollWait[0m
+	     at /usr/local/go/src/runtime/[1mnetpoll.go:351[0m
+	 3  0x00000000000c99d8 in [1minternal/poll.(*pollDesc).wait[0m
+	     at /usr/local/go/src/internal/poll/[1mfd_poll_runtime.go:84[0m
+	 4  0x00000000000caa20 in [1minternal/poll.(*pollDesc).waitRead[0m
+	     at /usr/local/go/src/internal/poll/[1mfd_poll_runtime.go:89[0m
+	 5  0x00000000000caa20 in [1minternal/poll.(*FD).Accept[0m
+	     at /usr/local/go/src/internal/poll/[1mfd_unix.go:618[0m
+	 6  0x000000000012cf98 in [1mnet.(*netFD).accept[0m
+	     at /usr/local/go/src/net/[1mfd_unix.go:149[0m
+	 7  0x000000000013afa4 in [1mnet.(*TCPListener).accept[0m
+	     at /usr/local/go/src/net/[1mtcpsock_posix.go:159[0m
+	 8  0x000000000013a50c in [1mnet.(*TCPListener).Accept[0m
+	     at /usr/local/go/src/net/[1mtcpsock.go:387[0m
+	 9  0x00000000001f2918 in [1mnet/http.(*Server).Serve[0m
+	     at /usr/local/go/src/net/http/[1mserver.go:3578[0m
+	10  0x00000000001f2560 in [1mnet/http.(*Server).ListenAndServe[0m
+	     at /usr/local/go/src/net/http/[1mserver.go:3489[0m
+	11  0x00000000001fb6a4 in [1mnet/http.ListenAndServe[0m
+	     at /usr/local/go/src/net/http/[1mserver.go:3840[0m
+	12  0x00000000001fb6a4 in [1mmain.main[0m
+	     at ./[1mmain.go:18[0m
+	13  0x000000000005ab50 in [1mruntime.main[0m
+	     at /usr/local/go/src/runtime/[1mproc.go:302[0m
+	14  0x0000000000096634 in [1mruntime.goexit[0m
+	     at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 2 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fab8) [force gc (idle)]
+	0  0x000000000008fab8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000005ae34 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x000000000005ae34 in [1mruntime.forcegchelper[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:387[0m
+	3  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 3 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fab8) [GC sweep wait]
+	0  0x000000000008fab8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000004616c in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x000000000004616c in [1mruntime.bgsweep[0m
+	    at /usr/local/go/src/runtime/[1mmgcsweep.go:279[0m
+	3  0x0000000000086d00 in [1mruntime.gcenable.gowrap1[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:214[0m
+	4  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 4 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fab8) [GC scavenge wait]
+	0  0x000000000008fab8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000043dec in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000043dec in [1mruntime.(*scavengerState).park[0m
+	    at /usr/local/go/src/runtime/[1mmgcscavenge.go:425[0m
+	3  0x00000000000442f4 in [1mruntime.bgscavenge[0m
+	    at /usr/local/go/src/runtime/[1mmgcscavenge.go:653[0m
+	4  0x0000000000086cc0 in [1mruntime.gcenable.gowrap2[0m
+	    at /usr/local/go/src/runtime/[1mmgc.go:215[0m
+	5  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 17 - User: /usr/local/go/src/runtime/asm_arm64.s:1040 runtime.goexit (0x96634)
+	0  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1040[0m
+  Goroutine 18 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fab8) [GOMAXPROCS updater (idle)]
+	0  0x000000000008fab8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000068754 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000068754 in [1mruntime.updateMaxProcsGoroutine[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:7146[0m
+	3  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 19 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fab8) [finalizer wait]
+	0  0x000000000008fab8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000037600 in [1mruntime.runFinalizers[0m
+	    at /usr/local/go/src/runtime/[1mmfinal.go:210[0m
+	2  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 20 - User: /usr/local/go/src/runtime/proc.go:475 runtime.gopark (0x8fab8) [cleanup wait]
+	0  0x000000000008fab8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x0000000000034160 in [1mruntime.goparkunlock[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:480[0m
+	2  0x0000000000034160 in [1mruntime.(*cleanupQueue).dequeue[0m
+	    at /usr/local/go/src/runtime/[1mmcleanup.go:522[0m
+	3  0x00000000000348b0 in [1mruntime.runCleanups[0m
+	    at /usr/local/go/src/runtime/[1mmcleanup.go:718[0m
+	4  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+  Goroutine 21 - User: ./main.go:15 main.main.func1 (0x1fb70c) [select (no cases)]
+	0  0x000000000008fab8 in [1mruntime.gopark[0m
+	    at /usr/local/go/src/runtime/[1mproc.go:475[0m
+	1  0x000000000006c9b0 in [1mruntime.block[0m
+	    at /usr/local/go/src/runtime/[1mselect.go:104[0m
+	2  0x00000000001fb70c in [1mmain.main.func1[0m
+	    at ./[1mmain.go:15[0m
+	3  0x0000000000096634 in [1mruntime.goexit[0m
+	    at /usr/local/go/src/runtime/[1masm_arm64.s:1039[0m
+[9 goroutines]
+(dlv) 

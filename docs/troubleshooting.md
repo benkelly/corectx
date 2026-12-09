@@ -49,8 +49,17 @@ No folder appears in `<nodeDir>/spool` after a crash.
 
 ## `WHERE unknown` on a Go card
 
-A Go deadlock has no crashing goroutine, because the runtime aborts on its own thread.
-The goroutine lines still show the blocked stacks. M4 adds deadlock detection.
+A Go crash from `SIGABRT` that a person sent, for example to a server with no traffic,
+has no crashing goroutine. The goroutine lines still show each stack.
+
+A Go deadlock also has no crashing goroutine, because the runtime aborts on its own
+thread. If each goroutine with application code blocks, and no other goroutine can wake,
+WHERE says `possible deadlock` instead, and WAITS counts the wait states.
+
+WHERE stays unknown if any goroutine can wake, also one with no application code. For
+example, a listener in `IO wait`, a goroutine in `sleep` or a system call, or a goroutine
+in a `select` with cases. The state does not show whether a case is a timer. A program
+that calls `signal.Notify` always has such goroutines, so it never gets a deadlock claim.
 
 ## The image is empty in `meta.json`
 
