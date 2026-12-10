@@ -119,3 +119,40 @@ func TestLockWaiterIntoCycle(t *testing.T) {
 		t.Errorf("%d cycle lines, want 1:\n%s", n, card)
 	}
 }
+
+// A futex wait on a condition variable or a semaphore, inside a function whose name
+// contains pthread_mutex_lock, is not a mutex wait, and neither is a deep glibc frame.
+func TestLockFrameNearTop(t *testing.T) {
+	out := `0x0000ffffb08919c0  0x0000ffffb09b76d4  Yes (*)     /lib/aarch64-linux-gnu/libc.so.6
+corectx-lock arm64 4 98 14
+corectx-lock arm64 3 98 15
+corectx-lock arm64 2 98 16
+Thread 4 (Thread 0xffffaf00f180 (LWP 16)):
+#0  0x0000ffffb08f2f4c in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#1  0x0000ffffb08f2f50 in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#2  0x0000ffffb08f2f54 in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#3  0x0000ffffb08f2f58 in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#4  0x0000ffffb08f2f5c in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#5  0x0000ffffb08f9730 in pthread_mutex_lock () from /lib/aarch64-linux-gnu/libc.so.6
+#6  0x0000aaaad0c6091c in deep (arg=...) at /s/w.c:30
+Thread 3 (Thread 0xffffafe0f180 (LWP 15)):
+#0  0x0000ffffb08f2f4c in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#1  0x0000ffffb08f9730 in pthread_cond_wait () from /lib/aarch64-linux-gnu/libc.so.6
+#2  0x0000aaaad0c6091c in my_pthread_mutex_lock_then_wait (arg=...) at /s/w.c:9
+Thread 2 (Thread 0xffffb080f180 (LWP 14)):
+#0  0x0000ffffb08f2f4c in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#1  0x0000ffffb08f9730 in sem_wait () from /lib/aarch64-linux-gnu/libc.so.6
+#2  0x0000aaaad0c6091c in sem_pthread_mutex_lock_helper (arg=...) at /s/w.c:19
+Thread 1 (Thread 0xffffb0a71020 (LWP 12)):
+#0  0x0000ffffb08ff1e8 in ?? () from /lib/aarch64-linux-gnu/libc.so.6
+#1  0x0000aaaad0c60980 in main () at /s/w.c:40
+`
+	c := &Crash{Runtime: "c", Process: "w", Signal: "SIGABRT", Threads: parseGDB(out)}
+	if card := c.Card(); strings.Contains(card, "LOCKS") {
+		t.Errorf("no thread waits for a mutex near the top of its stack, but:\n%s", card)
+	}
+	// The same lock frame at the top is a mutex wait.
+	near := strings.Replace(out, "#1  0x0000ffffb08f2f50 in ?? ()", "#1  0x0000ffffb08f2f50 in __pthread_mutex_lock ()", 1)
+	c = &Crash{Runtime: "c", Process: "w", Signal: "SIGABRT", Threads: parseGDB(near)}
+	wantLines(t, c.Card(), []string{"LOCKS    thread 4 waits for thread 2"}, nil)
+}
