@@ -36,6 +36,8 @@ from chart values. The Terraform module sets the chart values.
 | `live.maxPause` | `5s` | the time limit of a kind that stops the process. The controller refuses such a request when this is more than half the liveness budget of the container |
 | `live.namespaces` | `[]` | namespaces where the MCP server can create requests, with one RoleBinding each. Empty means every namespace |
 | `live.maxOpenRequests` | `20` | the MCP server refuses a new request when this many are open in the namespace |
+| `live.bucket` | empty | a separate bucket for live results. Set it with `live.s3.existingSecret`, or leave both empty. Empty: live results go to `live/` in `s3.bucket`, with the keys of `s3.existingSecret` |
+| `live.s3.existingSecret` | empty | Secret with the keys of `live.bucket`: `write-access-key` and `write-secret-key` for the inspection Jobs, `read-access-key` and `read-secret-key` for the MCP server. See "The live bucket" |
 | `live.controller.resources` | `{}` | controller resources |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
 | `redaction.strict` | `false` | show no string, array, or map value of a crash core, only numbers, pointers, names, and types. Live cores always use it |
@@ -45,6 +47,41 @@ from chart values. The Terraform module sets the chart values.
 Leave `agent.kernelDir` empty on normal nodes. Set it only when the kernel sees the node
 folder under another path. kind on Docker Desktop is one such case. Read
 [troubleshooting](troubleshooting.md#the-helper-never-runs).
+
+## The live bucket
+
+A live result, such as a stack snapshot, holds data of a running service. `live.bucket`
+keeps live results apart from crash cores, and gives each part of corectx a key with
+only the rights it needs.
+
+1. Make the bucket, and three users or IAM principals: one for the inspection Jobs, one
+   for the MCP server, and one for the controller (`delete-access-key` and
+   `delete-secret-key`, for a later release).
+2. Apply `deploy/live-bucket-policy.json` to the bucket. Replace `${BUCKET}`,
+   `${JOB_KEY}`, `${MCP_KEY}`, and `${CONTROLLER_KEY}`. On AWS S3, a principal is the ARN
+   of an IAM user or role, and it must have no identity policy that gives more S3 rights.
+   On Versity Gateway, a principal is the access key ID, and each user has the role
+   `user`.
+3. Create the Secret in the release namespace:
+
+   ```sh
+   kubectl -n corectx create secret generic corectx-live-keys \
+     --from-literal=write-access-key=<job key> --from-literal=write-secret-key=<job secret> \
+     --from-literal=read-access-key=<mcp key> --from-literal=read-secret-key=<mcp secret>
+   ```
+
+4. Set `live.bucket` and `live.s3.existingSecret=corectx-live-keys`. With Terraform, use
+   `extra_values = { live = { bucket = "...", s3 = { existingSecret = "corectx-live-keys" } } }`.
+
+The Jobs get only the write key, and cannot read or list results. The MCP server reads
+`live/` from the live bucket, and crashes from `s3.bucket` as before. `make e2e-kind`
+runs in this mode on the demo store.
+
+After the switch, the old results under `live/` in `s3.bucket` stay there. `list_live`
+and `get_live` no longer show them, the controller does not delete them, and the crash
+key can still read them. Delete them, for example with
+`aws s3 rm s3://<crash bucket>/live/ --recursive`, or let the lifecycle rule on `live/`
+remove them. A Job that started before the upgrade still writes there.
 
 ## Live inspection roles
 
@@ -162,7 +199,9 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_MAX_JOBS_PER_NODE` | controller | `2` | `live.maxJobsPerNode` |
 | `CORECTX_LIVE_MAX_JOBS_PER_CLUSTER` | controller | `10` | `live.maxJobsPerCluster` |
 | `CORECTX_LIVE_MAX_PAUSE` | controller | `5s` | `live.maxPause` |
-| `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `s3.existingSecret` |
+| `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `live.s3.existingSecret` with a live bucket, and `s3.existingSecret` without |
+| `CORECTX_LIVE_BUCKET` | controller, mcp | not set | `live.bucket`. The controller gives the Jobs this bucket and the keys `write-access-key` and `write-secret-key` of `CORECTX_LIVE_S3_SECRET`. The MCP server reads `live/` from it |
+| `CORECTX_LIVE_S3_ACCESS_KEY`, `CORECTX_LIVE_S3_SECRET_KEY` | mcp | not set | the read key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the server stops |
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
 | `CORECTX_KUBE_CONTEXT` | mcp | current context | in stdio mode, the kubeconfig context for the live tools |
