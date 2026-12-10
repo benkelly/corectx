@@ -929,8 +929,8 @@ approval is the consent for each use.
   | `ping` | none | no |
   | `stats` | none | no |
   | `stats` with `full: true` | `DAC_READ_SEARCH`, `SYS_PTRACE` | yes |
-  | `stacks` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` (L2-3b) | yes |
-  | `core` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL`, and maybe `DAC_OVERRIDE` (L3 decides) | yes |
+  | `stacks` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` (L2-3b), `DAC_OVERRIDE` (0.13.1) | yes |
+  | `core` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL`, `DAC_OVERRIDE` (0.13.1) | yes |
   | `profile` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `PERFMON` | yes |
 
 - A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its node. It can attach
@@ -1267,6 +1267,13 @@ L2-3b decided these points, from `make e2e-live`:
   that ran before and is in `T` now gets `SIGCONT`, and the card or the error says so.
   A target that its owner stopped stays stopped. `stacks` and `core` get `CAP_KILL`, so the
   Job can resume a target with another user ID.
+- Since 0.13.1, `stacks` and `core` also get `DAC_OVERRIDE` (issue #56). gdb opens
+  `/proc/<pid>/mem` for read and write. For a target with another user ID, that open
+  needs `DAC_OVERRIDE`. Without it, gdb reads no memory of the target, and the stack of
+  a C target stops before `main`. dlv is not affected. `make e2e-live` runs a target with
+  uid 1000 and a Job with only the capabilities of `stacks`. The kind checks run gdb on
+  a target with uid 1000, with and without `DAC_OVERRIDE`, and read a stack from the core
+  of `gcore`.
 - The Job turns `SIGTERM` into a canceled context. Kubernetes sends `SIGTERM` first, when
   the pod is deleted and at `activeDeadlineSeconds`. The Job then kills the debugger group
   and resumes the target, before `SIGKILL`. In `make e2e-live`, `SIGTERM` at the first stop

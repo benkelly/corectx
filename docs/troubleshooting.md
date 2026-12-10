@@ -166,6 +166,12 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
   for `stats` without `full`, cannot see other processes. Use `full: true`, which runs as
   root with two capabilities and needs an approval, or remove `hidepid` on the node.
 
+## A snapshot of a C target shows a short stack
+
+Before 0.13.1, the `stacks` Job had no `DAC_OVERRIDE`. For a target that runs as another
+user than root, gdb then read no memory of the target. The stack stopped after the first
+frame or two, before `main`. Upgrade to 0.13.1 or later. A Go target is not affected.
+
 ## The profile shows short stacks, or no function names
 
 - `most stacks have 2 frames or fewer`: perf follows frame pointers. C and C++ code built
