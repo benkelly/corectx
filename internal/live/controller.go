@@ -137,6 +137,9 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 	if err := r.check(); err != nil {
 		return 0, c.finish(ctx, r, Refused, "bad request: "+err.Error())
 	}
+	if r.Spec.Kind == "core" && c.Live == nil {
+		return 0, c.finish(ctx, r, Refused, "the core kind needs live.bucket, so that the controller deletes the core after live.keepCores")
+	}
 	pod, err := c.Kube.CoreV1().Pods(r.Namespace).Get(ctx, r.Spec.Pod, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return 0, c.finish(ctx, r, Refused, "pod not found")

@@ -67,6 +67,10 @@ spec:
             - name: CORECTX_LIVE_S3_SECRET_KEY
               valueFrom:
                 secretKeyRef: {name: {{ $.Values.live.s3.existingSecret | quote }}, key: read-secret-key}
+            {{- if $.Values.live.allowCore }}
+            - name: CORECTX_LIVE_ALLOW_CORE
+              value: "true"
+            {{- end }}
             {{- end }}
             {{- with .Values.mcp.existingSecret }}
             - name: CORECTX_MCP_TOKEN
