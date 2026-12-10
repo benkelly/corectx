@@ -76,7 +76,9 @@ func TestPruneEvery(t *testing.T) {
 	for keep, want := range map[time.Duration]time.Duration{
 		24 * time.Hour:   time.Hour,
 		time.Hour:        30 * time.Minute,
-		10 * time.Second: 5 * time.Second,
+		10 * time.Minute: 5 * time.Minute,
+		90 * time.Second: time.Minute, // a lower bound, so a short keepCores makes no tight loop
+		time.Second:      time.Minute,
 	} {
 		if got := pruneEvery(keep); got != want {
 			t.Errorf("pruneEvery(%s) = %s, want %s", keep, got, want)

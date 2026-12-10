@@ -1,0 +1,36 @@
+# The live variables reach the chart values (L3 decision 1). The Helm provider is a mock,
+# so the test needs no cluster.
+mock_provider "helm" {}
+
+variables {
+  s3_endpoint = "s3.example:9000"
+}
+
+run "live_bucket" {
+  command = plan
+  variables {
+    live_bucket             = "corectx-live"
+    live_s3_existing_secret = "corectx-live-keys"
+    live_keep_cores         = "12h"
+  }
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "corectx-live"
+    error_message = "live_bucket does not reach live.bucket"
+  }
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).live.s3.existingSecret == "corectx-live-keys"
+    error_message = "live_s3_existing_secret does not reach live.s3.existingSecret"
+  }
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).live.keepCores == "12h"
+    error_message = "live_keep_cores does not reach live.keepCores"
+  }
+}
+
+run "defaults" {
+  command = plan
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "" && yamldecode(helm_release.corectx.values[0]).live.keepCores == "24h"
+    error_message = "the defaults differ from the chart: live.bucket empty, live.keepCores 24h"
+  }
+}

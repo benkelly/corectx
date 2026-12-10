@@ -59,6 +59,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	terraform fmt -check -recursive deploy/terraform
 	terraform -chdir=deploy/terraform init -backend=false -input=false >/dev/null
 	terraform -chdir=deploy/terraform validate
+	terraform -chdir=deploy/terraform test >/dev/null
 
 test: ## Run go vet, unit tests, and the golden crash cards
 	go vet ./...
