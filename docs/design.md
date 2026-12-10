@@ -1410,9 +1410,12 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
 L3 waits for the five decisions below. Each one has options, a recommendation, and the
 evidence. Nothing here is decided yet. The owner decides, then the L3 PRs start.
 
-#### Decisions needed
+#### Decisions
 
-The diagram shows the path of a live core with the recommendations of decisions 1 to 3.
+Ben decided these on 10 December 2026: 1b, 2c with 24 hours, 3a, 4b, and 5a. The
+options and the reasons stay below, for the record.
+
+The diagram shows the path of a live core with decisions 1 to 3.
 
 ```mermaid
 flowchart LR
@@ -1445,6 +1448,8 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    crash cores or other live cores. In stdio mode the developer's own keys decide, as for
    redaction (M4), and the docs say so.
 
+   Decided: b.
+
 2. How long live cores stay.
 
    | Option | What it means | Limits |
@@ -1460,6 +1465,8 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    never pruned. Over HTTP it is an `emptyDir` until the pod restarts. In stdio mode it
    is the user's cache folder on the laptop.
 
+   Decided: c, with `live.keepCores` at 24 hours by default.
+
 3. Whether live cores are encrypted at rest, and how.
 
    | Option | What it means | Cost |
@@ -1473,6 +1480,8 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    operator's part. The real risk is a holder of the keys, and decision 1 handles that.
    b and d protect against a stolen S3 key, but the MCP server must decrypt each core to
    use it. Add b or d in a later stage if a user asks for it.
+
+   Decided: a.
 
 4. The capabilities of the `core` Job.
 
@@ -1488,6 +1497,8 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    gives an empty core. A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its
    node already (see "The controller"). `DAC_OVERRIDE` adds the right to write files
    past their modes. The Job keeps `readOnlyRootFilesystem`.
+
+   Decided: b. 0.13.1 already gives `core` `DAC_OVERRIDE` (#57).
 
    For the estimate in "Pause limits", the recommendation is a dump rate of 128 MiB each
    second, in a new chart value `live.dumpRate`, so that an operator can correct it
@@ -1645,17 +1656,17 @@ The PR of this design has the commands that repeat the measurement.
 | 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
 | 8 | If the Job pod is killed during the dump, the target runs on | `TestSnapshotCoreJobKilled` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Today `Upload` holds each file in memory | `TestSnapshotCoreUploadStreams` |
-| 10 | Depends on decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros | `TestSnapshotCoreOtherUser` in `make e2e-live` |
-| 11 | Depends on decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers | `TestSnapshotCoreProbeBudget` |
-| 12 | Depends on decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it | `make e2e-kind`: `live bucket` |
-| 13 | Depends on decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time | `TestControllerDeletesOldCores`, `TestMCPCacheDropsLiveCores` |
-| 14 | Depends on decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
+| 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros | `TestSnapshotCoreOtherUser` in `make e2e-live` |
+| 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers | `TestSnapshotCoreProbeBudget` |
+| 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it | `make e2e-kind`: `live bucket` |
+| 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time | `TestControllerDeletesOldCores`, `TestMCPCacheDropsLiveCores` |
+| 14 | From decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core (done in 0.13.1, #57) | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
 | 15 | The dump rate holds on a real node, for 1 GiB | manual |
-| 16 | Depends on decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores` | `TestControllerAbortsUploads` |
+| 16 | From decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores` | `TestControllerAbortsUploads` |
 | 17 | The Job deletes the core file after the upload, also after a failed one, and refuses before the dump when `/tmp` has less free space than twice the memory size | `TestSnapshotCoreFile` |
-| 18 | Depends on decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/` | `make e2e-kind` |
-| 19 | Depends on decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
-| 20 | Depends on decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart` | `make e2e-kind` |
+| 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/` | `make e2e-kind` |
+| 19 | From decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
+| 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart` | `make e2e-kind` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
@@ -2169,8 +2180,8 @@ rest".
      `ping` Job.
    - **L1b (done, 0.9.0):** process statistics, and the choice of container and process.
    - **L2 (done, 0.10.0):** live stack snapshot.
-   - **L3:** core snapshot. It needs the redaction of M4, and the five decisions in "L3:
-     core snapshot".
+   - **L3:** core snapshot. The design and its five decisions are done (10 December
+     2026). The redaction of M4 is in 0.12.0, and decision 5 is in 0.13.1.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is not
      checked yet. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 
