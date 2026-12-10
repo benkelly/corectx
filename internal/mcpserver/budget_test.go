@@ -123,6 +123,9 @@ func TestResultBudgetNote(t *testing.T) {
 		if !strings.HasSuffix(body, "\n") {
 			t.Errorf("%s: the note does not start a line:\n%s", tc.tool, got)
 		}
+		if !strings.HasPrefix(whole, body) {
+			body = strings.TrimSuffix(body, "```\n") // the added closing fence is not a part of the result
+		}
 		cut, _ := strconv.Atoi(got[m[2]:m[3]])
 		total, _ := strconv.Atoi(got[m[4]:m[5]])
 		if limit := got[m[6]:m[7]]; limit != strconv.Itoa(smallBudget) {
