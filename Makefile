@@ -32,6 +32,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! grep -nE 'allowedTools mcp__corectx( |$$)|"mcp__corectx"' scripts/demo docs/quickstart.md
 	! grep -nE '^[[:space:]]*UID=' README.md docs/*.md
 	! grep -n '@latest' Dockerfile
+	! grep -n ':latest' deploy/kind/s3.yaml
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --show-only templates/mcp.yaml | grep -A1 CORECTX_REDACT_PATTERNS | grep -qF 'value: "[]"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set redaction.strict=true --show-only templates/mcp.yaml | grep -A1 CORECTX_REDACT_STRICT | grep -qF 'value: "true"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set-json 'redaction.patterns=["a,b\"c"]' --set-json 'redaction.names=["pin"]' --show-only templates/mcp.yaml | grep -A1 CORECTX_REDACT_PATTERNS | grep -qF 'value: "[\"a,b\\\"c\"]"'
