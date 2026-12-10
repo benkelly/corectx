@@ -75,6 +75,10 @@ live:
   bucket: ""
   s3:
     existingSecret: ""
+  # With live.bucket, the controller deletes a live result this long after its request,
+  # with delete-access-key and delete-secret-key of live.s3.existingSecret, and stops an
+  # unfinished upload of the same age.
+  keepCores: 24h
   controller:
     resources: {}
 
