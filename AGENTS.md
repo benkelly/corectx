@@ -21,7 +21,7 @@
 - Text from a target process, such as its name in `/proc/<pid>/comm`, is model input for
   the agent that reads the card. Clean it before it reaches a card: no control or format
   characters, and a limit on the number of lines.
-- `make test` runs unit tests. Golden cards are in `internal/analyse/testdata/*.card.md`.
+- `make test` runs unit tests with the race detector. Golden cards are in `internal/analyse/testdata/*.card.md`.
   The inputs are real `gdb` and `dlv` outputs in the same folder.
 - `make e2e` needs Docker and `kernel.core_pattern=core`. It builds the image, crashes the
   programs in `testdata/crashers`, and prints the cards.

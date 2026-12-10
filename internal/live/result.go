@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 
 	"github.com/minio/minio-go/v7"
@@ -60,6 +61,25 @@ func Upload(ctx context.Context, c *minio.Client, bucket, id string, files map[s
 		}
 	}
 	return nil
+}
+
+// UploadFile streams one file, such as a core, to live/<id>/<name> in the bucket, in
+// parts of 16 MiB. The bucket must exist.
+func UploadFile(ctx context.Context, c *minio.Client, bucket, id, name, path string) error {
+	if !IDPattern.MatchString(id) {
+		return fmt.Errorf("bad live ID %q", id)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	_, err = c.PutObject(ctx, bucket, "live/"+id+"/"+name, f, st.Size(), minio.PutObjectOptions{})
+	return err
 }
 
 // WhoAmI returns the user name of the client, as the API server sees it.
