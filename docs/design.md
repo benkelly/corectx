@@ -794,8 +794,8 @@ A later check on the same overlayfs compared the device and inode from `fstat` o
 copied file with `/proc/<pid>/maps`: all six files of a C and a Go target matched. The
 same check showed that `dlv attach` works with `DAC_READ_SEARCH` and `SYS_PTRACE`, and
 the Go service kept running. gdb's `gcore` command also saved the core, but gdb could not
-open `/proc/<pid>/mem`, because it opens it for read and write, so it used slower ptrace
-reads. L3 measures the dump time with and without `DAC_OVERRIDE`.
+open `/proc/<pid>/mem`, because it opens it for read and write. The L3 measurement showed
+that gdb 16 then reads no memory at all: see "L3: core snapshot".
 It opens `/proc/<pid>/root` as a directory, and opens each mapped file inside it with
 `openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`. An absolute symlink then
 resolves inside the container, not on the host. With the three capabilities above,
@@ -1403,10 +1403,247 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   values of a healthy service. Redaction protects only what the MCP server returns. L3
   must also settle the storage of live cores: who can read `live/` cores, how long they
   stay, and whether they are encrypted.
-- gdb opens `/proc/<pid>/mem` for read and write. Without `DAC_OVERRIDE`, it cannot, and
-  it falls back to ptrace reads, which make the pause longer. L3 measures both on a large
-  target, and adds `DAC_OVERRIDE` to this kind only if the faster dump is needed to stay
-  within the pause limits.
+- gdb opens `/proc/<pid>/mem` for read and write. Without `DAC_OVERRIDE`, it cannot open
+  it for a target with another user ID. The measurement below shows that gdb 16 then
+  reads no memory, so the core is empty. It does not fall back to slower ptrace reads.
+
+L3 waits for the five decisions below. Each one has options, a recommendation, and the
+evidence. Nothing here is decided yet. The owner decides, then the L3 PRs start.
+
+#### Decisions
+
+Ben decided these on 10 December 2026: 1b, 2c with 24 hours, 3a, 4b, and 5a. The
+options and the reasons stay below, for the record.
+
+The diagram shows the path of a live core with decisions 1 to 3.
+
+```mermaid
+flowchart LR
+  J[core Job] -- write-only key --> B[(live bucket)]
+  B -- read key --> M[MCP server and its cache]
+  M -- strict redaction R2 --> A[agent]
+  C[controller] -- delete key, after live.keepCores --> B
+  L[lifecycle rule, where the store has one] -. backstop .-> B
+```
+
+Today one Secret, `s3.existingSecret`, holds the only S3 keys. The node agent, the MCP
+server, and every inspection Job use it, with one bucket, `s3.bucket`. The node agent and
+the Job call `MakeBucket` with no options when the bucket is missing. The chart sets no
+bucket rule, and the Terraform module has only the Helm provider, so neither can set a
+lifecycle rule (a bucket rule that deletes old objects), an encryption setting, or a key
+policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `live/`.
+
+1. Who can read live cores.
+
+   | Option | What it means | Cost |
+   | --- | --- | --- |
+   | a. As today | One bucket and one key. The node agent, the MCP server, each Job, and each stdio user read every live core | none |
+   | b. A separate bucket with its own keys | A new value `live.bucket`, and a new Secret `live.s3.existingSecret`. The Jobs get a key that can only write. The MCP server gets a key that can read. The node agent gets no key for it | the operator makes one more bucket and two more keys. A key that can only write cannot check for the bucket, so the Job stops its `MakeBucket` call for live results |
+   | c. The same bucket, with a policy on `live/` | Keys whose policy allows `live/*` only | the policy language differs for each store. The operator writes and tests it |
+   | d. The operator only | The MCP server cannot read live cores | `get_frame` and `get_locals` do not work on a live core, which is the purpose of L3 |
+
+   Recommendation: b. A bucket is the unit that every S3 store can give its own keys.
+   Lifecycle rules and default encryption are bucket settings in AWS S3 and MinIO, so
+   decisions 2 and 3 apply to live cores only. A Job with a write-only key cannot read
+   crash cores or other live cores. In stdio mode the developer's own keys decide, as for
+   redaction (M4), and the docs say so.
+
+   Decided: b.
+
+2. How long live cores stay.
+
+   | Option | What it means | Limits |
+   | --- | --- | --- |
+   | a. A lifecycle rule only | The operator adds an expiry rule, in days | the shortest time is one day, and AWS S3 deletes some time after the expiry. The docs of the demo store, Versity Gateway, list the lifecycle calls as not implemented. MinIO has rules (`mc ilm rule add --expire-days`). The chart and Terraform cannot set it |
+   | b. A time limit in the controller | A new value `live.keepCores`. The controller deletes `live/<id>/` after it, as it deletes old requests after `live.keepRequests` | the controller needs a key that can list and delete in the live bucket. Today it has no S3 key. While the controller is down, nothing is deleted |
+   | c. Both | b first, a as a backstop | both costs |
+
+   Recommendation: c, with `live.keepCores` at 24 hours by default, the same as
+   `live.keepRequests`. A live core holds current secrets, so hours matter, and only b
+   works on every store, also in the demo. The rule of a catches the cores that a
+   controller outage leaves. The MCP download cache keeps the same limit: today it is
+   never pruned. Over HTTP it is an `emptyDir` until the pod restarts. In stdio mode it
+   is the user's cache folder on the laptop.
+
+   Decided: c, with `live.keepCores` at 24 hours by default.
+
+3. Whether live cores are encrypted at rest, and how.
+
+   | Option | What it means | Cost |
+   | --- | --- | --- |
+   | a. The store's own encryption | AWS S3 encrypts each new object with SSE-S3 (server-side encryption with keys that S3 manages) since 5 January 2023, at no cost, and it cannot be turned off. MinIO encrypts only with a KMS (key management service) through KES. The docs of Versity Gateway list the bucket encryption calls as not implemented | none for corectx. It protects the disks, not the data against a holder of the S3 keys |
+   | b. SSE-KMS | The Job sends a KMS key ID with each upload. minio-go has `encrypt.NewSSEKMS` | a read also needs the right to decrypt with that key, and the KMS logs each use. KMS requests cost money. The store must support it |
+   | c. SSE-C | The Job sends its own key with each upload | the key sits in a Secret next to the S3 keys, so it adds little. AWS S3 needs HTTPS for it |
+   | d. Client-side encryption | The Job encrypts the core with a public key before the upload. The MCP server holds the private key | new code and a new key to manage. Works on every store. It runs after the dump, so the pause stays the same |
+
+   Recommendation: a for L3, and a note in the docs that encryption at rest is the
+   operator's part. The real risk is a holder of the keys, and decision 1 handles that.
+   b and d protect against a stolen S3 key, but the MCP server must decrypt each core to
+   use it. Add b or d in a later stage if a user asks for it.
+
+   Decided: a.
+
+4. The capabilities of the `core` Job.
+
+   | Option | What it means | Measured result |
+   | --- | --- | --- |
+   | a. `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` (today's plan) | no change | the core of a target with another user ID holds none of its memory. gdb prints "Memory read failed" and writes zeros |
+   | b. a and `DAC_OVERRIDE` | one more capability for `core` | full cores. gdb took 1.7 to 2.2 s for 1 GiB |
+   | c. gdb runs with the user and group ID of the target | the Job reads the IDs in `/proc/<pid>/status` and starts gdb with them | full cores with no capability for a target with uid 1000. gdb with no capability cannot attach to a root target with Docker's default capabilities, so gdb also needs `SYS_PTRACE`, and the Job needs `SETUID`, `SETGID`, and ambient capabilities. More code. It trades one capability for three, so it loses to b |
+   | d. `dlv dump` for Go targets | dlv attaches and writes the core itself | a full core of a Go target with the capabilities of a. C targets still need b or c |
+   | e. Only targets that run as root | refuse a target whose user ID is not 0 | full cores. Every target that runs as another user fails |
+
+   Recommendation: b. It is one line in `capabilities`, and the measurement shows that a
+   gives an empty core. A Job with `hostPID` and `SYS_PTRACE` is as strong as root on its
+   node already (see "The controller"). `DAC_OVERRIDE` adds the right to write files
+   past their modes. The Job keeps `readOnlyRootFilesystem`.
+
+   Decided: b. 0.13.1 already gives `core` `DAC_OVERRIDE` (#57).
+
+   For the estimate in "Pause limits", the recommendation is a dump rate of 128 MiB each
+   second, in a new chart value `live.dumpRate`, so that an operator can correct it
+   without a new release. The slowest full dump took 7.9 s for 1 GiB, about 130 MiB each second. With
+   the default liveness budget of 21 s, half is 10.5 s, so the controller allows about
+   1.3 GiB. With `failureThreshold: 1`, it allows about 64 MiB.
+
+5. The same limit in `snapshot_stacks` (L2), a finding of this measurement. With the
+   capabilities of `stacks`, gdb on a C target with uid 1000 showed `hot_inner` and
+   `hot_loop` but not `main`. With `DAC_OVERRIDE`, it showed all three. dlv showed full
+   stacks of a Go target in both cases. The kind checks run their targets as root, so they did not see it. The kind
+   check "gdb gcore, C (core)" tests only that the core file is not empty, and an empty
+   core of zeros passes it.
+
+   | Option | What it means |
+   | --- | --- |
+   | a. Add `DAC_OVERRIDE` to `stacks` too | one PR before L3, with a target with uid 1000 in `make e2e-live` |
+   | b. Keep it | the card of a C target with another user ID has short stacks, and says so |
+
+   Recommendation: a, for the same reason as 4b. The kind check of `gcore` must also
+   test the memory in the core, not only its size.
+
+   Decided: a, as its own PR for a 0.13.1 release, before L3 (issue #56).
+
+#### The core file on the node
+
+gdb writes the core to a file, and the Job uploads the file after the dump. Today a Job
+that copies files has a scratch folder `/tmp`: an `emptyDir` on the node disk, with a
+size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job stays for
+3600 s (`ttlSecondsAfterFinished`), and its pod and `emptyDir` stay with it.
+
+- The core goes to the `emptyDir` on disk, not in memory (`medium: Memory`). A memory
+  `emptyDir` counts against the memory limit of the Job, 1 GiB, so a 2 GiB core cannot
+  fit.
+- The scratch size of `core`, the `emptyDir` size limit and the ephemeral storage limit,
+  is `live.maxCoreSize` plus the copy limit of the mapped files (1 GiB), plus 512 MiB.
+  With the defaults, that is 3.5 GiB, not the 3 GiB of the other kinds. So the largest
+  core always fits in the scratch folder.
+- The size limit and the free space of the node disk are two separate checks. The
+  kubelet evicts the pod when `/tmp` passes its size limit, and `statfs` of `/tmp` shows
+  the free space of the node disk under it. Before the dump, the Job refuses when the
+  memory size is over `live.maxCoreSize`, or when the free space is less than twice the
+  memory size (see the start of this section). Both must pass, so the stricter one wins.
+  The card names the numbers.
+- The Job deletes the core file after the upload, and also after a failed upload.
+- A Job that the deadline or a person kills cannot delete the file. So a `core` Job gets
+  a short `ttlSecondsAfterFinished`, recommended 60 s, and the controller deletes a
+  failed `core` Job at once. Until then, the core holds the secrets of the target on the
+  node disk, as a crash core does in the node folder before its upload.
+
+#### Unfinished uploads
+
+Criterion 9 streams the core to S3, so the Job uses a multipart upload (an upload in
+parts, which S3 joins at the end). An upload has no expiry. Until a client completes or
+stops it, its parts stay in the bucket. If the Job is killed during the upload, the
+parts stay. They hold memory of the target, a normal list of objects does not show
+them, and a delete of `live/<id>/` does not remove them.
+
+- The controller lists the unfinished uploads under `live/`, and stops each one that is
+  older than `live.keepCores`, when it deletes old live results.
+- The lifecycle backstop of decision 2 also has an `AbortIncompleteMultipartUpload`
+  rule, where the store has one. `docs/configuration.md` gives both rules.
+- AWS S3 has a call that reads a part of an unfinished upload: `GetPart`, for uploads
+  that start after 29 November 2026. It needs `s3:GetObject` and also
+  `s3:GetIncompleteUpload` (see the `GetPart` page of the S3 API reference). The read
+  key of the MCP server has `s3:GetObject`, so it must not get `s3:GetIncompleteUpload`.
+  It also gets neither `s3:ListBucketMultipartUploads` nor `s3:ListMultipartUploadParts`,
+  so it cannot find unfinished uploads. Other stores can lack `GetPart`. Criterion 18
+  checks the demo store.
+
+#### The rights of each key
+
+These are the S3 actions of decision 1, with the names of AWS S3 policies. The AWS docs
+say that `s3:PutObject` alone allows a multipart upload: create, upload a part, and
+complete. A store can need more, so a test against the store proves each key.
+
+| Key | Holder | Actions | On |
+| --- | --- | --- | --- |
+| write | each `core`, `stacks`, `stats`, `profile`, and `ping` Job | `s3:PutObject`, `s3:AbortMultipartUpload` (to stop its own upload after an error) | `live/*` |
+| read | the MCP server | `s3:GetObject` on `live/*`, `s3:ListBucket` with the prefix `live/` (for `list_live`) | the live bucket |
+| delete | the controller | `s3:ListBucket` with the prefix `live/`, `s3:DeleteObject`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload` | the live bucket |
+
+The node agent gets none of them. No key gets `s3:GetIncompleteUpload`,
+`s3:ListMultipartUploadParts`, or bucket settings.
+
+All Job kinds share the write key. So a Job of one request can overwrite the result of
+another request under `live/<other id>/`. A Job is as strong as root on its node
+already, so this adds little. "Risks" lists it.
+
+#### Measurements
+
+These measure decision 4. Docker Desktop is not a real node: the VM, its disk, and its
+page cache differ from a node. So use the numbers as a lower bound and a guide, and
+check criterion 15 on a real node.
+
+- Hardware: Apple M4 Mac, 16 GiB, macOS 26.4.1, Docker Desktop 4.43.2 (Engine 28.3.2), VM
+  with 10 CPUs and 7.7 GiB, Linux 6.10.14-linuxkit, arm64.
+- Software: the corectx image (Debian 13.8), gdb 16.3 (Debian 16.3-1), dlv 1.27.2, Go
+  1.27.5.
+- Target: a C program that allocates a heap of the given size, writes a pattern to each
+  byte, then sleeps 1 ms in a loop. It prints each stop longer than 5 ms. It runs as
+  uid 1000 under `--init`, unless the table says root.
+- Inspector: a second container with `--pid=container:<target>` and the capabilities in
+  the table. It runs `gdb -batch -nx -iex "set auto-load off" -iex "set sysroot
+  /tmp/empty" -ex "gcore /tmp/core" /proc/<pid>/exe -p <pid>` and times it.
+- "Heap in core" counts the bytes in the core that are not zero. A full 1 GiB core has
+  about 1,069,575,800. An empty one has about 10,400. A read of the heap address in
+  each core showed the pattern, or zeros.
+- "gdb time" includes the start of gdb. "Longest stop" is the longest gap that the
+  target saw, and 0 means under 5 ms. Three runs each.
+
+| Size | Capabilities of the inspector | Heap in core | gdb time, ms | Longest stop, ms |
+| --- | --- | --- | --- | --- |
+| 256 MiB | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` | no | 95, 75, 104 | 18, 11, 9 |
+| 256 MiB | the same and `DAC_OVERRIDE` | yes | 478, 348, 237 | 373, 236, 168 |
+| 256 MiB | `SYS_PTRACE` only | no | 70, 162, 125 | 7, 19, 32 |
+| 256 MiB | Docker defaults (no `SYS_PTRACE`) | attach fails: "ptrace: Operation not permitted." | 99, 94, 77 | 0, 0, 0 |
+| 256 MiB | Docker defaults and `SYS_PTRACE` | yes | 328, 427, 349 | 241, 334, 236 |
+| 256 MiB | none, as uid 1000 | yes | 296, 260, 314 | 210, 194, 207 |
+| 256 MiB, root target | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` | yes | 2170, 473, 199 | 2023, 326, 102 |
+| 1 GiB | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` | no | 311, 106, 127 | 45, 26, 33 |
+| 1 GiB | the same and `DAC_OVERRIDE` | yes | 2198, 1657, 1782 | 2100, 1486, 1643 |
+| 1 GiB | `SYS_PTRACE` only | no | 159, 112, 83 | 37, 22, 16 |
+| 1 GiB | Docker defaults (no `SYS_PTRACE`) | attach fails | 60, 65, 60 | 0, 5, 0 |
+| 1 GiB | Docker defaults and `SYS_PTRACE` | yes | 1945, 1423, 1759 | 1834, 1321, 1645 |
+| 1 GiB | none, as uid 1000 | yes | 1811, 2045, 2857 | 1652, 1895, 2580 |
+| 1 GiB, root target | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` | yes | 7875, 1793, 2047 | 7747, 1658, 1925 |
+| 2 GiB | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` | no | 306, 375, 183 | 65, 82, 52 |
+| 2 GiB | the same and `DAC_OVERRIDE` | yes | 6043, 2509, 2154 | 5933, 2410, 2063 |
+| 256 MiB, Go, `dlv dump` | `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` | yes | 831, 554, 496 | 755, 484, 408 |
+
+What the numbers show:
+
+- Without `DAC_OVERRIDE`, gdb attaches and stops the target, but reads no memory of a
+  target with another user ID. The core has the right size and holds zeros. There is no
+  slow path to measure.
+- A full dump stops the target for about 0.1 to 0.4 s for 256 MiB, 1.3 to 2.6 s for
+  1 GiB, and 2.1 to 2.4 s for 2 GiB on a warm target.
+- The first full dump of each target was the slowest run of its group, in all five
+  groups where it came first: up to 7.7 s for 1 GiB. The estimate uses that worst case.
+- gdb takes about 70 to 170 ms more than the stop, for its start and its detach.
+- gdb with no capability cannot attach to a root target with Docker's default
+  capabilities: "ptrace: Operation not permitted."
+
+The PR of this design has the commands that repeat the measurement.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
@@ -1418,6 +1655,18 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
 | 6 | The card shows the dump time | `TestSnapshotCorePause` |
 | 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
 | 8 | If the Job pod is killed during the dump, the target runs on | `TestSnapshotCoreJobKilled` |
+| 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Today `Upload` holds each file in memory | `TestSnapshotCoreUploadStreams` |
+| 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros | `TestSnapshotCoreOtherUser` in `make e2e-live` |
+| 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers | `TestSnapshotCoreProbeBudget` |
+| 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it | `make e2e-kind`: `live bucket` |
+| 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time | `TestControllerDeletesOldCores`, `TestMCPCacheDropsLiveCores` |
+| 14 | From decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core (done in 0.13.1, #57) | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
+| 15 | The dump rate holds on a real node, for 1 GiB | manual |
+| 16 | From decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores` | `TestControllerAbortsUploads` |
+| 17 | The Job deletes the core file after the upload, also after a failed one, and refuses before the dump when `/tmp` has less free space than twice the memory size | `TestSnapshotCoreFile` |
+| 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/` | `make e2e-kind` |
+| 19 | From decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
+| 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart` | `make e2e-kind` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
@@ -1529,6 +1778,9 @@ owns. These risks remain after the fixes:
 - The capability lists come from Docker's seccomp profile. Kubernetes `RuntimeDefault`
   can differ. L1a checks this in kind before any tool ships.
 - The admission policy needs Kubernetes 1.30 or later, and `openat2` needs Linux 5.6.
+- With L3, all Job kinds share one write key for the live bucket. A bug or an attacker
+  in one Job can overwrite the result of another request, for example a `ping` Job can
+  replace a core. A key for each request needs a key service, so L3 does not add one.
 
 ## Next: redaction, deadlocks, and output size (M4)
 
@@ -1928,7 +2180,8 @@ rest".
      `ping` Job.
    - **L1b (done, 0.9.0):** process statistics, and the choice of container and process.
    - **L2 (done, 0.10.0):** live stack snapshot.
-   - **L3:** core snapshot. It needs the redaction of M4.
+   - **L3:** core snapshot. The design and its five decisions are done (10 December
+     2026). The redaction of M4 is in 0.12.0, and decision 5 is in 0.13.1.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is not
      checked yet. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 
