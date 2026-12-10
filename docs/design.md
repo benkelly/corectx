@@ -1655,6 +1655,7 @@ The PR of this design has the commands that repeat the measurement.
 | 17 | The Job deletes the core file after the upload, also after a failed one, and refuses before the dump when `/tmp` has less free space than twice the memory size | `TestSnapshotCoreFile` |
 | 18 | Depends on decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/` | `make e2e-kind` |
 | 19 | Depends on decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
+| 20 | Depends on decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart` | `make e2e-kind` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
