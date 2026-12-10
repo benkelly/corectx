@@ -125,9 +125,9 @@ spec:
             - name: CORECTX_LIVE_KEEP_REQUESTS
               value: {{ .Values.live.keepRequests | quote }}
             - name: CORECTX_LIVE_MAX_JOBS_PER_NODE
-              value: {{ .Values.live.maxJobsPerNode | quote }}
+              value: {{ int .Values.live.maxJobsPerNode | quote }}
             - name: CORECTX_LIVE_MAX_JOBS_PER_CLUSTER
-              value: {{ .Values.live.maxJobsPerCluster | quote }}
+              value: {{ int .Values.live.maxJobsPerCluster | quote }}
             - name: CORECTX_LIVE_MAX_PAUSE
               value: {{ .Values.live.maxPause | quote }}
             # The Jobs write their results to live/<id>/ with these settings.
