@@ -1584,6 +1584,24 @@ complete. A store can need more, so a test against the store proves each key.
 The node agent gets none of them. No key gets `s3:GetIncompleteUpload`,
 `s3:ListMultipartUploadParts`, or bucket settings.
 
+`deploy/live-bucket-policy.json` is this table as a bucket policy, with the placeholders
+`${BUCKET}`, `${JOB_KEY}`, `${MCP_KEY}`, and `${CONTROLLER_KEY}`. On the demo store, a
+principal is the access key ID, and each user must have the role `user`. With the role
+`admin`, the job user reads, lists, and writes the crash bucket. On AWS S3, a principal
+is the ARN of an IAM user or role, and that user or role must have no identity policy
+that gives more S3 rights. A bucket policy only adds rights.
+
+`make e2e-kind` checks the policy on the demo store, pinned to Versity Gateway v1.11.0.
+`make lint` refuses a `latest` tag there. Each live key must also fail to read or list
+the crash bucket, and to use a file outside `live/`. There:
+
+- an `s3:prefix` condition is refused on `s3:ListBucketMultipartUploads`, so that right
+  has its own statement, with no condition,
+- `GetPart` does not exist. A request for it returns the list of parts, and for the
+  read key `AccessDenied`,
+- `s3:GetIncompleteUpload` is an unknown action, and a policy with it is refused,
+- the write key needs `s3:AbortMultipartUpload` to stop its own upload.
+
 All Job kinds share the write key. So a Job of one request can overwrite the result of
 another request under `live/<other id>/`. A Job is as strong as root on its node
 already, so this adds little. "Risks" lists it.
@@ -1664,9 +1682,9 @@ The PR of this design has the commands that repeat the measurement.
 | 15 | The dump rate holds on a real node, for 1 GiB | manual |
 | 16 | From decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores` | `TestControllerAbortsUploads` |
 | 17 | The Job deletes the core file after the upload, also after a failed one, and refuses before the dump when `/tmp` has less free space than twice the memory size | `TestSnapshotCoreFile` |
-| 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/` | `make e2e-kind` |
+| 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/`. Done | `TestLiveBucketKeys` in `make e2e-kind` |
 | 19 | From decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
-| 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart` | `make e2e-kind` |
+| 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 

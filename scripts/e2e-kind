@@ -340,6 +340,26 @@ expect allow "process_stats with full waits for approval" full_waits
 # shellcheck disable=SC2016
 live_ok() { mcp_call list_live '{}' | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}  [^\\]*ping[^\\]*' | head -2; }
 expect allow "list_live lists the ping results" live_ok
+
+echo "== live bucket keys"
+# Three users of the demo store, and deploy/live-bucket-policy.json on the live bucket.
+# TestLiveBucketKeys checks each right of each key (L3 criteria 18 and 20).
+for u in job mcp controller; do
+	k -n corectx exec deploy/s3 -- versitygw admin -a corectx-demo -s corectx-demo-secret \
+		--er http://127.0.0.1:7071 create-user -a "corectx-$u" -s "corectx-$u-secret" -r user >/dev/null
+done
+keys() {
+	CORECTX_TEST_S3=127.0.0.1:17070 CORECTX_TEST_ROOT_KEY=corectx-demo CORECTX_TEST_ROOT_SECRET=corectx-demo-secret \
+		CORECTX_TEST_JOB_KEY=corectx-job CORECTX_TEST_JOB_SECRET=corectx-job-secret \
+		CORECTX_TEST_MCP_KEY=corectx-mcp CORECTX_TEST_MCP_SECRET=corectx-mcp-secret \
+		CORECTX_TEST_CONTROLLER_KEY=corectx-controller CORECTX_TEST_CONTROLLER_SECRET=corectx-controller-secret \
+		go test -tags store -count=1 -v -run '^TestLiveBucketKeys$' ./internal/live >"$tmp/keys" 2>&1 || {
+		grep -E 'want|Error|error|FAIL|panic' "$tmp/keys"
+		return 1
+	}
+	echo "$(grep -c 'store_test.go:[0-9]*: ok ' "$tmp/keys") rights checked"
+}
+expect allow "the keys of the live bucket have only their rights, on the demo store" keys
 kill "$pf"
 wait "$pf" 2>/dev/null || true
 rm -rf "$tmp"

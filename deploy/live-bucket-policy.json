@@ -1,0 +1,49 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "JobsWriteLiveResults",
+      "Effect": "Allow",
+      "Principal": {"AWS": ["${JOB_KEY}"]},
+      "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
+      "Resource": ["arn:aws:s3:::${BUCKET}/live/*"]
+    },
+    {
+      "Sid": "MCPReadsLiveResults",
+      "Effect": "Allow",
+      "Principal": {"AWS": ["${MCP_KEY}"]},
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::${BUCKET}/live/*"]
+    },
+    {
+      "Sid": "MCPListsLiveResults",
+      "Effect": "Allow",
+      "Principal": {"AWS": ["${MCP_KEY}"]},
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::${BUCKET}"],
+      "Condition": {"StringLike": {"s3:prefix": ["live/*"]}}
+    },
+    {
+      "Sid": "ControllerListsLiveResults",
+      "Effect": "Allow",
+      "Principal": {"AWS": ["${CONTROLLER_KEY}"]},
+      "Action": ["s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::${BUCKET}"],
+      "Condition": {"StringLike": {"s3:prefix": ["live/*"]}}
+    },
+    {
+      "Sid": "ControllerListsUploads",
+      "Effect": "Allow",
+      "Principal": {"AWS": ["${CONTROLLER_KEY}"]},
+      "Action": ["s3:ListBucketMultipartUploads"],
+      "Resource": ["arn:aws:s3:::${BUCKET}"]
+    },
+    {
+      "Sid": "ControllerDeletesLiveResultsAndUploads",
+      "Effect": "Allow",
+      "Principal": {"AWS": ["${CONTROLLER_KEY}"]},
+      "Action": ["s3:DeleteObject", "s3:AbortMultipartUpload"],
+      "Resource": ["arn:aws:s3:::${BUCKET}/live/*"]
+    }
+  ]
+}
