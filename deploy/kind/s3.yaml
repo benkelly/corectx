@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: s3
-          image: versity/versitygw:latest
+          image: versity/versitygw:v1.11.0 # the rights of the live keys are checked on this version
           # Users and bucket policies, for the keys of the live bucket. The admin API
           # listens on 7071 inside the pod only.
           args: [--iam-dir, /iam, --admin-port, "127.0.0.1:7071", posix, /data]
