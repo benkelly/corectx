@@ -1401,6 +1401,14 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
 
 - The chart value `live.allowCore` (default `false`) turns this tool on, apart from the
   other live tools.
+- The `core` kind needs `live.bucket`. Only in live-bucket mode does the controller delete
+  a live result after `live.keepCores`, and decision 2 says that a live core goes after
+  24 hours. Without a live bucket, nothing would delete it. So the controller refuses a
+  `core` request with no live bucket: the request gets `Refused`, with the message
+  `the core kind needs live.bucket, so that the controller deletes the core after
+  live.keepCores`. The MCP server lists `snapshot_core` only with `live.allowCore` and
+  `CORECTX_LIVE_BUCKET`. The chart fails when `live.allowCore` is set and `live.bucket`
+  is not.
 - Before the dump, the Job reads the memory size. It refuses when the size is over
   `live.maxCoreSize` (default 2 GiB), when the node folder has less free space than
   twice the size, or when the pause estimate is over the liveness rule above.
@@ -1412,8 +1420,8 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   it for a target with another user ID. The measurement below shows that gdb 16 then
   reads no memory, so the core is empty. It does not fall back to slower ptrace reads.
 
-L3 waits for the five decisions below. Each one has options, a recommendation, and the
-evidence. Nothing here is decided yet. The owner decides, then the L3 PRs start.
+The five decisions below are decided (see "Decisions"). Each one keeps its options, its
+recommendation, and the evidence.
 
 #### Decisions
 
@@ -1699,6 +1707,7 @@ The PR of this design has the commands that repeat the measurement.
 | 6 | The card shows the dump time | `TestSnapshotCorePause` |
 | 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
 | 8 | If the Job pod is killed during the dump, the target runs on | `TestSnapshotCoreJobKilled` |
+| 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone | `TestSnapshotCoreNeedsLiveBucket`, `make lint` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadFile` sends parts of 16 MiB. For 512 MiB, the heap grows by about 4 MiB | `TestUploadFileStreams` |
 | 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros | `TestSnapshotCoreOtherUser` in `make e2e-live` |
 | 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers | `TestSnapshotCoreProbeBudget` |
