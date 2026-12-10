@@ -143,6 +143,15 @@ spec:
               value: {{ . | quote }}
             - name: CORECTX_LIVE_S3_SECRET
               value: {{ $.Values.live.s3.existingSecret | quote }}
+            # The controller deletes old live results with the delete key.
+            - name: CORECTX_LIVE_KEEP_CORES
+              value: {{ $.Values.live.keepCores | quote }}
+            - name: CORECTX_LIVE_S3_DELETE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.live.s3.existingSecret | quote }}, key: delete-access-key}
+            - name: CORECTX_LIVE_S3_DELETE_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.live.s3.existingSecret | quote }}, key: delete-secret-key}
             {{- else }}
             - name: CORECTX_LIVE_S3_SECRET
               value: {{ .Values.s3.existingSecret | quote }}

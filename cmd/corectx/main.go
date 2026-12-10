@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -225,7 +226,13 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
 		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
 		S3:                liveS3Config(),
+		KeepCores:         envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour),
 	}
+	pruner, err := livePruner()
+	if err != nil {
+		log.Fatal(err)
+	}
+	c.Live = pruner
 	log.Printf("live controller: Jobs in namespace %s with image %s", c.Namespace, c.Image)
 	if err := c.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
@@ -241,6 +248,25 @@ func liveS3Config() live.S3Config {
 		c.Bucket, c.KeyPrefix = b, "write-"
 	}
 	return c
+}
+
+// livePruner is the live bucket with the delete key of the controller, or nil with no
+// live bucket.
+func livePruner() (live.LiveStore, error) {
+	b := os.Getenv("CORECTX_LIVE_BUCKET")
+	if b == "" {
+		return nil, nil
+	}
+	key, secret := os.Getenv("CORECTX_LIVE_S3_DELETE_ACCESS_KEY"), os.Getenv("CORECTX_LIVE_S3_DELETE_SECRET_KEY")
+	if key == "" || secret == "" {
+		return nil, errors.New("CORECTX_LIVE_BUCKET is set, so CORECTX_LIVE_S3_DELETE_ACCESS_KEY and CORECTX_LIVE_S3_DELETE_SECRET_KEY must be set: the delete key of the live bucket")
+	}
+	c, err := minio.New(os.Getenv("S3_ENDPOINT"), &minio.Options{
+		Creds: credentials.NewStaticV4(key, secret, ""), Secure: os.Getenv("S3_SECURE") == "true"})
+	if err != nil {
+		return nil, err
+	}
+	return live.S3Live{Client: c, Bucket: b}, nil
 }
 
 func envOr(name, def string) string {

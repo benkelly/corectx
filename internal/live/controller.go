@@ -50,6 +50,8 @@ type Controller struct {
 	MaxJobsPerCluster int
 	MaxPause          time.Duration // the time limit of a kind that stops the process
 	S3                S3Config
+	Live              LiveStore     // the live bucket, with the delete key, or nil
+	KeepCores         time.Duration // the controller deletes a live result after this time
 	Events            *slog.Logger
 	Now               func() time.Time
 }
@@ -440,8 +442,12 @@ func CountProcesses(procDir string) (int, error) {
 }
 
 // Run reconciles at the start, after each change of a request or an inspection Job, and
-// when the next request expires or must be deleted. An idle cluster gets no calls.
+// when the next request expires or must be deleted. An idle cluster gets no calls. With
+// Live, it also deletes old live results, on a timer.
 func (c *Controller) Run(ctx context.Context) error {
+	if c.Live != nil {
+		go c.pruneLoop(ctx)
+	}
 	for ctx.Err() == nil {
 		if err := c.wait(ctx); err != nil {
 			slog.Error("live controller", "error", err)
