@@ -117,7 +117,7 @@ module "corectx" {
   source = "github.com/benkelly/corectx//deploy/terraform"
 
   image_repository = "registry.example.com/corectx"
-  image_tag        = "0.12.0"
+  image_tag        = "0.13.0"
   s3_endpoint      = "s3.eu-west-1.amazonaws.com"
   s3_bucket        = "example-corectx"
   otel_endpoint    = "http://otel-collector.observability:4318"
