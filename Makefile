@@ -38,6 +38,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_PAUSE | grep -q '"5s"'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -c '^kind: RoleBinding$$')" = 2
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop}' --show-only templates/mcp.yaml | grep -q '^kind: ClusterRoleBinding$$'
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set-json mcp.maxResult=1000000 --set-json live.maxOpenRequests=1000000 --set-json live.maxJobsPerNode=1000000 --set-json live.maxJobsPerCluster=1000000 | grep -c 'value: "1000000"')" = 4
 	grep -q mcp__corectx__get_card scripts/demo
 	grep -q mcp__corectx__get_card docs/quickstart.md
 	terraform fmt -check -recursive deploy/terraform
