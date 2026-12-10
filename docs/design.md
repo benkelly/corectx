@@ -1525,7 +1525,7 @@ owns. These risks remain after the fixes:
 
 ## Next: redaction, deadlocks, and output size (M4)
 
-This section is a proposal for review. No code exists for it yet.
+All stages of M4 are built and released in 0.12.0 and 0.13.0.
 
 M4 had four topics: deadlock detection, JVM and Rust, redaction, and a token budget.
 This proposal builds three of them, in this order, and moves JVM and Rust to a later
@@ -1908,13 +1908,13 @@ rest".
    - **S1 (done):** stdio transport, the S3 credential chain, and the build version.
    - **S2 (done):** bearer token for HTTP.
    - **S3 (done):** crash cards in the resource list.
-5. **M4 (in progress):** redaction, deadlocks, and output size. Each stage is built test
+5. **M4 (done):** redaction, deadlocks, and output size. Each stage is built test
    first. JVM and Rust move to a later milestone.
    - **R1 (done, 0.12.0):** redaction that the operator can configure.
    - **R2 (done, 0.12.0):** strict mode for live cores, and a record of each read of values.
-   - **D1 (done):** Go deadlocks.
-   - **D2 (done):** C lock cycles.
-   - **B1 (done):** one size budget for each tool result.
+   - **D1 (done, 0.13.0):** Go deadlocks.
+   - **D2 (done, 0.13.0):** C lock cycles.
+   - **B1 (done, 0.13.0):** one size budget for each tool result.
 6. **M5 (in progress):** live inspection of a running service. Each stage is built test
    first.
    - **L1a (done, 0.8.0):** `InspectRequest`, the approval policy, the controller, and a
