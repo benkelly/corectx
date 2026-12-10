@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/benkelly/corectx/internal/live"
+	"github.com/benkelly/corectx/internal/mcpserver"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var (
@@ -347,5 +349,43 @@ func TestLivePruner(t *testing.T) {
 	p, err := livePruner()
 	if s, ok := p.(live.S3Live); err != nil || !ok || s.Bucket != "corectx-live" {
 		t.Errorf("a live bucket with a delete key: %#v, %v; want an S3Live on corectx-live", p, err)
+	}
+}
+
+// TestSnapshotCoreNeedsLiveBucket: the MCP server lists snapshot_core only with
+// CORECTX_LIVE_ALLOW_CORE and CORECTX_LIVE_BUCKET (L3 criterion 21). The stdio case: a
+// developer with CORECTX_LIVE_ALLOW_CORE and no live bucket gets no snapshot_core.
+func TestSnapshotCoreNeedsLiveBucket(t *testing.T) {
+	for _, tc := range []struct {
+		allow, bucket string
+		want          bool
+	}{
+		{"true", "", false},
+		{"", "corectx-live", false},
+		{"true", "corectx-live", true},
+	} {
+		t.Setenv("CORECTX_LIVE_ALLOW_CORE", tc.allow)
+		t.Setenv("CORECTX_LIVE_BUCKET", tc.bucket)
+		srv := mcpserver.NewServer(nil, t.TempDir(), mcpserver.Options{Live: &mcpserver.Live{Requester: "dev", AllowCore: liveAllowCore()}})
+		st, ct := mcp.NewInMemoryTransports()
+		if _, err := srv.Connect(t.Context(), st, nil); err != nil {
+			t.Fatal(err)
+		}
+		cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(), ct, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := cs.ListTools(t.Context(), nil)
+		cs.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := false
+		for _, tool := range res.Tools {
+			got = got || tool.Name == "snapshot_core"
+		}
+		if got != tc.want {
+			t.Errorf("CORECTX_LIVE_ALLOW_CORE=%q CORECTX_LIVE_BUCKET=%q: snapshot_core listed %t, want %t", tc.allow, tc.bucket, got, tc.want)
+		}
 	}
 }
