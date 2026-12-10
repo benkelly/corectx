@@ -58,11 +58,36 @@ func TestControllerResultID(t *testing.T) {
 			t.Errorf("Job env %s = %q, want %q", name, env[name].Value, value)
 		}
 	}
-	for _, name := range []string{"S3_ACCESS_KEY", "S3_SECRET_KEY"} {
-		if v := env[name].ValueFrom; v == nil || v.SecretKeyRef == nil || v.SecretKeyRef.Name != "corectx-s3" {
-			t.Errorf("Job env %s: want a key of the Secret corectx-s3", name)
+	wantKeys(t, env, "corectx-s3", "access-key", "secret-key")
+}
+
+func wantKeys(t *testing.T, env map[string]corev1.EnvVar, secret, access, key string) {
+	t.Helper()
+	for name, k := range map[string]string{"S3_ACCESS_KEY": access, "S3_SECRET_KEY": key} {
+		if v := env[name].ValueFrom; v == nil || v.SecretKeyRef == nil || v.SecretKeyRef.Name != secret || v.SecretKeyRef.Key != k {
+			t.Errorf("Job env %s: want the key %s of the Secret %s, got %+v", name, k, secret, env[name])
 		}
 	}
+}
+
+// TestControllerLiveBucketKeys: with a live bucket (decision 1 of L3), a Job writes to it
+// with the write key of its Secret.
+func TestControllerLiveBucketKeys(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+	e.c.S3 = S3Config{Endpoint: "s3.example:9000", Bucket: "corectx-live", Secure: "true", Secret: "corectx-live-keys", KeyPrefix: "write-"}
+	e.reconcile(t)
+	jobs := e.jobs(t)
+	if len(jobs) != 1 {
+		t.Fatalf("%d Jobs, want 1", len(jobs))
+	}
+	env := map[string]corev1.EnvVar{}
+	for _, v := range jobs[0].Spec.Template.Spec.Containers[0].Env {
+		env[v.Name] = v
+	}
+	if env["S3_BUCKET"].Value != "corectx-live" {
+		t.Errorf("Job env S3_BUCKET = %q, want corectx-live", env["S3_BUCKET"].Value)
+	}
+	wantKeys(t, env, "corectx-live-keys", "write-access-key", "write-secret-key")
 }
 
 func TestWhoAmI(t *testing.T) {
