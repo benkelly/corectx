@@ -41,6 +41,9 @@ mcp:
   existingSecret: ""
   port: 8080
   cacheSizeLimit: 2Gi
+  # The budget of each tool result and resource read, in characters (1000 or more).
+  # A longer result is cut at a line, with a note.
+  maxResult: 16000
   resources: {}
 
 live:

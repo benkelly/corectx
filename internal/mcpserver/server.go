@@ -49,6 +49,7 @@ type handlers struct {
 	redactor  *Redactor
 	strict    bool
 	events    *slog.Logger
+	maxResult int
 	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error)
 	mu        sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
 }
@@ -66,13 +67,16 @@ type Options struct {
 	Strict bool         // strict mode for every result of get_frame and get_locals
 	Events *slog.Logger // the "values read" events, or nil for slog.Default()
 
+	MaxResult int // the budget of each tool result and resource read in characters, or 0 for DefaultMaxResult
+
 	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error) // tests
 }
 
 // NewServer returns an MCP server with options.
 func NewServer(store Store, cache string, o Options) *mcp.Server {
 	h := &handlers{store: store, cache: cache, redactor: cmp.Or(o.Redact, defaultRedactor),
-		strict: o.Strict, events: cmp.Or(o.Events, slog.Default()), frameVars: o.frameVars}
+		strict: o.Strict, events: cmp.Or(o.Events, slog.Default()), maxResult: cmp.Or(o.MaxResult, DefaultMaxResult),
+		frameVars: o.frameVars}
 	if h.frameVars == nil {
 		h.frameVars = analyse.FrameVars
 	}
@@ -105,6 +109,7 @@ func (h *handlers) server(l *Live) *mcp.Server {
 		"Compare two crashes: same crash site or not, and which thread stacks they share."), h.compareCrashes)
 	h.addPrompts(s)
 	h.addResources(s)
+	s.AddReceivingMiddleware(h.keepBudget)
 	if l != nil {
 		h.addLive(s, l)
 	}

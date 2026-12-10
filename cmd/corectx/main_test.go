@@ -274,3 +274,23 @@ func TestRedactStrictValue(t *testing.T) {
 		}
 	}
 }
+
+func TestMaxResultValue(t *testing.T) {
+	for _, tc := range []struct {
+		v  string
+		ok bool
+	}{{"abc", false}, {"0", false}, {"999", false}, {"1000", true}, {"", true}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		cmd := exec.CommandContext(ctx, corectxBinary(t), "mcp", "--stdio")
+		cmd.Env = append(os.Environ(), "CORECTX_MCP_MAX_RESULT="+tc.v, "S3_ENDPOINT=127.0.0.1:1", "S3_ACCESS_KEY=k", "S3_SECRET_KEY=s",
+			"CORECTX_CACHE="+t.TempDir())
+		cmd.Stdin = strings.NewReader("")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		cancel()
+		if named := strings.Contains(stderr.String(), "CORECTX_MCP_MAX_RESULT"); (err == nil) != tc.ok || named == tc.ok {
+			t.Errorf("CORECTX_MCP_MAX_RESULT=%q: %v, stderr %q; want ok %t", tc.v, err, stderr.String(), tc.ok)
+		}
+	}
+}
