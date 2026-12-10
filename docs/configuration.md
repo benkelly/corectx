@@ -38,6 +38,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.maxOpenRequests` | `20` | the MCP server refuses a new request when this many are open in the namespace |
 | `live.bucket` | empty | a separate bucket for live results. Set it with `live.s3.existingSecret`, or leave both empty. Empty: live results go to `live/` in `s3.bucket`, with the keys of `s3.existingSecret` |
 | `live.s3.existingSecret` | empty | Secret with the keys of `live.bucket`: `write-access-key` and `write-secret-key` for the inspection Jobs, `read-access-key` and `read-secret-key` for the MCP server, `delete-access-key` and `delete-secret-key` for the controller. See "The live bucket" |
+| `live.allowCore` | `false` | list `snapshot_core`, which writes a core of a running process. It needs `live.bucket`, and the chart fails without it. The `core` kind is not available yet in this version |
 | `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age |
 | `live.controller.resources` | `{}` | controller resources |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
@@ -219,6 +220,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_S3_ACCESS_KEY`, `CORECTX_LIVE_S3_SECRET_KEY` | mcp | not set | the read key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the server stops |
 | `CORECTX_LIVE_S3_DELETE_ACCESS_KEY`, `CORECTX_LIVE_S3_DELETE_SECRET_KEY` | controller | not set | the delete key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the controller stops |
 | `CORECTX_LIVE_KEEP_CORES` | controller | `24h` | `live.keepCores` |
+| `CORECTX_LIVE_ALLOW_CORE` | mcp | not set | `true` lists `snapshot_core`, only with `CORECTX_LIVE_BUCKET`. Without a live bucket, the server warns and lists no `snapshot_core`. `live.allowCore` |
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
 | `CORECTX_KUBE_CONTEXT` | mcp | current context | in stdio mode, the kubeconfig context for the live tools |

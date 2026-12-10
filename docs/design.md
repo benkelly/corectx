@@ -1707,7 +1707,7 @@ The PR of this design has the commands that repeat the measurement.
 | 6 | The card shows the dump time | `TestSnapshotCorePause` |
 | 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
 | 8 | If the Job pod is killed during the dump, the target runs on | `TestSnapshotCoreJobKilled` |
-| 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone | `TestSnapshotCoreNeedsLiveBucket`, `make lint` |
+| 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Until the `core` PR, a `core` request with a live bucket gets "kind core is not available in this version" | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadFile` sends parts of 16 MiB. For 512 MiB, the heap grows by about 4 MiB | `TestUploadFileStreams` |
 | 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros | `TestSnapshotCoreOtherUser` in `make e2e-live` |
 | 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers | `TestSnapshotCoreProbeBudget` |
