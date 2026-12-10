@@ -137,8 +137,16 @@ spec:
               value: {{ .Values.s3.bucket | quote }}
             - name: S3_SECURE
               value: {{ .Values.s3.secure | quote }}
+            {{- with include "corectx.liveBucket" . }}
+            # The Jobs write to the live bucket with its write key.
+            - name: CORECTX_LIVE_BUCKET
+              value: {{ . | quote }}
+            - name: CORECTX_LIVE_S3_SECRET
+              value: {{ $.Values.live.s3.existingSecret | quote }}
+            {{- else }}
             - name: CORECTX_LIVE_S3_SECRET
               value: {{ .Values.s3.existingSecret | quote }}
+            {{- end }}
             - name: CORECTX_LOG_FORMAT
               value: {{ .Values.logFormat | quote }}
             {{- with .Values.otel.endpoint }}
