@@ -1847,6 +1847,9 @@ rest".
 - An error result keeps the budget too. The cut runs after redaction, at a line, so it
   never cuts a redaction marker.
 - A first line longer than the budget is dropped. Then the note is the only line.
+- If the cut is inside a code block (a line that starts with ```` ``` ````), a closing
+  ```` ``` ```` line goes before the note, so the note does not show as code. This line
+  counts in the budget, but not in the cut count of the note.
 - `CORECTX_MCP_MAX_RESULT` must be a number of 1000 or more. Another value stops the
   server. The chart value is `mcp.maxResult`.
 
@@ -1856,6 +1859,7 @@ rest".
 | 2 | A cut result ends with a note that says how to narrow the request | `TestResultBudgetNote` |
 | 4 | A resource read keeps the budget | `TestResourceBudget` |
 | 3 | The budget never cuts inside a line, and never inside a redaction | `TestResultBudgetLines` |
+| 5 | A cut inside a code block closes the block before the note | `TestResultBudgetFence` |
 
 ### Not in M4
 
