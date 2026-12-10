@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -252,13 +253,6 @@ func TestSnapshotStripped(t *testing.T) {
 // TestSnapshotResumesStoppedTarget: a debugger that dies during the attach can leave a
 // SIGSTOP. If the target ran before and is in state T now, the Job resumes it.
 func TestSnapshotResumesStoppedTarget(t *testing.T) {
-	setState := func(p *fakeProc, state string) {
-		stat := filepath.Join(p.dir, "7", "stat")
-		b, _ := os.ReadFile(stat)
-		s := string(b)
-		i := strings.LastIndexByte(s, ')')
-		os.WriteFile(stat, []byte(s[:i+2]+state+s[i+3:]), 0o644)
-	}
 	for _, tt := range []struct {
 		name, before, resumed string
 		runErr                error
@@ -365,13 +359,6 @@ func TestSnapshotNoStacksShowsStderr(t *testing.T) {
 // after a first look at the target (issue #64). The Job watches the target for a moment,
 // and resumes it when it stops.
 func TestSettleLateStop(t *testing.T) {
-	setState := func(p *fakeProc, state string) {
-		stat := filepath.Join(p.dir, "7", "stat")
-		b, _ := os.ReadFile(stat)
-		s := string(b)
-		i := strings.LastIndexByte(s, ')')
-		os.WriteFile(stat, []byte(s[:i+2]+state+s[i+3:]), 0o644)
-	}
 	for _, tt := range []struct {
 		name, first, later, want string
 		resumes                  int
@@ -398,5 +385,42 @@ func TestSettleLateStop(t *testing.T) {
 		if d := time.Since(began); d > 2*time.Second {
 			t.Errorf("%s: settle took %s", tt.name, d)
 		}
+	}
+}
+
+// setState changes the state of the fake process 7 in its stat file.
+func setState(p *fakeProc, state string) {
+	stat := filepath.Join(p.dir, "7", "stat")
+	b, _ := os.ReadFile(stat)
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	os.WriteFile(stat, []byte(s[:i+2]+state+s[i+3:]), 0o644)
+}
+
+// TestFakeProcStateIsAtomic: TestSettleLateStop changes the state from a timer while
+// settle reads it, and the fake resume changes it too. A reader must never see a
+// half-written stat file, and two writers must not lose each other's change.
+func TestFakeProcStateIsAtomic(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
+	var wg sync.WaitGroup
+	for _, state := range []string{"S", "T"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 500 {
+				setState(p, state)
+			}
+		}()
+	}
+	bad := 0
+	for range 2000 {
+		if q, err := ReadProc(p.fs(), 7); err != nil || (q.State != "S" && q.State != "T") {
+			bad++
+		}
+	}
+	wg.Wait()
+	if bad > 0 {
+		t.Errorf("%d of 2000 reads saw a broken stat file", bad)
 	}
 }
