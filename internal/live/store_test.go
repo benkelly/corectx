@@ -20,7 +20,10 @@ import (
 	"github.com/minio/minio-go/v7/pkg/signer"
 )
 
-const liveBucket = "corectx-live"
+const (
+	liveBucket  = "corectx-live"
+	crashBucket = "corectx" // the bucket of crash cores, which no live key can use
+)
 
 type storeKey struct{ id, secret string }
 
@@ -46,16 +49,20 @@ func (k storeKey) get(t *testing.T, path string) int {
 	return resp.StatusCode
 }
 
-func readAll(c *minio.Client, key string) error {
-	o, err := c.GetObject(context.Background(), liveBucket, key, minio.GetObjectOptions{})
+func readAll(c *minio.Client, key string) error { return readFrom(c, liveBucket, key) }
+
+func readFrom(c *minio.Client, bucket, key string) error {
+	o, err := c.GetObject(context.Background(), bucket, key, minio.GetObjectOptions{})
 	if err == nil {
 		_, err = io.ReadAll(o)
 	}
 	return err
 }
 
-func list(c *minio.Client, prefix string) error {
-	for o := range c.ListObjects(context.Background(), liveBucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+func list(c *minio.Client, prefix string) error { return listIn(c, liveBucket, prefix) }
+
+func listIn(c *minio.Client, bucket, prefix string) error {
+	for o := range c.ListObjects(context.Background(), bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
 		if o.Err != nil {
 			return o.Err
 		}
@@ -63,8 +70,10 @@ func list(c *minio.Client, prefix string) error {
 	return nil
 }
 
-func put(c *minio.Client, key string, size int) error {
-	_, err := c.PutObject(context.Background(), liveBucket, key, bytes.NewReader(make([]byte, size)), int64(size), minio.PutObjectOptions{})
+func put(c *minio.Client, key string, size int) error { return putIn(c, liveBucket, key, size) }
+
+func putIn(c *minio.Client, bucket, key string, size int) error {
+	_, err := c.PutObject(context.Background(), bucket, key, bytes.NewReader(make([]byte, size)), int64(size), minio.PutObjectOptions{})
 	return err
 }
 
@@ -83,12 +92,21 @@ func TestLiveBucketKeys(t *testing.T) {
 	p := strings.NewReplacer("${BUCKET}", liveBucket, "${JOB_KEY}", job.id, "${MCP_KEY}", mcp.id, "${CONTROLLER_KEY}", ctl.id).Replace(string(policy))
 	ctx := context.Background()
 	rc := root.client(t)
-	if ok, err := rc.BucketExists(ctx, liveBucket); err != nil {
-		t.Fatal(err)
-	} else if !ok {
-		if err := rc.MakeBucket(ctx, liveBucket, minio.MakeBucketOptions{}); err != nil {
+	for _, b := range []string{liveBucket, crashBucket} {
+		if ok, err := rc.BucketExists(ctx, b); err != nil {
 			t.Fatal(err)
+		} else if !ok {
+			if err := rc.MakeBucket(ctx, b, minio.MakeBucketOptions{}); err != nil {
+				t.Fatal(err)
+			}
 		}
+	}
+	// A crash card, and a file of the live bucket outside live/, with the root key.
+	if err := putIn(rc, crashBucket, "1796653023-10255/card.md", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(rc, "notes/x", 1); err != nil {
+		t.Fatal(err)
 	}
 	if err := rc.SetBucketPolicy(ctx, liveBucket, p); err != nil {
 		t.Fatalf("the policy: %v", err)
@@ -114,6 +132,9 @@ func TestLiveBucketKeys(t *testing.T) {
 		return err
 	}
 	getPart := func(k storeKey) error {
+		// The request form on the GetPart page of the S3 API reference:
+		//   GET /{Key+}?part&partNumber={PartNumber}&uploadId={UploadId} HTTP/1.1
+		// The demo store has no GetPart, and answers this form with the list of parts.
 		if s := k.get(t, "/"+liveBucket+"/"+id+"open?part&partNumber=1&uploadId="+upload); s != http.StatusOK {
 			return errors.New(http.StatusText(s))
 		}
@@ -155,6 +176,25 @@ func TestLiveBucketKeys(t *testing.T) {
 			return minio.Core{Client: cc}.AbortMultipartUpload(ctx, liveBucket, id+"open", upload)
 		}},
 		{"delete key: delete a core", true, func() error { return cc.RemoveObject(ctx, liveBucket, id+"core", minio.RemoveObjectOptions{}) }},
+		// Outside live/ in the live bucket.
+		{"read key: read a file outside live/", false, func() error { return readAll(mc, "notes/x") }},
+		{"read key: list the bucket root", false, func() error { return list(mc, "") }},
+		{"delete key: delete a file outside live/", false, func() error {
+			cc.RemoveObject(ctx, liveBucket, "notes/x", minio.RemoveObjectOptions{})
+			_, err := rc.StatObject(ctx, liveBucket, "notes/x", minio.StatObjectOptions{})
+			if err == nil {
+				return errors.New("the file is still there")
+			}
+			return nil
+		}},
+		// The crash bucket: decision 1 keeps every live key out of it.
+		{"write key: read a crash card", false, func() error { return readFrom(jc, crashBucket, "1796653023-10255/card.md") }},
+		{"write key: list the crash bucket", false, func() error { return listIn(jc, crashBucket, "") }},
+		{"write key: write to the crash bucket", false, func() error { return putIn(jc, crashBucket, "x", 1) }},
+		{"read key: read a crash card", false, func() error { return readFrom(mc, crashBucket, "1796653023-10255/card.md") }},
+		{"read key: list the crash bucket", false, func() error { return listIn(mc, crashBucket, "") }},
+		{"delete key: read a crash card", false, func() error { return readFrom(cc, crashBucket, "1796653023-10255/card.md") }},
+		{"delete key: list the crash bucket", false, func() error { return listIn(cc, crashBucket, "") }},
 	} {
 		err := tc.do()
 		if (err == nil) != tc.allow {
