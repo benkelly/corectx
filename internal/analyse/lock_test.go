@@ -156,3 +156,8 @@ Thread 1 (Thread 0xffffb0a71020 (LWP 12)):
 	c = &Crash{Runtime: "c", Process: "w", Signal: "SIGABRT", Threads: parseGDB(near)}
 	wantLines(t, c.Card(), []string{"LOCKS    thread 4 waits for thread 2"}, nil)
 }
+
+// With the libc symbols, glibc's lock function is frame 3.
+func TestLockWithLibcSymbols(t *testing.T) {
+	wantLines(t, lockCard(t, "2-dbg", nil), []string{"LOCKS    cycle: thread 2 → thread 3 → thread 2"}, nil)
+}

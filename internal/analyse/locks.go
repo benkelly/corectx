@@ -25,9 +25,14 @@ var (
 	gdbLock  = regexp.MustCompile(`^corectx-lock (amd64|arm64) (\d+) (-?\d+) (-?\d+)$`)
 	gdbGlibc = regexp.MustCompile(`^0x[0-9a-f]+\s+0x[0-9a-f]+\s.*/libc\.so\.6$`)
 	futex    = map[string]string{"amd64": "202", "arm64": "98"}
+	// glibc's own lock function, which sits within the top frames of a mutex wait:
+	// futex_wait, __lll_lock_wait, lll_mutex_lock_optimized, then this one.
+	glibcLock = regexp.MustCompile(`^(__GI_)?_{0,3}pthread_mutex_lock$`)
 )
 
-// readLocks sets LockOwner for each thread in pthread_mutex_lock, if gdb ran the lock
+const maxLockFrame = 4
+
+// readLocks sets LockOwner for each thread in glibc's pthread_mutex_lock, if gdb ran the lock
 // commands: the LWP of the owner, or -1 if the owner is not read.
 func readLocks(out string, threads []Thread) {
 	owners := map[string]int{}
@@ -45,7 +50,7 @@ func readLocks(out string, threads []Thread) {
 		return
 	}
 	for i, t := range threads {
-		if !slices.ContainsFunc(t.Frames, func(f Frame) bool { return strings.Contains(f.Func, "pthread_mutex_lock") }) {
+		if !slices.ContainsFunc(t.Frames, func(f Frame) bool { return f.Index <= maxLockFrame && glibcLock.MatchString(f.Func) }) {
 			continue
 		}
 		threads[i].LockOwner = -1
