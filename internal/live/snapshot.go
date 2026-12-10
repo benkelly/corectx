@@ -266,32 +266,47 @@ func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
 	return "", 0, false
 }
 
-// settle checks the target after the debugger ended, and returns a note, or "" if the
-// target runs. A debugger that dies during the attach can leave a SIGSTOP behind. So a
-// target that ran before and is in state T now gets SIGCONT. A target that its owner
-// stopped stays stopped. ptrace(2) calls the resume of a tracee buggy, so every note
-// states what /proc shows.
+// settleFor is how long the Job watches the target after the debugger ended. dlv can
+// leave a SIGSTOP that arrives after the end (issue #64).
+var settleFor = time.Second
+
+// settle watches the target for settleFor after the debugger ended, and returns a note,
+// or "" if the target runs. A debugger that dies during the attach can leave a SIGSTOP
+// behind, also more than one. So a target that ran before and goes to state T gets
+// SIGCONT, each time. A target that its owner stopped stays stopped. ptrace(2) calls the
+// resume of a tracee buggy, so every note states what /proc shows.
 func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
-	p, err := ReadProc(proc, pid)
-	if err != nil {
-		return ""
-	}
-	if p.Start != before.Start {
-		return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
-	}
-	if p.State != "T" && p.State != "t" {
-		return ""
-	}
-	if before.State == "T" {
-		return fmt.Sprintf("The process %d was stopped before the snapshot (state T), so the Job left it stopped", pid)
-	}
-	if p.State == "T" && resume(pid) == nil {
-		if q, err := ReadProc(proc, pid); err == nil && q.State != "T" && q.State != "t" {
-			return fmt.Sprintf("The debugger left the process %d stopped, and the Job resumed it with SIGCONT", pid)
+	end, resumed := time.Now().Add(settleFor), false
+	for {
+		p, err := ReadProc(proc, pid)
+		if err != nil {
+			return ""
 		}
+		if p.Start != before.Start {
+			return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
+		}
+		if (p.State == "T" || p.State == "t") && before.State == "T" {
+			return fmt.Sprintf("The process %d was stopped before the snapshot (state T), so the Job left it stopped", pid)
+		}
+		if p.State == "T" {
+			if resume(pid) != nil {
+				break
+			}
+			resumed = true
+		}
+		if time.Now().After(end) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if q, err := ReadProc(proc, pid); err == nil {
-		p = q
+	p, err := ReadProc(proc, pid)
+	switch {
+	case err != nil:
+		return ""
+	case p.State != "T" && p.State != "t" && resumed:
+		return fmt.Sprintf("The debugger left the process %d stopped, and the Job resumed it with SIGCONT", pid)
+	case p.State != "T" && p.State != "t":
+		return ""
 	}
 	return fmt.Sprintf("The process %d is still stopped (state %s): a person must resume it with kill -CONT %d", pid, p.State, pid)
 }
