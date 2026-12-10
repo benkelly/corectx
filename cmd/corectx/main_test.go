@@ -294,3 +294,37 @@ func TestMaxResultValue(t *testing.T) {
 		}
 	}
 }
+
+// TestLiveS3Config: with CORECTX_LIVE_BUCKET, the Jobs write to that bucket with the write
+// keys of CORECTX_LIVE_S3_SECRET. Without it, they write to S3_BUCKET as before.
+func TestLiveS3Config(t *testing.T) {
+	t.Setenv("S3_ENDPOINT", "s3.example:9000")
+	t.Setenv("S3_BUCKET", "crashes")
+	t.Setenv("CORECTX_LIVE_S3_SECRET", "corectx-s3")
+	if c := liveS3Config(); c.Bucket != "crashes" || c.Secret != "corectx-s3" || c.KeyPrefix != "" {
+		t.Errorf("without a live bucket: %+v", c)
+	}
+	t.Setenv("CORECTX_LIVE_BUCKET", "corectx-live")
+	t.Setenv("CORECTX_LIVE_S3_SECRET", "corectx-live-keys")
+	if c := liveS3Config(); c.Bucket != "corectx-live" || c.Secret != "corectx-live-keys" || c.KeyPrefix != "write-" {
+		t.Errorf("with a live bucket: %+v", c)
+	}
+}
+
+// TestLiveBucketNeedsKeys: the MCP server reads the live bucket with its own read key, so
+// a live bucket with no key stops the server.
+func TestLiveBucketNeedsKeys(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, corectxBinary(t), "mcp", "--stdio")
+	cmd.Env = append(os.Environ(), "CORECTX_LIVE_BUCKET=corectx-live", "S3_ENDPOINT=127.0.0.1:1", "S3_ACCESS_KEY=k",
+		"S3_SECRET_KEY=s", "CORECTX_CACHE="+t.TempDir())
+	cmd.Stdin = strings.NewReader("")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !strings.Contains(stderr.String(), "CORECTX_LIVE_S3_ACCESS_KEY") {
+		t.Errorf("a live bucket with no read key: %v, stderr %q; want an exit that names CORECTX_LIVE_S3_ACCESS_KEY", err, stderr.String())
+	}
+}
