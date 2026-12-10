@@ -510,9 +510,10 @@ func cleanMessage(s string) string {
 }
 
 // S3Config is where an inspection Job writes its result. Secret names a Secret in the
-// namespace of the Jobs, with the keys access-key and secret-key.
+// namespace of the Jobs, with the keys <KeyPrefix>access-key and <KeyPrefix>secret-key.
+// KeyPrefix is "write-" for the live bucket of L3 decision 1.
 type S3Config struct {
-	Endpoint, Bucket, Secure, Secret string
+	Endpoint, Bucket, Secure, Secret, KeyPrefix string
 }
 
 // stopCooldown is the time after a stopping inspection before the next one on the pod.

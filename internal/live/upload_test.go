@@ -27,6 +27,8 @@ type fakeS3 struct {
 
 	writeOnly bool            // refuse every request that is not a write, as a write-only key gets
 	buckets   map[string]bool // if set, the buckets that exist. A write to another one fails
+	denyPuts  bool            // refuse every write, as a key with no rights gets
+	makes     int             // requests that create a bucket
 }
 
 func s3Error(w http.ResponseWriter, status int, code string) {
@@ -41,7 +43,13 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	bucket, object, _ := strings.Cut(key, "/")
 	isObject := object != ""
+	if r.Method == http.MethodPut && !isObject {
+		f.makes++
+	}
 	switch {
+	case f.denyPuts:
+		io.Copy(io.Discard, r.Body)
+		s3Error(w, http.StatusForbidden, "AccessDenied")
 	case f.writeOnly && r.Method != http.MethodPut && r.Method != http.MethodPost:
 		s3Error(w, http.StatusForbidden, "AccessDenied")
 	case f.buckets != nil && r.Method == http.MethodPut && !isObject:
@@ -166,5 +174,10 @@ func TestUploadWriteOnlyKey(t *testing.T) {
 	}
 	if !f.buckets["corectx"] || f.objects["corectx/live/"+id+"/card.md"] != 4 {
 		t.Errorf("Upload to a missing bucket: buckets %v, objects %v; want the bucket and card.md", f.buckets, f.objects)
+	}
+	// A denied write is an error, and no reason to create a bucket.
+	f = &fakeS3{objects: map[string]int64{}, denyPuts: true}
+	if err := Upload(t.Context(), fakeClient(t, f), "corectx-live", id, files); err == nil || f.makes != 0 {
+		t.Errorf("Upload with a denied write: error %v, %d requests to create a bucket; want an error and none", err, f.makes)
 	}
 }
