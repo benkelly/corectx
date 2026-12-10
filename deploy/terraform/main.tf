@@ -31,7 +31,12 @@ resource "helm_release" "corectx" {
       otel      = { endpoint = var.otel_endpoint }
       agent     = { kernelDir = var.kernel_dir }
       mcp       = { existingSecret = var.mcp_existing_secret }
-      live      = { enabled = var.live_enabled }
+      live = {
+        enabled   = var.live_enabled
+        bucket    = var.live_bucket
+        s3        = { existingSecret = var.live_s3_existing_secret }
+        keepCores = var.live_keep_cores
+      }
       redaction = { names = var.redaction_names, patterns = var.redaction_patterns, strict = var.redaction_strict }
     }),
     yamlencode(var.extra_values),

@@ -133,6 +133,12 @@ func TestLiveBucketKeys(t *testing.T) {
 		_, err := minio.Core{Client: c}.ListObjectParts(ctx, liveBucket, id+"open", upload, 0, 10)
 		return err
 	}
+	location := func(k storeKey) error {
+		if s := k.get(t, "/"+liveBucket+"?location"); s != http.StatusOK {
+			return errors.New(http.StatusText(s))
+		}
+		return nil
+	}
 	getPart := func(k storeKey) error {
 		// The request form on the GetPart page of the S3 API reference:
 		//   GET /{Key+}?part&partNumber={PartNumber}&uploadId={UploadId} HTTP/1.1
@@ -178,6 +184,11 @@ func TestLiveBucketKeys(t *testing.T) {
 			return minio.Core{Client: cc}.AbortMultipartUpload(ctx, liveBucket, id+"open", upload)
 		}},
 		{"delete key: delete a core", true, func() error { return cc.RemoveObject(ctx, liveBucket, id+"core", minio.RemoveObjectOptions{}) }},
+		// minio-go asks for the region of a bucket with GetBucketLocation, when the client
+		// has no region. On AWS S3, a denied answer can send the requests to the wrong region.
+		{"write key: get the bucket location", true, func() error { return location(job) }},
+		{"read key: get the bucket location", true, func() error { return location(mcp) }},
+		{"delete key: get the bucket location", true, func() error { return location(ctl) }},
 		// Outside live/ in the live bucket.
 		{"read key: read a file outside live/", false, func() error { return readAll(mc, "notes/x") }},
 		{"read key: list the bucket root", false, func() error { return list(mc, "") }},

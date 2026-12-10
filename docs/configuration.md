@@ -71,15 +71,23 @@ only the rights it needs.
      --from-literal=delete-access-key=<controller key> --from-literal=delete-secret-key=<controller secret>
    ```
 
-4. Set `live.bucket` and `live.s3.existingSecret=corectx-live-keys`. With Terraform, use
-   `extra_values = { live = { bucket = "...", s3 = { existingSecret = "corectx-live-keys" } } }`.
+4. Set `live.bucket` and `live.s3.existingSecret=corectx-live-keys`. With Terraform, set
+   `live_bucket` and `live_s3_existing_secret`.
 
 The Jobs get only the write key, and cannot read or list results. The MCP server reads
 `live/` from the live bucket, and crashes from `s3.bucket` as before. The controller
 deletes each result `live.keepCores` after its request, and stops each unfinished upload
-of the same age. It checks at the start, then every `live.keepCores` divided by two, at
-most every hour, so a result can stay up to one hour longer. `make e2e-kind` runs in
-this mode on the demo store.
+of the same age. It checks at the start, then every `live.keepCores` divided by two,
+from once a minute to once an hour, so a result can stay up to one hour longer.
+`make e2e-kind` runs in this mode on the demo store.
+
+The policy also gives each key `s3:GetBucketLocation` on the bucket. minio-go asks for
+the region of a bucket when its client has no region, and on AWS S3 a denied answer can
+send the requests to the wrong region.
+
+In stdio mode, a developer who reads live results from a live bucket sets
+`CORECTX_LIVE_BUCKET`, `CORECTX_LIVE_S3_ACCESS_KEY`, and `CORECTX_LIVE_S3_SECRET_KEY` with
+a read key, as for the MCP server in the cluster.
 
 After the switch, the old results under `live/` in `s3.bucket` stay there. `list_live`
 and `get_live` no longer show them, the controller does not delete them, and the crash
@@ -147,6 +155,9 @@ configure the provider. The module needs these variables:
 | `kernel_dir` | `agent.kernelDir` |
 | `mcp_existing_secret` | `mcp.existingSecret` |
 | `live_enabled` | `live.enabled` |
+| `live_bucket` | `live.bucket` |
+| `live_s3_existing_secret` | `live.s3.existingSecret` |
+| `live_keep_cores` | `live.keepCores` |
 | `redaction_names`, `redaction_patterns`, `redaction_strict` | `redaction.*` |
 | `extra_values` | any other value, deep-merged |
 

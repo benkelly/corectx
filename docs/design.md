@@ -1604,6 +1604,9 @@ complete. A store can need more, so a test against the store proves each key.
 | read | the MCP server | `s3:GetObject` on `live/*`, `s3:ListBucket` with the prefix `live/` (for `list_live`) | the live bucket |
 | delete | the controller | `s3:ListBucket` with the prefix `live/`, `s3:DeleteObject`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload` | the live bucket |
 
+Each of the three keys also gets `s3:GetBucketLocation` on the bucket, so that minio-go
+can find the region of the bucket on AWS S3.
+
 The node agent gets none of them. No key gets `s3:GetIncompleteUpload`,
 `s3:ListMultipartUploadParts`, or bucket settings.
 
@@ -1822,6 +1825,10 @@ owns. These risks remain after the fixes:
 - With L3, all Job kinds share one write key for the live bucket. A bug or an attacker
   in one Job can overwrite the result of another request, for example a `ping` Job can
   replace a core. A key for each request needs a key service, so L3 does not add one.
+- The controller reads the age of a live result from its ID. A Job holds the write key,
+  so a broken or hostile Job can write under an ID from the future, and the controller
+  never deletes it. A Job is as strong as root on its node already, and the lifecycle
+  rule on the live bucket is the backstop.
 
 ## Next: redaction, deadlocks, and output size (M4)
 
