@@ -77,7 +77,8 @@ func capabilities(s Spec) []corev1.Capability {
 		return append(trace, "PERFMON")
 	case stops(s.Kind):
 		// KILL sends SIGCONT to a target, with any user ID, that a dead debugger left stopped.
-		return append(trace, "KILL")
+		// DAC_OVERRIDE lets gdb open /proc/<pid>/mem of a target with another user ID.
+		return append(trace, "KILL", "DAC_OVERRIDE")
 	}
 	return trace
 }
