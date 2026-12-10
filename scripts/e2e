@@ -5,6 +5,7 @@ cd "$(mktemp -d)"
 [ "$(cat /proc/sys/kernel/core_pattern)" = core ] || { echo "e2e needs kernel.core_pattern=core" >&2; exit 1; }
 
 gcc -g -O0 -pthread -o uaf /src/testdata/crashers/uaf/uaf.c
+gcc -g -O0 -pthread -o lockcycle /src/testdata/crashers/lockcycle/lockcycle.c
 (cd /src/testdata/crashers/deadlock && go build -o "$OLDPWD/deadlock" main.go)
 (cd /src/testdata/crashers/idle && go build -o "$OLDPWD/idle" main.go)
 (cd /src/testdata/crashers/shutdown && go build -o "$OLDPWD/shutdown" main.go)
@@ -23,6 +24,13 @@ sleep 2
 kill -ABRT $!
 wait $! || true
 mv core core.shutdown
+for m in 2 3 self; do
+	./lockcycle $m &
+	sleep 3
+	kill -ABRT $!
+	wait $! || true
+	mv core core.lock-$m
+done
 
 corectx analyse core.uaf uaf
 corectx analyse core.deadlock deadlock | tee card.deadlock
@@ -31,3 +39,11 @@ corectx analyse core.idle idle | tee card.idle
 if grep -q deadlock card.idle; then echo "e2e: the idle server card names a deadlock" >&2; exit 1; fi
 corectx analyse core.shutdown shutdown | tee card.shutdown
 if grep -q deadlock card.shutdown; then echo "e2e: the shutdown server card names a deadlock" >&2; exit 1; fi
+lock() { # mode, then the line that its card must have
+	corectx analyse core.lock-$1 lockcycle | tee card.lock-$1
+	grep -qF "$2" card.lock-$1 || { echo "e2e: the lockcycle $1 card has no line: $2" >&2; exit 1; }
+}
+lock 2 "LOCKS    cycle: thread 2 → thread 3 → thread 2"
+lock 3 "LOCKS    cycle: thread 2 → thread 3 → thread 4 → thread 2"
+grep -qF "thread 5 waits for thread 2" card.lock-3 || { echo "e2e: the lockcycle 3 card has no waiter" >&2; exit 1; }
+lock self "LOCKS    thread 2 waits for a mutex that it holds"
