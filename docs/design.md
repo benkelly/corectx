@@ -1586,8 +1586,14 @@ The node agent gets none of them. No key gets `s3:GetIncompleteUpload`,
 
 `deploy/live-bucket-policy.json` is this table as a bucket policy, with the placeholders
 `${BUCKET}`, `${JOB_KEY}`, `${MCP_KEY}`, and `${CONTROLLER_KEY}`. On the demo store, a
-principal is the access key ID. On AWS S3, it is the ARN of an IAM user or role.
-`make e2e-kind` checks it on the demo store (Versity Gateway 1.11.0). There:
+principal is the access key ID, and each user must have the role `user`. With the role
+`admin`, the job user reads, lists, and writes the crash bucket. On AWS S3, a principal
+is the ARN of an IAM user or role, and that user or role must have no identity policy
+that gives more S3 rights. A bucket policy only adds rights.
+
+`make e2e-kind` checks the policy on the demo store, pinned to Versity Gateway v1.11.0.
+`make lint` refuses a `latest` tag there. Each live key must also fail to read or list
+the crash bucket, and to use a file outside `live/`. There:
 
 - an `s3:prefix` condition is refused on `s3:ListBucketMultipartUploads`, so that right
   has its own statement, with no condition,
