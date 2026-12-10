@@ -19,7 +19,7 @@ var (
 	goWrapper  = regexp.MustCompile(`\.gowrap\d+$`)
 )
 
-// parseGDB reads the output of "thread apply all bt".
+// parseGDB reads the output of crashCommands, or of "thread apply all bt".
 func parseGDB(out string) []Thread {
 	var threads []Thread
 	current := ""
@@ -27,7 +27,11 @@ func parseGDB(out string) []Thread {
 		if m := gdbCurrent.FindStringSubmatch(line); m != nil {
 			current = m[1]
 		} else if m := gdbThread.FindStringSubmatch(line); m != nil {
-			threads = append(threads, Thread{ID: m[1]})
+			t := Thread{ID: m[1]}
+			if lwp := gdbLWP.FindStringSubmatch(line); lwp != nil {
+				t.LWP, _ = strconv.Atoi(lwp[1])
+			}
+			threads = append(threads, t)
 		} else if m := gdbFrame.FindStringSubmatch(line); m != nil && len(threads) > 0 {
 			n, _ := strconv.Atoi(m[1])
 			f := Frame{Index: n, Func: m[3]}
@@ -49,6 +53,7 @@ func parseGDB(out string) []Thread {
 	for i := range threads {
 		threads[i].Crashing = threads[i].ID == current
 	}
+	readLocks(out, threads)
 	return threads
 }
 

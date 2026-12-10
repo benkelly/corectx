@@ -27,6 +27,9 @@ type Thread struct {
 	State    string // Go wait reason, such as "chan receive"
 	Crashing bool
 	Frames   []Frame // innermost first
+
+	LWP       int `json:",omitempty"` // the kernel thread ID, for C
+	LockOwner int `json:",omitempty"` // the LWP that owns the mutex this thread waits for, or -1 if not read
 }
 
 type Crash struct {
@@ -50,11 +53,11 @@ func Run(core, binary, sysroot string) (*Crash, error) {
 		return nil, err
 	}
 	c := &Crash{Runtime: "c", Process: comm, Signal: signalName(sig)}
-	cmd, parse := "thread apply all bt", parseGDB
+	cmds, parse := crashCommands(), parseGDB
 	if isGo(binary) {
-		c.Runtime, cmd, parse = "go", "goroutines -t 50", parseDLV
+		c.Runtime, cmds, parse = "go", []string{"goroutines -t 50"}, parseDLV
 	}
-	out, err := debug(context.Background(), c.Runtime == "go", core, binary, sysroot, cmd)
+	out, err := debug(context.Background(), c.Runtime == "go", core, binary, sysroot, cmds...)
 	if err != nil {
 		return nil, err
 	}
