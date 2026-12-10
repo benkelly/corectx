@@ -1792,8 +1792,11 @@ How D2 works:
 
 - gdb prints one line for each thread: its system call number, and, only for futex, the
   third int at the address in the register (`__owner`). gdb reads no other memory.
-- A thread with a `pthread_mutex_lock` frame gets that owner. Other futex waits, such as
-  `pthread_join`, are not lock waits, so their value is not used.
+- A thread gets that owner only if glibc's own lock function (`pthread_mutex_lock`,
+  `___pthread_mutex_lock`, and the like) is one of frames 0 to 4. Without the libc
+  symbols it is frame 1, and with them frame 3. Other futex waits, such as
+  `pthread_join`, a condition, or a semaphore, are not lock waits, also inside a function
+  whose name contains `pthread_mutex_lock`.
 - The owner is read only if the process loaded `libc.so.6` (glibc). Otherwise the card
   says `owner not read`.
 - The card adds a LOCKS line: each cycle, starting at its lowest thread, then each other
@@ -1821,6 +1824,7 @@ LOCKS    cycle: thread 2 → thread 3 → thread 4 → thread 2
 | 6 | Only a futex wait on amd64 or arm64 gives an owner, and gdb reads memory only for it | `TestLockOwnerAMD64`, `TestLockCommands` |
 | 7 | An owner LWP that is not in the core is named as such | `TestLockOwnerNotInCore` |
 | 8 | A thread that waits into a cycle does not change how the cycle is named | `TestLockWaiterIntoCycle` |
+| 9 | Only glibc's lock function in frames 0 to 4 makes a lock wait | `TestLockFrameNearTop`, `TestLockWithLibcSymbols` |
 
 ### B1: one size budget
 
