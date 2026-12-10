@@ -244,6 +244,11 @@ func (c *Crash) Card() string {
 	if waits, _, ok := c.deadlocked(); ok {
 		writeWaits(&b, waits)
 	}
+	label := "LOCKS"
+	for _, l := range c.locks() {
+		fmt.Fprintf(&b, "%-8s %s\n", label, l)
+		label = ""
+	}
 	c.writeGroups(&b, groups)
 	b.WriteString("```\n")
 	return b.String()
