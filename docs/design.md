@@ -1470,6 +1470,23 @@ L4 decided these points:
 - The Job deadline is `seconds + 60`, and the copy of up to 2 GiB runs before perf. For a
   large target and 60 s, it can be tight. Check it with criterion 7 on a real node.
 
+Criterion 7 is partly met. CI run 48481909012 on main (commit 989afde) ran the profile
+on a GitHub runner, an Azure VM, not a production node. The kernel and the perf version
+differ there:
+
+- Runner image `ubuntu-26.04` 20261129.15.1. Its release notes (tag
+  `ubuntu26/20261129.15` of `actions/runner-images`) give the kernel `7.0.0-1020-azure`.
+  The CI log does not show the kernel.
+- The image installs `linux-perf` 6.12.121-1 from Debian trixie. The jobs `e2e` and
+  `e2e-live` of the same run show this version.
+- `make e2e-kind` printed `ok` for `profile_cpu over MCP, approved by bob, names hot_inner,
+  and profile.folded is in S3`, and `198 samples in hot_inner` for the perf probe.
+- `make e2e-live` passed `TestLiveProfileC`, `TestLiveProfileGo`,
+  `TestLiveProfileNoFramePointers`, and `TestLiveProfileNoPause`.
+
+A real node is still open: a managed Kubernetes node kernel, a target larger than the
+test programs, and a 60 s profile against the Job deadline.
+
 ### Demo
 
 `make demo-live` starts opted-in pods in the kind cluster: a busy C program with frame
@@ -1902,7 +1919,7 @@ rest".
    - **L2 (done, 0.10.0):** live stack snapshot.
    - **L3:** core snapshot. It needs the redaction of M4.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is not
-     checked yet.
+     checked yet. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 
 ## Findings from M2
 
