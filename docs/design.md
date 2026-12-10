@@ -1522,11 +1522,16 @@ size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job sta
 - The core goes to the `emptyDir` on disk, not in memory (`medium: Memory`). A memory
   `emptyDir` counts against the memory limit of the Job, 1 GiB, so a 2 GiB core cannot
   fit.
-- The scratch size of `core` is `live.maxCoreSize` plus the copy limit of the mapped
-  files (1 GiB), plus a margin. With the defaults, 2 GiB and 1 GiB already fill 3 GiB.
-- Before the dump, the Job reads the free space of the `/tmp` file system with
-  `statfs`, and refuses when it is less than twice the memory size (see the start of
-  this section). The card names both numbers.
+- The scratch size of `core`, the `emptyDir` size limit and the ephemeral storage limit,
+  is `live.maxCoreSize` plus the copy limit of the mapped files (1 GiB), plus 512 MiB.
+  With the defaults, that is 3.5 GiB, not the 3 GiB of the other kinds. So the largest
+  core always fits in the scratch folder.
+- The size limit and the free space of the node disk are two separate checks. The
+  kubelet evicts the pod when `/tmp` passes its size limit, and `statfs` of `/tmp` shows
+  the free space of the node disk under it. Before the dump, the Job refuses when the
+  memory size is over `live.maxCoreSize`, or when the free space is less than twice the
+  memory size (see the start of this section). Both must pass, so the stricter one wins.
+  The card names the numbers.
 - The Job deletes the core file after the upload, and also after a failed upload.
 - A Job that the deadline or a person kills cannot delete the file. So a `core` Job gets
   a short `ttlSecondsAfterFinished`, recommended 60 s, and the controller deletes a
@@ -1545,8 +1550,13 @@ them, and a delete of `live/<id>/` does not remove them.
   older than `live.keepCores`, when it deletes old live results.
 - The lifecycle backstop of decision 2 also has an `AbortIncompleteMultipartUpload`
   rule, where the store has one. `docs/configuration.md` gives both rules.
-- The read key of the MCP server does not get `s3:GetIncompleteUpload`, so it cannot
-  read the parts of an unfinished upload.
+- AWS S3 has a call that reads a part of an unfinished upload: `GetPart`, for uploads
+  that start after 29 November 2026. It needs `s3:GetObject` and also
+  `s3:GetIncompleteUpload` (see the `GetPart` page of the S3 API reference). The read
+  key of the MCP server has `s3:GetObject`, so it must not get `s3:GetIncompleteUpload`.
+  It also gets neither `s3:ListBucketMultipartUploads` nor `s3:ListMultipartUploadParts`,
+  so it cannot find unfinished uploads. Other stores can lack `GetPart`. Criterion 18
+  checks the demo store.
 
 #### The rights of each key
 
@@ -1560,8 +1570,12 @@ complete. A store can need more, so a test against the store proves each key.
 | read | the MCP server | `s3:GetObject` on `live/*`, `s3:ListBucket` with the prefix `live/` (for `list_live`) | the live bucket |
 | delete | the controller | `s3:ListBucket` with the prefix `live/`, `s3:DeleteObject`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload` | the live bucket |
 
-The node agent gets none of them. No key gets `s3:GetIncompleteUpload` or bucket
-settings.
+The node agent gets none of them. No key gets `s3:GetIncompleteUpload`,
+`s3:ListMultipartUploadParts`, or bucket settings.
+
+All Job kinds share the write key. So a Job of one request can overwrite the result of
+another request under `live/<other id>/`. A Job is as strong as root on its node
+already, so this adds little. "Risks" lists it.
 
 #### Measurements
 
@@ -1752,6 +1766,9 @@ owns. These risks remain after the fixes:
 - The capability lists come from Docker's seccomp profile. Kubernetes `RuntimeDefault`
   can differ. L1a checks this in kind before any tool ships.
 - The admission policy needs Kubernetes 1.30 or later, and `openat2` needs Linux 5.6.
+- With L3, all Job kinds share one write key for the live bucket. A bug or an attacker
+  in one Job can overwrite the result of another request, for example a `ping` Job can
+  replace a core. A key for each request needs a key service, so L3 does not add one.
 
 ## Next: redaction, deadlocks, and output size (M4)
 
