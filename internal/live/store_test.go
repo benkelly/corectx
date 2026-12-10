@@ -131,6 +131,13 @@ func TestLiveBucketKeys(t *testing.T) {
 		{"write key: read a core", false, func() error { return readAll(jc, id+"core") }},
 		{"write key: list live/", false, func() error { return list(jc, "live/") }},
 		{"write key: list unfinished uploads", false, func() error { return listUploads(jc) }},
+		{"write key: stop its own unfinished upload", true, func() error {
+			own, err := jcore.NewMultipartUpload(ctx, liveBucket, id+"own", minio.PutObjectOptions{})
+			if err == nil {
+				err = jcore.AbortMultipartUpload(ctx, liveBucket, id+"own", own)
+			}
+			return err
+		}},
 		// Criterion 20: the read key cannot read or find an unfinished upload.
 		{"read key: read a core", true, func() error { return readAll(mc, id+"core") }},
 		{"read key: list live/", true, func() error { return list(mc, "live/") }},
