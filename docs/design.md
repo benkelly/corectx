@@ -1276,8 +1276,13 @@ L2-3b decided these points, from `make e2e-live`:
   of `gcore`.
 - The Job turns `SIGTERM` into a canceled context. Kubernetes sends `SIGTERM` first, when
   the pod is deleted and at `activeDeadlineSeconds`. The Job then kills the debugger group
-  and resumes the target, before `SIGKILL`. In `make e2e-live`, `SIGTERM` at the first stop
-  of the attach left every target running, ten times for each debugger.
+  and resumes the target, before `SIGKILL`.
+- A `SIGSTOP` that dlv leaves can arrive after the debugger ended, and after a first look
+  at the target (issue #64). With one look, `SIGTERM` at the first stop left a dlv target
+  in `T` 2 times in 120 runs of `TestLiveSnapshotJobStopped` (ten rounds each). So the
+  Job watches the target for one second after the debugger, and sends `SIGCONT` each
+  time it goes to `T`. With that, 120 of 120 runs passed, and in 97 rounds the Job
+  resumed a target.
 - With `SIGKILL` after the attach, `Pdeathsig` kills the debugger, and the kernel resumes
   the target. The test fails without `Pdeathsig`: the debugger stays attached, and the
   target stays in `t`.
