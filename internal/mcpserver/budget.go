@@ -22,18 +22,24 @@ func budget(s string, max int, hint string) string {
 	note := func(cut int) string {
 		return fmt.Sprintf("… %d of %d characters not shown (result limit %d).%s", cut, total, max, hint)
 	}
+	const fence = "```\n"
 	room := max - utf8.RuneCountInString(note(total))
-	n, end := 0, 0
+	n, end, open := 0, 0, false
 	for {
 		i := strings.IndexByte(s[end:], '\n')
 		if i < 0 {
 			break
 		}
-		r := utf8.RuneCountInString(s[end : end+i+1])
-		if n+r > room {
+		line := s[end : end+i+1]
+		r, o := utf8.RuneCountInString(line), open != strings.HasPrefix(line, "```")
+		if need := n + r; need > room || o && need+len(fence) > room {
 			break
 		}
-		n, end = n+r, end+i+1
+		n, end, open = n+r, end+i+1, o
+	}
+	if open {
+		// The note must not render inside the code block. The cut count excludes this added line.
+		return s[:end] + fence + note(total-n)
 	}
 	return s[:end] + note(total-n)
 }

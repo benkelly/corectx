@@ -123,6 +123,9 @@ func TestResultBudgetNote(t *testing.T) {
 		if !strings.HasSuffix(body, "\n") {
 			t.Errorf("%s: the note does not start a line:\n%s", tc.tool, got)
 		}
+		if !strings.HasPrefix(whole, body) {
+			body = strings.TrimSuffix(body, "```\n") // the added closing fence is not a part of the result
+		}
 		cut, _ := strconv.Atoi(got[m[2]:m[3]])
 		total, _ := strconv.Atoi(got[m[4]:m[5]])
 		if limit := got[m[6]:m[7]]; limit != strconv.Itoa(smallBudget) {
@@ -192,6 +195,66 @@ func TestResultBudgetLines(t *testing.T) {
 		}
 		if strings.Count(out, "é") != strings.Count(tc.kept, "é") || strings.Contains(out, "x") {
 			t.Errorf("budget(%.20q…) kept a part of a line:\n%s", tc.in, out)
+		}
+	}
+}
+
+func TestResultBudgetFence(t *testing.T) {
+	fenced := func(in, after int) string {
+		var b strings.Builder
+		b.WriteString("# card\n\n```text\n")
+		for i := range in {
+			fmt.Fprintf(&b, "frame %03d\n", i)
+		}
+		b.WriteString("```\n")
+		for i := range after {
+			fmt.Fprintf(&b, "note %03d\n", i)
+		}
+		return b.String()
+	}
+	for _, tc := range []struct {
+		name  string
+		in    string
+		fence bool
+	}{
+		{"cut in the block", fenced(100, 0), true},
+		{"cut after the block", fenced(2, 100), false},
+	} {
+		out := budget(tc.in, smallBudget, "")
+		m := cutNote.FindStringSubmatchIndex(out)
+		if m == nil {
+			t.Fatalf("%s: no cut note:\n%s", tc.name, out)
+		}
+		body := out[:m[0]]
+		shown := body
+		if tc.fence {
+			if !strings.HasSuffix(body, "\n```\n") {
+				t.Errorf("%s: no closing fence before the note:\n%s", tc.name, out)
+			}
+			shown = strings.TrimSuffix(body, "```\n")
+		}
+		if !strings.HasPrefix(tc.in, shown) {
+			t.Errorf("%s: an added or a changed line:\n%s", tc.name, out)
+		}
+		cut, _ := strconv.Atoi(out[m[2]:m[3]])
+		if cut != utf8.RuneCountInString(tc.in)-utf8.RuneCountInString(shown) {
+			t.Errorf("%s: %d cut, but %d of %d are shown", tc.name, cut, utf8.RuneCountInString(shown), utf8.RuneCountInString(tc.in))
+		}
+	}
+	// Each budget that cuts keeps whole lines, closes the block, and fits the fence line in max.
+	in := fenced(100, 100)
+	for max := 60; max < utf8.RuneCountInString(in); max++ {
+		out := budget(in, max, "")
+		m := cutNote.FindStringIndex(out)
+		if n := utf8.RuneCountInString(out); n > max || m == nil {
+			t.Fatalf("max %d: %d characters:\n%s", max, n, out)
+		}
+		body := out[:m[0]]
+		if strings.Count(body, "```")%2 != 0 {
+			t.Fatalf("max %d: an open fence:\n%s", max, out)
+		}
+		if !strings.HasPrefix(in, body) && !strings.HasPrefix(in, strings.TrimSuffix(body, "```\n")) {
+			t.Fatalf("max %d: not a prefix of the input:\n%s", max, out)
 		}
 	}
 }
