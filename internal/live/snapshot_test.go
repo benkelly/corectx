@@ -379,12 +379,16 @@ func TestSettleLateStop(t *testing.T) {
 		{"runs, then the late SIGSTOP", "S", "T", "the Job resumed it", 1},
 		{"traced, then the late SIGSTOP", "t", "T", "the Job resumed it", 1},
 		{"runs on", "S", "S", "", 0},
+		{"two late SIGSTOPs", "S", "T", "the Job resumed it", 2},
 	} {
 		p := newFakeProc(t)
 		p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
 		before, _ := ReadProc(p.fs(), 7)
 		setState(p, tt.first)
 		time.AfterFunc(50*time.Millisecond, func() { setState(p, tt.later) })
+		if tt.resumes == 2 {
+			time.AfterFunc(120*time.Millisecond, func() { setState(p, "T") }) // the SIGSTOP of a second thread
+		}
 		resumes := 0
 		began := time.Now()
 		note := settle(p.fs(), 7, before, func(int) error { resumes++; setState(p, "S"); return nil })
