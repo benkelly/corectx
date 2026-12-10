@@ -391,7 +391,9 @@ func TestControllerJobSpec(t *testing.T) {
 	}
 	p := pod("web-0", "n1", "u1", true)
 	pt := []corev1.Capability{"DAC_READ_SEARCH", "SYS_PTRACE"}
-	stop := append(slices.Clone(pt), "KILL") // to resume a target that a dead debugger left stopped
+	// KILL resumes a target that a dead debugger left stopped. DAC_OVERRIDE opens
+	// /proc/<pid>/mem of a target with another user ID.
+	stop := append(slices.Clone(pt), "KILL", "DAC_OVERRIDE")
 	for _, tt := range []struct {
 		name string
 		spec Spec

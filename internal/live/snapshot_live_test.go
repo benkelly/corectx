@@ -392,3 +392,56 @@ func TestLiveProfileNoPause(t *testing.T) {
 	}
 	runsOn(t, pid)
 }
+
+// TestLiveSnapshotOtherUser: a C target that runs as uid 1000, and a Job with only the
+// capabilities of a stacks Job. The stack must reach main.
+func TestLiveSnapshotOtherUser(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0o755)
+	bin := filepath.Join(dir, "target")
+	if out, err := exec.Command("gcc", "-g", "-O0", "-o", bin, "/src/testdata/crashers/spin/spin.c").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := exec.Command("setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", bin)
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.Process.Kill(); run.Wait() })
+	time.Sleep(300 * time.Millisecond)
+
+	caps := []string{"-all"}
+	for _, c := range capabilities(Spec{Kind: "stacks"}) {
+		caps = append(caps, "+"+strings.ToLower(string(c)))
+	}
+	set := strings.Join(caps, ",")
+	helper := exec.Command("setpriv", "--bounding-set="+set, "--inh-caps=-all", os.Args[0], "-test.run=^TestLiveSnapshotCapsHelper$")
+	helper.Env = append(os.Environ(), fmt.Sprintf("CORECTX_TEST_PID=%d", run.Process.Pid))
+	out, err := helper.CombinedOutput()
+	if err != nil {
+		t.Fatalf("helper with %s: %v\n%s", set, err, out)
+	}
+	for _, want := range []string{`"Func":"hot_inner"`, `"Func":"hot_loop"`, `"Func":"main"`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("with the capabilities %s, crash.json has no %s:\n%s", set, want, out)
+		}
+	}
+	runsOn(t, run.Process.Pid)
+}
+
+// TestLiveSnapshotCapsHelper is the Job of TestLiveSnapshotOtherUser. It prints crash.json.
+func TestLiveSnapshotCapsHelper(t *testing.T) {
+	pid, _ := strconv.Atoi(os.Getenv("CORECTX_TEST_PID"))
+	if pid == 0 {
+		t.Skip("helper of TestLiveSnapshotOtherUser")
+	}
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := SnapshotOptions{MaxPause: 5 * time.Second, Run: RunDebugger(5 * time.Second), Copy: CopyFiles, Dir: t.TempDir()}
+	files, _, err := SnapshotPID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println(string(files["crash.json"]))
+}
