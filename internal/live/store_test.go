@@ -9,11 +9,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -203,4 +205,52 @@ func TestLiveBucketKeys(t *testing.T) {
 		}
 		t.Logf("ok  %s: allowed %t", tc.what, tc.allow)
 	}
+}
+
+// TestS3LivePrune: the controller deletes an old result and stops an old unfinished
+// upload with the delete key (L3 criteria 13 and 16). It runs after TestLiveBucketKeys,
+// which applies the policy. The store sets the start time of an upload, so the clock of
+// the controller runs two days ahead, and the recent result has an ID from that future.
+func TestS3LivePrune(t *testing.T) {
+	if os.Getenv("CORECTX_TEST_S3") == "" {
+		t.Skip("set CORECTX_TEST_S3 and the keys; make e2e-kind does")
+	}
+	key := func(name string) storeKey {
+		return storeKey{os.Getenv("CORECTX_TEST_" + name + "_KEY"), os.Getenv("CORECTX_TEST_" + name + "_SECRET")}
+	}
+	ctx := context.Background()
+	rc, jc := key("ROOT").client(t), key("JOB").client(t)
+	clock := time.Now().Add(48 * time.Hour)
+	uid := "-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+	old, recent := "1700000000"+uid, fmt.Sprintf("%d%s", clock.Add(-time.Hour).Unix(), uid)
+	for _, id := range []string{old, recent} {
+		if err := put(jc, "live/"+id+"/card.md", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upload, err := minio.Core{Client: jc}.NewMultipartUpload(ctx, liveBucket, "live/"+old+"/core", minio.PutObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Controller{KeepCores: 24 * time.Hour, Live: S3Live{Client: key("CONTROLLER").client(t), Bucket: liveBucket},
+		Now: func() time.Time { return clock }}
+	if err := c.PruneLive(ctx); err != nil {
+		t.Fatalf("PruneLive with the delete key: %v", err)
+	}
+	if _, err := rc.StatObject(ctx, liveBucket, "live/"+old+"/card.md", minio.StatObjectOptions{}); err == nil {
+		t.Error("the old result is still there")
+	}
+	if _, err := rc.StatObject(ctx, liveBucket, "live/"+recent+"/card.md", minio.StatObjectOptions{}); err != nil {
+		t.Errorf("the recent result is gone: %v", err)
+	}
+	ups, err := minio.Core{Client: rc}.ListMultipartUploads(ctx, liveBucket, "live/", "", "", "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range ups.Uploads {
+		if u.UploadID == upload {
+			t.Error("the old unfinished upload is still there")
+		}
+	}
+	t.Logf("ok  delete key: an old result deleted, a recent one kept, an old upload stopped")
 }

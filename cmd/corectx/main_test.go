@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/benkelly/corectx/internal/live"
 )
 
 var (
@@ -326,5 +328,24 @@ func TestLiveBucketNeedsKeys(t *testing.T) {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || !strings.Contains(stderr.String(), "CORECTX_LIVE_S3_ACCESS_KEY") {
 		t.Errorf("a live bucket with no read key: %v, stderr %q; want an exit that names CORECTX_LIVE_S3_ACCESS_KEY", err, stderr.String())
+	}
+}
+
+// TestLivePruner: with a live bucket, the controller deletes old results with the delete
+// key, and needs it. Without a live bucket, it deletes nothing.
+func TestLivePruner(t *testing.T) {
+	t.Setenv("S3_ENDPOINT", "s3.example:9000")
+	if p, err := livePruner(); p != nil || err != nil {
+		t.Errorf("without a live bucket: %v, %v; want nothing", p, err)
+	}
+	t.Setenv("CORECTX_LIVE_BUCKET", "corectx-live")
+	if _, err := livePruner(); err == nil || !strings.Contains(err.Error(), "CORECTX_LIVE_S3_DELETE_ACCESS_KEY") {
+		t.Errorf("a live bucket with no delete key: %v; want an error that names CORECTX_LIVE_S3_DELETE_ACCESS_KEY", err)
+	}
+	t.Setenv("CORECTX_LIVE_S3_DELETE_ACCESS_KEY", "corectx-controller")
+	t.Setenv("CORECTX_LIVE_S3_DELETE_SECRET_KEY", "s")
+	p, err := livePruner()
+	if s, ok := p.(live.S3Live); err != nil || !ok || s.Bucket != "corectx-live" {
+		t.Errorf("a live bucket with a delete key: %#v, %v; want an S3Live on corectx-live", p, err)
 	}
 }

@@ -194,19 +194,22 @@ keys() {
 		CORECTX_TEST_JOB_KEY=corectx-job CORECTX_TEST_JOB_SECRET=corectx-job-secret \
 		CORECTX_TEST_MCP_KEY=corectx-mcp CORECTX_TEST_MCP_SECRET=corectx-mcp-secret \
 		CORECTX_TEST_CONTROLLER_KEY=corectx-controller CORECTX_TEST_CONTROLLER_SECRET=corectx-controller-secret \
-		go test -tags store -count=1 -v -run '^TestLiveBucketKeys$' ./internal/live >"$tmp/keys" 2>&1 || {
+		go test -tags store -count=1 -v -run '^(TestLiveBucketKeys|TestS3LivePrune)$' ./internal/live >"$tmp/keys" 2>&1 || {
 		grep -E 'want|Error|error|FAIL|panic' "$tmp/keys"
 		return 1
 	}
 	echo "$(grep -c 'store_test.go:[0-9]*: ok ' "$tmp/keys") rights checked"
 }
-expect allow "the keys of the live bucket have only their rights, on the demo store" keys
+expect allow "the keys of the live bucket have only their rights, and the delete key prunes, on the demo store" keys
 # The Secret of the live bucket keys. The Jobs get the write key, the MCP server the read key.
 k -n corectx create secret generic corectx-live-keys \
 	--from-literal=write-access-key=corectx-job --from-literal=write-secret-key=corectx-job-secret \
 	--from-literal=read-access-key=corectx-mcp --from-literal=read-secret-key=corectx-mcp-secret \
 	--from-literal=delete-access-key=corectx-controller --from-literal=delete-secret-key=corectx-controller-secret \
 	--dry-run=client -o yaml | k apply -f - >/dev/null
+# A result from 2023, which the controller must delete at its first prune.
+old=live/1700000001-0c09f38d-c8b7-4181-a171-d6c586e4bae8
+k -n corectx exec deploy/s3 -- sh -c "mkdir -p /data/corectx-live/$old && echo old >/data/corectx-live/$old/card.md"
 helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 --set live.enabled=true \
 	--set live.bucket=corectx-live --set live.s3.existingSecret=corectx-live-keys \
 	--set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
@@ -244,6 +247,14 @@ spec:
 EOF
 k -n demo wait --for condition=ready pod/spin pod/serve pod/hardened pod/spinuser --timeout=120s >/dev/null
 k -n corectx rollout status deploy/corectx-controller --timeout=120s >/dev/null
+pruned() {
+	for _ in $(seq 30); do
+		k -n corectx exec deploy/s3 -- test -e "/data/corectx-live/$old/card.md" || return 0
+		sleep 2
+	done
+	return 1
+}
+expect allow "the controller deletes a result older than live.keepCores, with the delete key" pruned
 
 # phase <name>: wait up to 90 s for a final phase, then print the phase and the message.
 phase() {
