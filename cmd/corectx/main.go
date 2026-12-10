@@ -19,6 +19,8 @@ import (
 	"github.com/benkelly/corectx/internal/capture"
 	"github.com/benkelly/corectx/internal/live"
 	"github.com/benkelly/corectx/internal/mcpserver"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -287,6 +289,17 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 		log.Fatal(err)
 	}
 	store := mcpserver.S3Store{Client: client, Bucket: bucket}
+	if b := os.Getenv("CORECTX_LIVE_BUCKET"); b != "" {
+		key, secret := os.Getenv("CORECTX_LIVE_S3_ACCESS_KEY"), os.Getenv("CORECTX_LIVE_S3_SECRET_KEY")
+		if key == "" || secret == "" {
+			log.Fatal("CORECTX_LIVE_BUCKET is set, so CORECTX_LIVE_S3_ACCESS_KEY and CORECTX_LIVE_S3_SECRET_KEY must be set: the read key of the live bucket")
+		}
+		store.LiveBucket = b
+		if store.Live, err = minio.New(os.Getenv("S3_ENDPOINT"), &minio.Options{
+			Creds: credentials.NewStaticV4(key, secret, ""), Secure: os.Getenv("S3_SECURE") == "true"}); err != nil {
+			log.Fatal(err)
+		}
+	}
 	red, err := mcpserver.NewRedactor(os.Getenv("CORECTX_REDACT_NAMES"), os.Getenv("CORECTX_REDACT_PATTERNS"))
 	if err != nil {
 		log.Fatal(err)

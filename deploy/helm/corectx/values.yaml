@@ -67,6 +67,14 @@ live:
   maxOpenRequests: 20
   # Namespaces where the MCP server can create requests. Empty means every namespace.
   namespaces: []
+  # A separate bucket for live results, with its own keys (L3 decision 1). Set both, or
+  # neither. The Secret needs write-access-key and write-secret-key for the Jobs, and
+  # read-access-key and read-secret-key for the MCP server. Apply
+  # deploy/live-bucket-policy.json to the bucket. Empty: live results go to live/ in
+  # s3.bucket, with the keys of s3.existingSecret.
+  bucket: ""
+  s3:
+    existingSecret: ""
   controller:
     resources: {}
 
