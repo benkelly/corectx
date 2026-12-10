@@ -83,15 +83,16 @@ func TestUploadFileStreams(t *testing.T) {
 	runtime.GC()
 	var base runtime.MemStats
 	runtime.ReadMemStats(&base)
-	var peak uint64
-	done := make(chan struct{})
+	stop, peaks := make(chan struct{}), make(chan uint64)
 	go func() {
 		var m runtime.MemStats
+		var peak uint64
 		for {
 			runtime.ReadMemStats(&m)
 			peak = max(peak, m.HeapInuse)
 			select {
-			case <-done:
+			case <-stop:
+				peaks <- peak
 				return
 			case <-time.After(2 * time.Millisecond):
 			}
@@ -99,7 +100,8 @@ func TestUploadFileStreams(t *testing.T) {
 	}()
 	id := "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
 	err = UploadFile(t.Context(), c, "corectx", id, "core", path)
-	close(done)
+	close(stop)
+	peak := <-peaks
 	if err != nil {
 		t.Fatal(err)
 	}
