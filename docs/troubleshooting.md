@@ -47,6 +47,13 @@ No folder appears in `<nodeDir>/spool` after a crash.
 - Use gdb 16 or later. gdb 13 cannot place a PIE binary whose original path is missing.
 - Stripped binaries give function names only for exported symbols.
 
+## `owner not read` on a C card
+
+The LOCKS line reads the owner of a mutex only from glibc, on amd64 or arm64, for a
+thread in the futex system call. A musl or statically linked program, or a thread that
+is not in the system call yet, gives `owner not read`. The lock wait line still shows
+the stack.
+
 ## `WHERE unknown` on a Go card
 
 A Go crash from `SIGABRT` that a person sent, for example to a server with no traffic,

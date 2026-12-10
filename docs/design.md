@@ -1765,8 +1765,8 @@ application code waits: 52 in `chan receive`, one in `sync.Mutex.Lock`, and one 
 ### D2: C lock cycles
 
 The card already ranks lock waits (`pthread_mutex_lock`). D2 adds the owner. For each
-thread in a lock wait, the analysis reads the mutex argument of the frame, and gdb prints
-its owner field. If thread A waits for a mutex that thread B holds, and B waits for one
+thread in a lock wait, gdb finds the mutex and prints its owner field (see "How D2
+works" below). If thread A waits for a mutex that thread B holds, and B waits for one
 that A holds, the card names the cycle.
 
 The owner field must be read with the layout of the target's libc, not the image's. The
@@ -1776,11 +1776,40 @@ arm64, so D2 reads `__owner` as a raw 32-bit number at its offset, and does not 
 debug symbols of the target's libc. A target with musl has another layout, so D2 reads
 the owner only when the target's libc is glibc.
 
-Two things need a check before this stage, so they are criteria and not facts yet:
+Two things needed a check before this stage. The results:
 
-- that the raw read of `__owner` gives the thread ID of the owner, from a core, on amd64
-  and arm64,
-- that the mutex argument is readable in the lock frame on amd64 and arm64.
+- The raw read of `__owner` gives the LWP of the owner, from a core, on amd64 and
+  arm64. Checked with glibc 2.41 on arm64 here, and on amd64 on a GitHub runner. A core
+  from amd64 emulation on an arm64 Mac is the core of the emulator, so it proves nothing.
+- The mutex argument is readable in the lock frame only with the debug symbols of the
+  target's glibc. A target in Kubernetes seldom has them. So D2 reads the address of the
+  mutex from frame 0 instead. A thread that waits for a mutex is in the futex system
+  call, and its first argument register holds the address of the lock word, at offset 0
+  of `pthread_mutex_t`. That is `$rdi` on amd64 (system call 202 in `$orig_rax`), and
+  `$x0` on arm64 (system call 98 in `$x8`). Checked on both, without the libc symbols.
+
+How D2 works:
+
+- gdb prints one line for each thread: its system call number, and, only for futex, the
+  third int at the address in the register (`__owner`). gdb reads no other memory.
+- A thread with a `pthread_mutex_lock` frame gets that owner. Other futex waits, such as
+  `pthread_join`, are not lock waits, so their value is not used.
+- The owner is read only if the process loaded `libc.so.6` (glibc). Otherwise the card
+  says `owner not read`.
+- The card adds a LOCKS line: each cycle, starting at its lowest thread, then each other
+  waiter with its owner, or with `LWP <n>, not in the core`, or `owner not read`.
+  Waiters with the same owner share one line.
+
+```text
+LOCKS    cycle: thread 2 → thread 3 → thread 4 → thread 2
+         thread 5 waits for thread 2
+```
+
+- gdb numbers the threads in a different order in each run, so the e2e checks match any
+  thread number.
+- Limits: D2 reads mutexes only, not `pthread_rwlock_t`. A statically linked glibc
+  program has no `libc.so.6`, so its owner is not read. `snapshot_stacks` does not read
+  owners yet.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
@@ -1789,6 +1818,9 @@ Two things need a check before this stage, so they are criteria and not facts ye
 | 3 | If the owner is not readable, for example in a musl target, the card says so, and keeps the lock wait as today | `TestLockOwnerUnknown` |
 | 4 | A cycle of three threads is named, with all three | `TestLockCycleThree` |
 | 5 | A thread that waits for a mutex that it owns itself is named | `TestLockSelf` |
+| 6 | Only a futex wait on amd64 or arm64 gives an owner, and gdb reads memory only for it | `TestLockOwnerAMD64`, `TestLockCommands` |
+| 7 | An owner LWP that is not in the core is named as such | `TestLockOwnerNotInCore` |
+| 8 | A thread that waits into a cycle does not change how the cycle is named | `TestLockWaiterIntoCycle` |
 
 ### B1: one size budget
 
@@ -1856,7 +1888,7 @@ rest".
    - **R1 (done, 0.12.0):** redaction that the operator can configure.
    - **R2 (done, 0.12.0):** strict mode for live cores, and a record of each read of values.
    - **D1 (done):** Go deadlocks.
-   - **D2:** C lock cycles.
+   - **D2 (done):** C lock cycles.
    - **B1 (done):** one size budget for each tool result.
 6. **M5 (in progress):** live inspection of a running service. Each stage is built test
    first.
