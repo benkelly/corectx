@@ -79,6 +79,24 @@ variable "live_enabled" {
   default     = false
 }
 
+variable "live_bucket" {
+  description = "A separate bucket for live results, with its own keys. Set it with live_s3_existing_secret, or leave both empty."
+  type        = string
+  default     = ""
+}
+
+variable "live_s3_existing_secret" {
+  description = "Secret with the write, read, and delete keys of live_bucket."
+  type        = string
+  default     = ""
+}
+
+variable "live_keep_cores" {
+  description = "With live_bucket, the controller deletes a live result this long after its request."
+  type        = string
+  default     = "24h"
+}
+
 variable "redaction_names" {
   description = "More secret names for the values that get_frame and get_locals return."
   type        = list(string)

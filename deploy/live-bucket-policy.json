@@ -2,6 +2,13 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "AllKeysGetTheRegion",
+      "Effect": "Allow",
+      "Principal": {"AWS": ["${JOB_KEY}", "${MCP_KEY}", "${CONTROLLER_KEY}"]},
+      "Action": ["s3:GetBucketLocation"],
+      "Resource": ["arn:aws:s3:::${BUCKET}"]
+    },
+    {
       "Sid": "JobsWriteLiveResults",
       "Effect": "Allow",
       "Principal": {"AWS": ["${JOB_KEY}"]},

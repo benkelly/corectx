@@ -51,8 +51,11 @@ func (c *Controller) PruneLive(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// pruneEvery is the time between two prunes: half of keepCores, at most one hour.
-func pruneEvery(keepCores time.Duration) time.Duration { return min(keepCores/2, time.Hour) }
+// pruneEvery is the time between two prunes: half of keepCores, from one minute to one
+// hour.
+func pruneEvery(keepCores time.Duration) time.Duration {
+	return max(min(keepCores/2, time.Hour), time.Minute)
+}
 
 func (c *Controller) pruneLoop(ctx context.Context) {
 	for {
