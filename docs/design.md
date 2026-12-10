@@ -1480,7 +1480,7 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    | --- | --- | --- |
    | a. `DAC_READ_SEARCH`, `SYS_PTRACE`, `KILL` (today's plan) | no change | the core of a target with another user ID holds none of its memory. gdb prints "Memory read failed" and writes zeros |
    | b. a and `DAC_OVERRIDE` | one more capability for `core` | full cores. gdb took 1.7 to 2.2 s for 1 GiB |
-   | c. gdb runs with the user and group ID of the target | the Job reads the IDs in `/proc/<pid>/status` and starts gdb with them | full cores with no capability for a target with uid 1000. gdb with no capability cannot attach to a root target with Docker's default capabilities, so gdb also needs `SYS_PTRACE`, and the Job needs `SETUID`, `SETGID`, and ambient capabilities. More code |
+   | c. gdb runs with the user and group ID of the target | the Job reads the IDs in `/proc/<pid>/status` and starts gdb with them | full cores with no capability for a target with uid 1000. gdb with no capability cannot attach to a root target with Docker's default capabilities, so gdb also needs `SYS_PTRACE`, and the Job needs `SETUID`, `SETGID`, and ambient capabilities. More code. It trades one capability for three, so it loses to b |
    | d. `dlv dump` for Go targets | dlv attaches and writes the core itself | a full core of a Go target with the capabilities of a. C targets still need b or c |
    | e. Only targets that run as root | refuse a target whose user ID is not 0 | full cores. Every target that runs as another user fails |
 
@@ -1490,7 +1490,8 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    past their modes. The Job keeps `readOnlyRootFilesystem`.
 
    For the estimate in "Pause limits", the recommendation is a dump rate of 128 MiB each
-   second. The slowest full dump took 7.9 s for 1 GiB, about 130 MiB each second. With
+   second, in a new chart value `live.dumpRate`, so that an operator can correct it
+   without a new release. The slowest full dump took 7.9 s for 1 GiB, about 130 MiB each second. With
    the default liveness budget of 21 s, half is 10.5 s, so the controller allows about
    1.3 GiB. With `failureThreshold: 1`, it allows about 64 MiB.
 
@@ -1508,6 +1509,59 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
 
    Recommendation: a, for the same reason as 4b. The kind check of `gcore` must also
    test the memory in the core, not only its size.
+
+   Decided: a, as its own PR for a 0.13.1 release, before L3 (issue #56).
+
+#### The core file on the node
+
+gdb writes the core to a file, and the Job uploads the file after the dump. Today a Job
+that copies files has a scratch folder `/tmp`: an `emptyDir` on the node disk, with a
+size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job stays for
+3600 s (`ttlSecondsAfterFinished`), and its pod and `emptyDir` stay with it.
+
+- The core goes to the `emptyDir` on disk, not in memory (`medium: Memory`). A memory
+  `emptyDir` counts against the memory limit of the Job, 1 GiB, so a 2 GiB core cannot
+  fit.
+- The scratch size of `core` is `live.maxCoreSize` plus the copy limit of the mapped
+  files (1 GiB), plus a margin. With the defaults, 2 GiB and 1 GiB already fill 3 GiB.
+- Before the dump, the Job reads the free space of the `/tmp` file system with
+  `statfs`, and refuses when it is less than twice the memory size (see the start of
+  this section). The card names both numbers.
+- The Job deletes the core file after the upload, and also after a failed upload.
+- A Job that the deadline or a person kills cannot delete the file. So a `core` Job gets
+  a short `ttlSecondsAfterFinished`, recommended 60 s, and the controller deletes a
+  failed `core` Job at once. Until then, the core holds the secrets of the target on the
+  node disk, as a crash core does in the node folder before its upload.
+
+#### Unfinished uploads
+
+Criterion 9 streams the core to S3, so the Job uses a multipart upload (an upload in
+parts, which S3 joins at the end). An upload has no expiry. Until a client completes or
+stops it, its parts stay in the bucket. If the Job is killed during the upload, the
+parts stay. They hold memory of the target, a normal list of objects does not show
+them, and a delete of `live/<id>/` does not remove them.
+
+- The controller lists the unfinished uploads under `live/`, and stops each one that is
+  older than `live.keepCores`, when it deletes old live results.
+- The lifecycle backstop of decision 2 also has an `AbortIncompleteMultipartUpload`
+  rule, where the store has one. `docs/configuration.md` gives both rules.
+- The read key of the MCP server does not get `s3:GetIncompleteUpload`, so it cannot
+  read the parts of an unfinished upload.
+
+#### The rights of each key
+
+These are the S3 actions of decision 1, with the names of AWS S3 policies. The AWS docs
+say that `s3:PutObject` alone allows a multipart upload: create, upload a part, and
+complete. A store can need more, so a test against the store proves each key.
+
+| Key | Holder | Actions | On |
+| --- | --- | --- | --- |
+| write | each `core`, `stacks`, `stats`, `profile`, and `ping` Job | `s3:PutObject`, `s3:AbortMultipartUpload` (to stop its own upload after an error) | `live/*` |
+| read | the MCP server | `s3:GetObject` on `live/*`, `s3:ListBucket` with the prefix `live/` (for `list_live`) | the live bucket |
+| delete | the controller | `s3:ListBucket` with the prefix `live/`, `s3:DeleteObject`, `s3:ListBucketMultipartUploads`, `s3:AbortMultipartUpload` | the live bucket |
+
+The node agent gets none of them. No key gets `s3:GetIncompleteUpload` or bucket
+settings.
 
 #### Measurements
 
@@ -1583,6 +1637,10 @@ The PR of this design has the commands that repeat the measurement.
 | 13 | Depends on decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time | `TestControllerDeletesOldCores`, `TestMCPCacheDropsLiveCores` |
 | 14 | Depends on decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
 | 15 | The dump rate holds on a real node, for 1 GiB | manual |
+| 16 | Depends on decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores` | `TestControllerAbortsUploads` |
+| 17 | The Job deletes the core file after the upload, also after a failed one, and refuses before the dump when `/tmp` has less free space than twice the memory size | `TestSnapshotCoreFile` |
+| 18 | Depends on decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/` | `make e2e-kind` |
+| 19 | Depends on decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
