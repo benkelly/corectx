@@ -222,13 +222,23 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxJobsPerNode:    envInt("CORECTX_LIVE_MAX_JOBS_PER_NODE", 2),
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
 		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
-		S3: live.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), Bucket: envOr("S3_BUCKET", "corectx"),
-			Secure: envOr("S3_SECURE", "false"), Secret: os.Getenv("CORECTX_LIVE_S3_SECRET")},
+		S3:                liveS3Config(),
 	}
 	log.Printf("live controller: Jobs in namespace %s with image %s", c.Namespace, c.Image)
 	if err := c.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
+}
+
+// liveS3Config is where the Jobs write their results. With CORECTX_LIVE_BUCKET, they write
+// to that bucket with the write keys of CORECTX_LIVE_S3_SECRET (L3 decision 1).
+func liveS3Config() live.S3Config {
+	c := live.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), Bucket: envOr("S3_BUCKET", "corectx"),
+		Secure: envOr("S3_SECURE", "false"), Secret: os.Getenv("CORECTX_LIVE_S3_SECRET")}
+	if b := os.Getenv("CORECTX_LIVE_BUCKET"); b != "" {
+		c.Bucket, c.KeyPrefix = b, "write-"
+	}
+	return c
 }
 
 func envOr(name, def string) string {

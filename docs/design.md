@@ -1450,6 +1450,24 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
 
    Decided: b.
 
+   It ships in three PRs: the Jobs write with the write key, then the MCP server reads
+   with the read key and the chart gets `live.bucket` and `live.s3.existingSecret`, then
+   the controller deletes with the delete key.
+
+   On an upgrade, nothing changes without `live.bucket`. With it, each new result goes to
+   the live bucket. A Job that started before the upgrade still writes to the crash
+   bucket. The old results under `live/` in the crash bucket stay there:
+
+   - `list_live` and `get_live` no longer show them, because the MCP server reads
+     `live/` from the live bucket only,
+   - the controller does not delete them, because its delete key has rights in the
+     live bucket only,
+   - each holder of the crash key, such as the node agent, can still read them.
+
+   So the operator deletes them after the switch, for example with
+   `aws s3 rm s3://<crash bucket>/live/ --recursive`, or lets the lifecycle rule on
+   `live/` remove them.
+
 2. How long live cores stay.
 
    | Option | What it means | Limits |

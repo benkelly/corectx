@@ -200,8 +200,8 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		corev1.EnvVar{Name: "S3_ENDPOINT", Value: c.S3.Endpoint},
 		corev1.EnvVar{Name: "S3_BUCKET", Value: c.S3.Bucket},
 		corev1.EnvVar{Name: "S3_SECURE", Value: c.S3.Secure},
-		corev1.EnvVar{Name: "S3_ACCESS_KEY", ValueFrom: key("access-key")},
-		corev1.EnvVar{Name: "S3_SECRET_KEY", ValueFrom: key("secret-key")})
+		corev1.EnvVar{Name: "S3_ACCESS_KEY", ValueFrom: key(c.S3.KeyPrefix + "access-key")},
+		corev1.EnvVar{Name: "S3_SECRET_KEY", ValueFrom: key(c.S3.KeyPrefix + "secret-key")})
 }
 
 // scratchSize is the size of /tmp for a kind that copies the mapped files: the limits of

@@ -42,21 +42,26 @@ func PingResult(m ResultMeta, processes int) map[string][]byte {
 	return map[string][]byte{"card.md": []byte(card), "meta.json": meta}
 }
 
-// Upload writes the files of a result to live/<id>/ in the bucket, and creates the bucket
-// if it is missing.
+// Upload writes the files of a result to live/<id>/ in the bucket. It creates the bucket
+// only when the store says that it is missing: a write-only key cannot ask.
 func Upload(ctx context.Context, c *minio.Client, bucket, id string, files map[string][]byte) error {
 	if !IDPattern.MatchString(id) {
 		return fmt.Errorf("bad live ID %q", id)
 	}
-	ok, err := c.BucketExists(ctx, bucket)
-	if err == nil && !ok {
-		err = c.MakeBucket(ctx, bucket, minio.MakeBucketOptions{})
-	}
-	if err != nil {
-		return fmt.Errorf("bucket %s: %w", bucket, err)
-	}
+	made := false
 	for name, b := range files {
-		if _, err := c.PutObject(ctx, bucket, "live/"+id+"/"+name, bytes.NewReader(b), int64(len(b)), minio.PutObjectOptions{}); err != nil {
+		put := func() error {
+			_, err := c.PutObject(ctx, bucket, "live/"+id+"/"+name, bytes.NewReader(b), int64(len(b)), minio.PutObjectOptions{})
+			return err
+		}
+		err := put()
+		if !made && minio.ToErrorResponse(err).Code == minio.NoSuchBucket {
+			if err = c.MakeBucket(ctx, bucket, minio.MakeBucketOptions{}); err != nil {
+				return fmt.Errorf("bucket %s: %w", bucket, err)
+			}
+			made, err = true, put()
+		}
+		if err != nil {
 			return err
 		}
 	}

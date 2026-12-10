@@ -24,6 +24,16 @@ type fakeS3 struct {
 	objects map[string]int64 // key: size of a whole object
 	parts   map[string]int64 // key: total size of its parts
 	nparts  map[string]int
+
+	writeOnly bool            // refuse every request that is not a write, as a write-only key gets
+	buckets   map[string]bool // if set, the buckets that exist. A write to another one fails
+	denyPuts  bool            // refuse every write, as a key with no rights gets
+	makes     int             // requests that create a bucket
+}
+
+func s3Error(w http.ResponseWriter, status int, code string) {
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `<Error><Code>%s</Code><Message>%s</Message></Error>`, code, code)
 }
 
 func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +41,22 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	bucket, object, _ := strings.Cut(key, "/")
+	isObject := object != ""
+	if r.Method == http.MethodPut && !isObject {
+		f.makes++
+	}
 	switch {
+	case f.denyPuts:
+		io.Copy(io.Discard, r.Body)
+		s3Error(w, http.StatusForbidden, "AccessDenied")
+	case f.writeOnly && r.Method != http.MethodPut && r.Method != http.MethodPost:
+		s3Error(w, http.StatusForbidden, "AccessDenied")
+	case f.buckets != nil && r.Method == http.MethodPut && !isObject:
+		f.buckets[bucket] = true
+	case f.buckets != nil && !f.buckets[bucket]:
+		io.Copy(io.Discard, r.Body)
+		s3Error(w, http.StatusNotFound, "NoSuchBucket")
 	case r.Method == http.MethodHead:
 	case r.Method == http.MethodPost && q.Has("uploads"):
 		fmt.Fprintf(w, `<InitiateMultipartUploadResult><Bucket>b</Bucket><Key>%s</Key><UploadId>u1</UploadId></InitiateMultipartUploadResult>`, key)
@@ -117,5 +142,42 @@ func TestUploadFileStreams(t *testing.T) {
 	}
 	if err := UploadFile(t.Context(), c, "corectx", "../x", "core", path); err == nil || !strings.Contains(err.Error(), "bad live ID") {
 		t.Errorf("UploadFile with a bad ID: %v, want bad live ID", err)
+	}
+}
+
+func fakeClient(t *testing.T, f *fakeS3) *minio.Client {
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	c, err := minio.New(strings.TrimPrefix(srv.URL, "http://"), &minio.Options{
+		Creds: credentials.NewStaticV4("k", "s", ""), Region: "us-east-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestUploadWriteOnlyKey: the write key of the live bucket can only write, so Upload must
+// not ask whether the bucket exists. With a key that can, a missing bucket is created.
+func TestUploadWriteOnlyKey(t *testing.T) {
+	id := "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+	files := map[string][]byte{"card.md": []byte("PING"), "meta.json": []byte("{}")}
+	f := &fakeS3{objects: map[string]int64{}, writeOnly: true}
+	if err := Upload(t.Context(), fakeClient(t, f), "corectx-live", id, files); err != nil {
+		t.Fatalf("Upload with a write-only key: %v", err)
+	}
+	if len(f.objects) != 2 {
+		t.Errorf("Upload with a write-only key wrote %v, want card.md and meta.json", f.objects)
+	}
+	f = &fakeS3{objects: map[string]int64{}, buckets: map[string]bool{}}
+	if err := Upload(t.Context(), fakeClient(t, f), "corectx", id, files); err != nil {
+		t.Fatalf("Upload to a missing bucket: %v", err)
+	}
+	if !f.buckets["corectx"] || f.objects["corectx/live/"+id+"/card.md"] != 4 {
+		t.Errorf("Upload to a missing bucket: buckets %v, objects %v; want the bucket and card.md", f.buckets, f.objects)
+	}
+	// A denied write is an error, and no reason to create a bucket.
+	f = &fakeS3{objects: map[string]int64{}, denyPuts: true}
+	if err := Upload(t.Context(), fakeClient(t, f), "corectx-live", id, files); err == nil || f.makes != 0 {
+		t.Errorf("Upload with a denied write: error %v, %d requests to create a bucket; want an error and none", err, f.makes)
 	}
 }
