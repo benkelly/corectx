@@ -19,6 +19,8 @@ import (
 	"github.com/benkelly/corectx/internal/capture"
 	"github.com/benkelly/corectx/internal/live"
 	"github.com/benkelly/corectx/internal/mcpserver"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -222,13 +224,23 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxJobsPerNode:    envInt("CORECTX_LIVE_MAX_JOBS_PER_NODE", 2),
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
 		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
-		S3: live.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), Bucket: envOr("S3_BUCKET", "corectx"),
-			Secure: envOr("S3_SECURE", "false"), Secret: os.Getenv("CORECTX_LIVE_S3_SECRET")},
+		S3:                liveS3Config(),
 	}
 	log.Printf("live controller: Jobs in namespace %s with image %s", c.Namespace, c.Image)
 	if err := c.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
+}
+
+// liveS3Config is where the Jobs write their results. With CORECTX_LIVE_BUCKET, they write
+// to that bucket with the write keys of CORECTX_LIVE_S3_SECRET (L3 decision 1).
+func liveS3Config() live.S3Config {
+	c := live.S3Config{Endpoint: os.Getenv("S3_ENDPOINT"), Bucket: envOr("S3_BUCKET", "corectx"),
+		Secure: envOr("S3_SECURE", "false"), Secret: os.Getenv("CORECTX_LIVE_S3_SECRET")}
+	if b := os.Getenv("CORECTX_LIVE_BUCKET"); b != "" {
+		c.Bucket, c.KeyPrefix = b, "write-"
+	}
+	return c
 }
 
 func envOr(name, def string) string {
@@ -277,6 +289,17 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 		log.Fatal(err)
 	}
 	store := mcpserver.S3Store{Client: client, Bucket: bucket}
+	if b := os.Getenv("CORECTX_LIVE_BUCKET"); b != "" {
+		key, secret := os.Getenv("CORECTX_LIVE_S3_ACCESS_KEY"), os.Getenv("CORECTX_LIVE_S3_SECRET_KEY")
+		if key == "" || secret == "" {
+			log.Fatal("CORECTX_LIVE_BUCKET is set, so CORECTX_LIVE_S3_ACCESS_KEY and CORECTX_LIVE_S3_SECRET_KEY must be set: the read key of the live bucket")
+		}
+		store.LiveBucket = b
+		if store.Live, err = minio.New(os.Getenv("S3_ENDPOINT"), &minio.Options{
+			Creds: credentials.NewStaticV4(key, secret, ""), Secure: os.Getenv("S3_SECURE") == "true"}); err != nil {
+			log.Fatal(err)
+		}
+	}
 	red, err := mcpserver.NewRedactor(os.Getenv("CORECTX_REDACT_NAMES"), os.Getenv("CORECTX_REDACT_PATTERNS"))
 	if err != nil {
 		log.Fatal(err)

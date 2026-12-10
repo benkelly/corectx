@@ -11,6 +11,13 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- end }}
 
 {{- /* Environment shared by the agent and the MCP server. */}}
+{{- define "corectx.liveBucket" -}}
+{{- if ne (empty .Values.live.bucket) (empty .Values.live.s3.existingSecret) -}}
+{{- fail "set live.bucket and live.s3.existingSecret together, or neither" -}}
+{{- end -}}
+{{- .Values.live.bucket -}}
+{{- end -}}
+
 {{- define "corectx.env" -}}
 - name: S3_ENDPOINT
   value: {{ required "s3.endpoint is required" .Values.s3.endpoint | quote }}

@@ -18,9 +18,21 @@ type Store interface {
 	LiveIDs(ctx context.Context) ([]string, error)   // the folders in live/
 }
 
+// S3Store reads crashes from Bucket. With Live set, it reads live/ from LiveBucket with
+// that client: the read key of the live bucket (L3 decision 1).
 type S3Store struct {
-	Client *minio.Client
-	Bucket string
+	Client     *minio.Client
+	Bucket     string
+	Live       *minio.Client
+	LiveBucket string
+}
+
+// at returns the client and the bucket for a crash ID or a live/<id> folder.
+func (s S3Store) at(id string) (*minio.Client, string) {
+	if s.Live != nil && strings.HasPrefix(id, "live/") {
+		return s.Live, s.LiveBucket
+	}
+	return s.Client, s.Bucket
 }
 
 func (s S3Store) IDs(ctx context.Context) ([]string, error) {
@@ -37,7 +49,8 @@ func (s S3Store) IDs(ctx context.Context) ([]string, error) {
 }
 
 func (s S3Store) Get(ctx context.Context, id, name string) ([]byte, error) {
-	o, err := s.Client.GetObject(ctx, s.Bucket, id+"/"+name, minio.GetObjectOptions{})
+	c, bucket := s.at(id)
+	o, err := c.GetObject(ctx, bucket, id+"/"+name, minio.GetObjectOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +59,8 @@ func (s S3Store) Get(ctx context.Context, id, name string) ([]byte, error) {
 }
 
 func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
-	for o := range s.Client.ListObjects(ctx, s.Bucket, minio.ListObjectsOptions{Prefix: id + "/", Recursive: true}) {
+	c, bucket := s.at(id)
+	for o := range c.ListObjects(ctx, bucket, minio.ListObjectsOptions{Prefix: id + "/", Recursive: true}) {
 		if o.Err != nil {
 			return o.Err
 		}
@@ -54,7 +68,7 @@ func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 		if !filepath.IsLocal(rel) {
 			return fmt.Errorf("object key %q leaves the crash folder", o.Key)
 		}
-		if err := s.Client.FGetObject(ctx, s.Bucket, o.Key, filepath.Join(dir, rel), minio.GetObjectOptions{}); err != nil {
+		if err := c.FGetObject(ctx, bucket, o.Key, filepath.Join(dir, rel), minio.GetObjectOptions{}); err != nil {
 			return err
 		}
 	}
@@ -63,7 +77,8 @@ func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 
 func (s S3Store) LiveIDs(ctx context.Context) ([]string, error) {
 	var ids []string
-	for o := range s.Client.ListObjects(ctx, s.Bucket, minio.ListObjectsOptions{Prefix: "live/"}) {
+	c, bucket := s.at("live/")
+	for o := range c.ListObjects(ctx, bucket, minio.ListObjectsOptions{Prefix: "live/"}) {
 		if o.Err != nil {
 			return nil, o.Err
 		}
