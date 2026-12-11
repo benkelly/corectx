@@ -1454,6 +1454,9 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   as the controller. A crash folder stays, and an old live ID is not downloaded again.
   A `keepCores` of 0 drops nothing. The chart passes the same value to the MCP server,
   and a delete error is logged with the ID.
+- Issue #69: the chart and the controller refuse a `live.keepCores` shorter than the
+  longest Job deadline plus the shortest prune gap. The floor is computed from
+  `deadline` and that gap. The chart number is compared with that result.
 - Before the dump, the Job reads the file length and the disk estimate. It refuses
   when VmSize is over `live.maxCoreSize` (default 2 GiB). It also refuses when the
   free space is less than twice the resident size plus swap, or when the pause
