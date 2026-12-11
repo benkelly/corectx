@@ -101,9 +101,12 @@ func TestCheckKeepCores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`keepCoresFloor (\d+)`).FindSubmatch(chart)
+	if strings.Contains(string(chart), "keepCoresFloor") {
+		t.Fatal("the floor is in a comment, not in the $floor line")
+	}
+	m := regexp.MustCompile(`\$floor := (\d+)`).FindSubmatch(chart)
 	if m == nil {
-		t.Fatal("the chart has no keepCoresFloor")
+		t.Fatal("the chart has no $floor line")
 	}
 	secs, _ := strconv.ParseInt(string(m[1]), 10, 64)
 	if time.Duration(secs)*time.Second != floor {
