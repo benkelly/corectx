@@ -58,7 +58,7 @@ func pruneEvery(keepCores time.Duration) time.Duration {
 }
 
 // CheckKeepCores refuses a live.keepCores below the core Job deadline plus the one-minute
-// lower bound of pruneEvery. A shorter value can stop an upload that is still in progress.
+// lower bound of pruneEvery. A shorter value stops an upload while the Job runs.
 func CheckKeepCores(keep time.Duration) error {
 	floor := time.Duration(deadline(Spec{Kind: "core"}))*time.Second + time.Minute
 	if keep < floor {

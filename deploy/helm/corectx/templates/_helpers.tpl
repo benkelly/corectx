@@ -18,7 +18,7 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- if and .Values.live.allowCore (not .Values.live.bucket) -}}
 {{- fail "live.allowCore needs live.bucket, so that the controller deletes each core after live.keepCores" -}}
 {{- end -}}
-{{- /* NOTE: 300s is deadline() for kind core in internal/live/job.go. The added minute is the pruneEvery lower bound. Change this sum when that function changes. */ -}}
+{{- /* NOTE: 300s is deadline() for kind core in internal/live/job.go. The added minute is the pruneEvery lower bound. If that function changes, change this sum. */ -}}
 {{- $floor := add 300 60 -}}
 {{- $base := mustToDate "2006-01-02T15:04:05Z" "2000-01-01T00:00:00Z" -}}
 {{- $secs := sub (unixEpoch (dateModify (toString .Values.live.keepCores) $base)) (unixEpoch $base) -}}
