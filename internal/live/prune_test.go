@@ -3,7 +3,12 @@ package live
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,6 +74,57 @@ func TestPruneLive(t *testing.T) {
 	c.Live = f
 	if err := c.PruneLive(t.Context()); err == nil || len(f.aborted) != 1 {
 		t.Errorf("a failed list: error %v, aborted %v; want the error, and the uploads still stopped", err, f.aborted)
+	}
+}
+
+// TestCheckKeepCores: live.keepCores below the longest Job deadline plus the shortest
+// prune gap is refused. The chart and the lint lines use that same computed limit.
+func TestCheckKeepCores(t *testing.T) {
+	floor := minKeepCores()
+	if err := CheckKeepCores(floor); err != nil {
+		t.Errorf("%s: %v, want accept", floor, err)
+	}
+	for _, d := range []time.Duration{time.Minute, floor - time.Second} {
+		err := CheckKeepCores(d)
+		if err == nil || !strings.Contains(err.Error(), "live.keepCores") || !strings.Contains(err.Error(), floor.String()) {
+			t.Errorf("%s: %v; want an error that names live.keepCores and %s", d, err, floor)
+		}
+	}
+	f := &fakeLive{results: []string{"1796644740-0c09f38d-c8b7-4181-a171-d6c586e4bae8"}}
+	c := &Controller{KeepCores: floor - time.Second, Live: f, Now: func() time.Time { return time.Unix(1796731140, 0) }}
+	if err := c.PruneLive(t.Context()); err == nil || len(f.deleted) != 0 || !strings.Contains(err.Error(), "live.keepCores") {
+		t.Errorf("prune: deleted %v, err %v; want no delete, and live.keepCores", f.deleted, err)
+	}
+
+	root := filepath.Join("..", "..")
+	chart, err := os.ReadFile(filepath.Join(root, "deploy/helm/corectx/templates/_helpers.tpl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`keepCoresFloor (\d+)`).FindSubmatch(chart)
+	if m == nil {
+		t.Fatal("the chart has no keepCoresFloor")
+	}
+	secs, _ := strconv.ParseInt(string(m[1]), 10, 64)
+	if time.Duration(secs)*time.Second != floor {
+		t.Errorf("chart floor %ds, computed %s", secs, floor)
+	}
+	lint, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, at := floor-time.Second, floor
+	var sawBelow, sawAt bool
+	for _, s := range regexp.MustCompile(`live\.keepCores=([0-9hms]+)`).FindAllStringSubmatch(string(lint), -1) {
+		d, err := time.ParseDuration(s[1])
+		if err != nil {
+			continue
+		}
+		sawBelow = sawBelow || d == below
+		sawAt = sawAt || d == at
+	}
+	if !sawBelow || !sawAt {
+		t.Errorf("lint lines: below %s %v, at %s %v", below, sawBelow, at, sawAt)
 	}
 }
 
