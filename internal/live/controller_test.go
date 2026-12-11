@@ -904,3 +904,12 @@ func TestControllerCoreNeedsLiveBucket(t *testing.T) {
 		t.Errorf("with a live bucket: %s: %s", r.Status.Phase, r.Status.Message)
 	}
 }
+
+// TestControllerUnavailableKindBeforeApproval: a kind that this version cannot run is
+// refused before the approval step, so nobody approves a request that cannot run.
+func TestControllerUnavailableKindBeforeApproval(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
+	e.c.Live = &fakeLive{}
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "kind core is not available in this version")
+}

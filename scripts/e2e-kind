@@ -378,12 +378,13 @@ profile_mcp() {
 expect allow "profile_cpu over MCP, approved by bob, names hot_inner, and profile.folded is in S3" profile_mcp
 full_waits() { mcp_call process_stats '{"namespace":"demo","pod":"spin","seconds":1,"full":true}' | grep -q "waits for approval"; }
 expect allow "process_stats with full waits for approval" full_waits
-# The stdio server lists snapshot_core with CORECTX_LIVE_ALLOW_CORE and a live bucket.
-core_waits() {
-	mcp_call snapshot_core '{"namespace":"demo","pod":"spin","reason":"e2e"}' | grep -q "waits for approval" &&
+# The stdio server lists snapshot_core with CORECTX_LIVE_ALLOW_CORE and a live bucket. This
+# version cannot dump a core yet, so the controller refuses the request before the approval.
+core_refused() {
+	mcp_call snapshot_core '{"namespace":"demo","pod":"spin","reason":"e2e"}' | grep -q "kind core is not available in this version" &&
 		kubectl --context "kind-$CLUSTER" -n demo get inspectrequests -o jsonpath='{.items[*].spec.kind}' | grep -qw core
 }
-expect allow "snapshot_core over MCP, with a live bucket, creates a core request that waits for approval" core_waits
+expect allow "snapshot_core over MCP, with a live bucket, creates a core request that is refused before the approval" core_refused
 # shellcheck disable=SC2016
 live_ok() { mcp_call list_live '{}' | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}  [^\\]*ping[^\\]*' | head -2; }
 expect allow "list_live lists the ping results" live_ok
