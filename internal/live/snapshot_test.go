@@ -425,8 +425,8 @@ func setState(p *fakeProc, state string) {
 	os.Rename(stat+".new", stat)
 }
 
-// TestSettlePIDChangedNote checks the note when the start time of the PID changed.
-// The note says the Job sent no signal, unless it already sent SIGCONT to the old process.
+// TestSettlePIDChangedNote checks the note when the PID start time changes.
+// The note says the Job sent no signal, unless the Job sent SIGCONT to the old process.
 func TestSettlePIDChangedNote(t *testing.T) {
 	none := "The process 7 ended, and the PID may name another process now, so the Job sent no signal"
 	sent := "The process 7 ended after the Job sent SIGCONT to the old process, and the Job sent no further signal because the PID may name another process now"
@@ -445,13 +445,13 @@ func TestSettlePIDChangedNote(t *testing.T) {
 		p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
 		before, _ := ReadProc(p.fs(), 7)
 		if tt.early {
-			p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) // the start time already changed
+			p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) // the start time changed
 		} else {
 			setState(p, "T")
 		}
 		old := settleFor
 		if tt.last {
-			settleFor = -time.Millisecond // the watch is already over, so the look after the loop runs
+			settleFor = -time.Millisecond // the watch ended, so the look after the loop runs
 		}
 		resumes := 0
 		note := settle(p.fs(), 7, before, func(int) error {
