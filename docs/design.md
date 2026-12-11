@@ -1409,6 +1409,8 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   live.keepCores`. The MCP server lists `snapshot_core` only with `live.allowCore` and
   `CORECTX_LIVE_BUCKET`. The chart fails when `live.allowCore` is set and `live.bucket`
   is not.
+- The controller checks both rules, the live bucket and the kinds that the version can
+  run, before the approval step. So nobody approves a request that cannot run.
 - Before the dump, the Job reads the memory size. It refuses when the size is over
   `live.maxCoreSize` (default 2 GiB), when the node folder has less free space than
   twice the size, or when the pause estimate is over the liveness rule above.
