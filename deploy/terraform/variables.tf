@@ -110,7 +110,7 @@ variable "live_max_core_size" {
 }
 
 variable "live_dump_rate" {
-  description = "Bytes each second for the core pause estimate."
+  description = "Bytes each second for the core pause estimate. The estimate uses the resident size plus swap."
   type        = string
   default     = "128Mi"
 }

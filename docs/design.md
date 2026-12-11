@@ -1437,12 +1437,18 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   after the upload, also after a failed upload, and after a failed dump. The Job
   command still comes in the last stage. That command must pass `live.maxCoreSize`
   into the size test.
-- Stage C estimates the pause before the dump. The estimate is the target VmSize divided
-  by `live.dumpRate` (default 128 MiB each second). The Job refuses when the estimate is
-  more than half the liveness budget. The error names both numbers. The controller has
-  no hostPID, so it cannot read the target size. It does not apply `live.maxPause` to
-  core. It passes the rate and the budget to the Job. The last stage must pass both
-  into the estimate.
+- Stage C estimates the pause before the dump. The estimate is the resident size plus
+  swap, divided by `live.dumpRate` (default 128 MiB each second). The dump time tracks
+  that size, not VmSize. The Job refuses when the estimate is more than half the
+  liveness budget. The error names both numbers.
+- With no liveness probe, the estimate refuses nothing. The Job still kills gdb at
+  twice the estimate, and never later than 300 seconds. 300 seconds is the core Job
+  deadline. `CoreDumpLimit` returns that limit. The last stage must pass it to
+  `RunDebugger`.
+- The controller has no hostPID, so it cannot read the target size. It does not apply
+  `live.maxPause` to core. It passes the rate and the budget to the Job. A failed
+  container choice is not a budget of 0. The controller refuses that Job. The last
+  stage must pass the rate, the budget, and the kill limit into the dump.
 - Before the dump, the Job reads the file length and the disk estimate. It refuses
   when VmSize is over `live.maxCoreSize` (default 2 GiB). It also refuses when the
   free space is less than twice the resident size plus swap, or when the pause
@@ -1569,8 +1575,8 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    For the estimate in "Pause limits", the recommendation is a dump rate of 128 MiB each
    second, in a new chart value `live.dumpRate`, so that an operator can correct it
    without a new release. The slowest full dump took 7.9 s for 1 GiB, about 130 MiB each second. With
-   the default liveness budget of 21 s, half is 10.5 s, so the controller allows about
-   1.3 GiB. With `failureThreshold: 1`, it allows about 64 MiB.
+   the default liveness budget of 21 s, half is 10.5 s, so the Job allows about
+   1.3 GiB of resident size plus swap. With `failureThreshold: 1`, it allows about 64 MiB.
 
 5. The same limit in `snapshot_stacks` (L2), a finding of this measurement. With the
    capabilities of `stacks`, gdb on a C target with uid 1000 showed `hot_inner` and
@@ -1737,10 +1743,10 @@ The PR of this design has the commands that repeat the measurement.
 | 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID | `TestSnapshotCore` |
 | 2 | The target runs after the dump. Done in stage A: a core of 64 MiB, and its stack reaches `main` | `TestLiveSnapshotCoreTargetSurvives` in `make e2e-live` |
 | 3 | Too much memory, or too little free disk, fails before the dump and names both numbers. Done in stage B: the file length is VmSize, and the free-space check uses the resident size plus swap | `TestSnapshotCoreLimits` |
-| 4 | A pause estimate over the liveness rule fails before the dump. Done in stage C: 80 MiB at 128 MiB each second is over a 1 s budget, and gdb does not start | `TestSnapshotCoreProbeBudget` |
+| 4 | A pause estimate over the liveness rule fails before the dump. Done in stage C: the estimate uses the resident size plus swap. 80 MiB at 128 MiB each second is over a 1 s budget, and gdb does not start | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
 | 6 | The card shows the dump time. Done in stage A, with the size | `TestSnapshotCorePause` |
-| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live` |
+| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms. The core limit is twice the estimate, and never later than 300 seconds | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live`, `TestCoreDumpLimit` |
 | 8 | If the Job pod is killed during the dump, the target runs on. Done in stage A | `TestLiveSnapshotCoreJobKilled` in `make e2e-live` |
 | 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Until the `core` PR, a `core` request with a live bucket gets "kind core is not available in this version" | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadFile` sends parts of 16 MiB. For 512 MiB, the heap grows by about 4 MiB | `TestUploadFileStreams` |
