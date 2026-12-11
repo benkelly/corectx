@@ -228,3 +228,18 @@ func TestPruneLiveCacheDeleteError(t *testing.T) {
 		t.Errorf("failed delete removed the folder: %v", err)
 	}
 }
+
+// TestPruneLiveCacheMissingDir: a cache folder that does not exist yet is normal.
+// The drop must not log it.
+func TestPruneLiveCacheMissingDir(t *testing.T) {
+	var log bytes.Buffer
+	h := &handlers{
+		cache: filepath.Join(t.TempDir(), "missing"), keepCores: time.Hour,
+		now:    time.Now,
+		events: slog.New(slog.NewTextHandler(&log, nil)),
+	}
+	h.dropOldLiveCores()
+	if log.Len() != 0 {
+		t.Errorf("log %q; a missing cache folder is not an error", log.String())
+	}
+}
