@@ -146,6 +146,11 @@ spec:
             # The controller deletes old live results with the delete key.
             - name: CORECTX_LIVE_KEEP_CORES
               value: {{ $.Values.live.keepCores | quote }}
+            {{- if $.Values.live.allowCore }}
+            # The controller refuses every core request without it.
+            - name: CORECTX_LIVE_ALLOW_CORE
+              value: "true"
+            {{- end }}
             - name: CORECTX_LIVE_S3_DELETE_ACCESS_KEY
               valueFrom:
                 secretKeyRef: {name: {{ $.Values.live.s3.existingSecret | quote }}, key: delete-access-key}

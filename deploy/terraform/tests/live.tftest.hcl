@@ -12,6 +12,7 @@ run "live_bucket" {
     live_bucket             = "corectx-live"
     live_s3_existing_secret = "corectx-live-keys"
     live_keep_cores         = "12h"
+    live_allow_core         = true
   }
   assert {
     condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "corectx-live"
@@ -25,12 +26,16 @@ run "live_bucket" {
     condition     = yamldecode(helm_release.corectx.values[0]).live.keepCores == "12h"
     error_message = "live_keep_cores does not reach live.keepCores"
   }
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).live.allowCore == true
+    error_message = "live_allow_core does not reach live.allowCore"
+  }
 }
 
 run "defaults" {
   command = plan
   assert {
-    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "" && yamldecode(helm_release.corectx.values[0]).live.keepCores == "24h"
-    error_message = "the defaults differ from the chart: live.bucket empty, live.keepCores 24h"
+    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "" && yamldecode(helm_release.corectx.values[0]).live.keepCores == "24h" && yamldecode(helm_release.corectx.values[0]).live.allowCore == false
+    error_message = "the defaults differ from the chart: live.bucket empty, live.keepCores 24h, live.allowCore false"
   }
 }

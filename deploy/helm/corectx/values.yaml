@@ -79,8 +79,10 @@ live:
   # with delete-access-key and delete-secret-key of live.s3.existingSecret, and stops an
   # unfinished upload of the same age.
   keepCores: 24h
-  # List the snapshot_core tool, which writes a core of a running process. It needs
-  # live.bucket, so that the controller deletes each core after live.keepCores.
+  # Allow cores of running processes: the MCP server lists snapshot_core, and the
+  # controller accepts a core request. False refuses every core request, also one made
+  # with kubectl. It needs live.bucket, so that the controller deletes each core after
+  # live.keepCores.
   allowCore: false
   controller:
     resources: {}

@@ -227,6 +227,7 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
 		S3:                liveS3Config(),
 		KeepCores:         envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour),
+		AllowCore:         os.Getenv("CORECTX_LIVE_ALLOW_CORE") == "true",
 	}
 	pruner, err := livePruner()
 	if err != nil {

@@ -36,6 +36,7 @@ resource "helm_release" "corectx" {
         bucket    = var.live_bucket
         s3        = { existingSecret = var.live_s3_existing_secret }
         keepCores = var.live_keep_cores
+        allowCore = var.live_allow_core
       }
       redaction = { names = var.redaction_names, patterns = var.redaction_patterns, strict = var.redaction_strict }
     }),
