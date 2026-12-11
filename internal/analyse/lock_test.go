@@ -161,3 +161,45 @@ Thread 1 (Thread 0xffffb0a71020 (LWP 12)):
 func TestLockWithLibcSymbols(t *testing.T) {
 	wantLines(t, lockCard(t, "2-dbg", nil), []string{"LOCKS    cycle: thread 2 → thread 3 → thread 2"}, nil)
 }
+
+// Only a lock function of glibc or of the Go sync package, by its whole name, makes the
+// role "lock wait". For C, the lock function must be in frames 0 to 4.
+func TestLockWaitRole(t *testing.T) {
+	stack := func(funcs ...string) Thread {
+		th := Thread{ID: "1"}
+		for i, f := range funcs {
+			th.Frames = append(th.Frames, Frame{Index: i, Func: f})
+		}
+		return th
+	}
+	goLock := []string{"runtime.gopark", "runtime.goparkunlock", "runtime.semacquire1",
+		"internal/sync.runtime_SemacquireMutex", "internal/sync.(*Mutex).lockSlow"}
+	for _, tt := range []struct {
+		runtime string
+		th      Thread
+		want    bool
+	}{
+		// The two stacks of issue #41.
+		{"c", stack("futex_wait", "__new_sem_wait_slow64", "sem_pthread_mutex_lock_helper", "start_thread"), false},
+		{"c", stack("futex_wait", "___pthread_cond_wait", "my_pthread_mutex_lock_then_wait", "start_thread"), false},
+		{"c", stack("??", "pthread_mutex_lock", "take"), true},
+		{"c", stack("futex_wait", "__GI___lll_lock_wait", "lll_mutex_lock_optimized", "___pthread_mutex_lock", "take"), true},
+		{"c", stack("??", "??", "??", "??", "pthread_mutex_lock", "take"), true},
+		{"c", stack("??", "??", "??", "??", "??", "pthread_mutex_lock", "take"), false},
+		{"c", stack("__futex_abstimed_wait_common64", "__futex_abstimed_wait_common", "__GI___futex_abstimed_wait64",
+			"__pthread_rwlock_rdlock_full64", "___pthread_rwlock_rdlock", "rd"), true},
+		{"c", stack("??", "pthread_rwlock_wrlock", "wr"), true},
+		{"c", stack("??", "pthread_rwlock_timedrdlock64", "rd"), true},
+		{"c", stack("??", "sem_wait", "my_rwlock_helper"), false},
+		{"go", stack(append(goLock, "internal/sync.(*Mutex).Lock", "sync.(*Mutex).Lock", "main.waitLock", "runtime.goexit")...), true},
+		{"go", stack("runtime.gopark", "runtime.semacquire1", "sync.runtime_SemacquireRWMutexR", "sync.(*RWMutex).RLock", "main.read"), true},
+		{"go", stack("runtime.gopark", "runtime.semacquire1", "sync.runtime_SemacquireRWMutex", "sync.(*RWMutex).Lock", "main.write"), true},
+		{"go", stack("runtime.gopark", "runtime.chanrecv1", "main.(*chanMutex).Lock", "main.main"), false},
+		{"go", stack("runtime.gopark", "runtime.chanrecv1", "main.(*chanMutex).RLock", "main.main"), false},
+	} {
+		c := &Crash{Runtime: tt.runtime}
+		if _, role := c.rank(tt.th); (role == "lock wait") != tt.want {
+			t.Errorf("%v: role %q, want lock wait %v", tt.th.Frames, role, tt.want)
+		}
+	}
+}

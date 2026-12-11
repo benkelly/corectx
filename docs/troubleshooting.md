@@ -57,11 +57,13 @@ the stack.
 ## `WHERE unknown` on a Go card
 
 A Go crash from `SIGABRT` that a person sent, for example to a server with no traffic,
-has no crashing goroutine. The goroutine lines still show each stack.
+has no crashing goroutine. WAITS counts the wait states of the goroutines with
+application code, and the goroutine lines still show each stack. WAITS makes no deadlock
+claim.
 
 A Go deadlock also has no crashing goroutine, because the runtime aborts on its own
 thread. If each goroutine with application code blocks, and no other goroutine can wake,
-WHERE says `possible deadlock` instead, and WAITS counts the wait states.
+WHERE says `possible deadlock` instead.
 
 WHERE stays unknown if any goroutine can wake, also one with no application code. For
 example, a listener in `IO wait`, a goroutine in `sleep` or a system call, or a goroutine
