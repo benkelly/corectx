@@ -39,6 +39,10 @@ func TestRedactStrict(t *testing.T) {
 		{`c = (*main.Conn)(0x634db2ddada0)`, `c = (*main.Conn)(0x634db2ddada0)`},
 		{`user = 0xaaaab4c40920 "bob"`, `user = 0xaaaab4c40920 <string, 3 bytes>`},
 		{`name = "bob"`, `name = <string, 3 bytes>`},
+		{`s = "abc"...`, `s = <string, more than 3 bytes>`},
+		{`s = "abc"...+100 more`, `s = <string, 103 bytes>`},
+		{`password = "hunter2"...`, `password = <string, more than 7 bytes>`},
+		{`password = "hunter2"...+3 more`, `password = <string, 10 bytes>`},
 		{`c = {user = 0x1 "bob", port = 5432}`, `c = {user = 0x1 <string, 3 bytes>, port = 5432}`},
 		{`ret = <optimized out>`, `ret = <optimized out>`},
 		{`No locals.`, `No locals.`},
@@ -70,6 +74,9 @@ func TestRedactStrictUnknown(t *testing.T) {
 		`hunter2`,
 		`weird: "hunter2"`,
 		`v = 0x1 (( "hunter2"`,
+		`s = "hunter2"...+100`,
+		`s = "hunter2" ...`,
+		`s = "hunter2"... junk`,
 	} {
 		if out := strictOut(t, in); strings.Contains(out, "hunter2") || !strings.Contains(out, "<value not shown>") {
 			t.Errorf("Strict(%s) = %s; want <value not shown>", in, out)

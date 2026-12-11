@@ -24,7 +24,9 @@ var (
 	sliceStrict = regexp.MustCompile(`(?s)^\[\]([^\s,]*) len: (\d+), cap: \d+, (?:\[.*\]|nil)$`)
 	mapStrict   = regexp.MustCompile(`(?s)^map\[[^\s]*\]\S* \[(.*)\]$`)
 	repeats     = regexp.MustCompile(`^ <repeats (\d+) times>`)
-	sliceSize   = regexp.MustCompile(`^\[\][^\s,]* <array, \d+ items>$`)
+	// gdb cuts a string as "...", dlv as "...+N more". An empty count is the gdb form.
+	cutMore   = regexp.MustCompile(`^\.\.\.(?:\+(\d+) more)?$`)
+	sliceSize = regexp.MustCompile(`^\[\][^\s,]* <array, \d+ items>$`)
 	// Lines with no value that gdb and dlv print.
 	noValue = map[string]bool{"No arguments.": true, "No locals.": true, "No symbol table info available.": true,
 		"(no locals)": true, "(no args)": true}
@@ -105,7 +107,10 @@ func (r *Redactor) strictValue(v string) string {
 		}
 		return v
 	case strings.HasPrefix(v, `"`) || strings.HasPrefix(v, `'`):
-		if n, ok := stringBytes(v); ok {
+		if n, more, ok := stringBytes(v); ok {
+			if more {
+				return fmt.Sprintf("<string, more than %d bytes>", n)
+			}
 			return fmt.Sprintf("<string, %d bytes>", n)
 		}
 	}
@@ -167,16 +172,16 @@ func elements(s string) []string {
 }
 
 // stringBytes counts the bytes of a gdb or dlv string: literals joined by ", ", and
-// "'c' <repeats N times>". It reports false if v is not only that.
-func stringBytes(v string) (int, bool) {
-	n := 0
+// "'c' <repeats N times>". more is true for a gdb cut ("abc"...): n is the visible
+// length. A dlv cut ("abc"...+N more) adds N. It returns false for any other form.
+func stringBytes(v string) (n int, more, ok bool) {
 	for {
 		if v == "" || (v[0] != '"' && v[0] != '\'') {
-			return 0, false
+			return 0, false, false
 		}
 		end := literalEnd(v, 0)
 		if end < 2 || v[end-1] != v[0] {
-			return 0, false
+			return 0, false, false
 		}
 		k := unescapedLen(v[1 : end-1])
 		v = v[end:]
@@ -187,12 +192,24 @@ func stringBytes(v string) (int, bool) {
 		}
 		n += k
 		if v == "" {
-			return n, true
+			return n, false, true
 		}
-		if !strings.HasPrefix(v, ", ") {
-			return 0, false
+		if strings.HasPrefix(v, ", ") {
+			v = v[2:]
+			continue
 		}
-		v = v[2:]
+		m := cutMore.FindStringSubmatch(v)
+		if m == nil {
+			return 0, false, false
+		}
+		if m[1] == "" {
+			return n, true, true
+		}
+		extra, err := strconv.Atoi(m[1])
+		if err != nil {
+			return 0, false, false
+		}
+		return n + extra, false, true
 	}
 }
 

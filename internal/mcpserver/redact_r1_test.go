@@ -115,6 +115,11 @@ func TestRedactMoreForms(t *testing.T) {
 		{`dsn = 0x1 "host=db user=bob password='hunter2'"`, "hunter2", "user=bob password=<redacted>"},
 		{`dsn = "password=\"hunter2 x\" port=5"`, "hunter2", "port=5"},
 		{`pwd = 0x1 "hunter2"`, "hunter2", "pwd = <redacted>"},
+		{`body = 0x1 "{\"user\":\"bob\",\"password\":\"hun\\\"ter2\"}"`, "ter2", `\"user\":\"bob\",\"password\":\"<redacted>\"`},
+		{`body = "{\"token\":12345,\"port\":5432,\"user\":\"bob\"}"`, "12345", `\"port\":5432,\"user\":\"bob\"`},
+		{`body = "{\"token\":true}"`, "true", `\"token\":<redacted>`},
+		{`body = "{\"secret\":false}"`, "false", `\"secret\":<redacted>`},
+		{`body = "{\"api_key\":null}"`, "null", `\"api_key\":<redacted>`},
 	} {
 		out := redact(tt.in)
 		if strings.Contains(out, tt.gone) || !strings.Contains(out, tt.kept) {
