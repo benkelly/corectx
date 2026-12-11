@@ -22,8 +22,12 @@ func TestDeadlockIdleServer(t *testing.T) {
 	if got := c.Where(); got != noCrashing {
 		t.Errorf("Where() = %q, want %q", got, noCrashing)
 	}
-	if card := c.Card(); strings.Contains(card, "deadlock") || strings.Contains(card, "WAITS") {
+	card := c.Card()
+	if strings.Contains(card, "deadlock") {
 		t.Errorf("an idle server is not a deadlock:\n%s", card)
+	}
+	if !strings.Contains(card, "WHERE    "+noCrashing+"\nWAITS    1 IO wait\n         1 select (no cases)\nTHREADS") {
+		t.Errorf("no WAITS line after WHERE:\n%s", card)
 	}
 }
 
@@ -60,6 +64,9 @@ func TestDeadlockNotCrash(t *testing.T) {
 	if got := c.Where(); got != noCrashing {
 		t.Errorf("C: Where() = %q, want %q", got, noCrashing)
 	}
+	if card := c.Card(); strings.Contains(card, "WAITS") {
+		t.Errorf("a C card has no WAITS line:\n%s", card)
+	}
 }
 
 func TestSnapshotWaits(t *testing.T) {
@@ -86,8 +93,12 @@ func TestDeadlockWakerWithoutOwnCode(t *testing.T) {
 	if got := c.Where(); got != noCrashing {
 		t.Errorf("shutdown server: Where() = %q, want %q", got, noCrashing)
 	}
-	if card := c.Card(); strings.Contains(card, "deadlock") || strings.Contains(card, "WAITS") {
+	card := c.Card()
+	if strings.Contains(card, "deadlock") {
 		t.Errorf("a server with a listener goroutine is not a deadlock:\n%s", card)
+	}
+	if !strings.Contains(card, "WHERE    "+noCrashing+"\nWAITS    3 chan receive\nTHREADS") {
+		t.Errorf("no WAITS line after WHERE:\n%s", card)
 	}
 }
 
