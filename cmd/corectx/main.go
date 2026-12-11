@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -436,8 +437,30 @@ func serveMCP() {
 		log.Fatal(err)
 	}
 	http.Handle("/mcp", h)
-	log.Printf("MCP server on %s/mcp", addr)
-	log.Fatal(http.ListenAndServe(addr, nil))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("MCP server on %s/mcp", ln.Addr())
+	if err := serveHTTP(ctx, ln, nil); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// serveHTTP runs h until ctx ends, then shuts the server down. A signal context
+// stops the default signal exit, so ListenAndServe alone would ignore SIGTERM.
+func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler) error {
+	s := &http.Server{Handler: h}
+	go func() {
+		<-ctx.Done()
+		s.Shutdown(context.Background())
+		ln.Close() // Shutdown can run before Serve tracks the listener
+	}()
+	err := s.Serve(ln)
+	if ctx.Err() != nil || errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 // collect has no terminal, so it writes errors to collect.log next to the spool.

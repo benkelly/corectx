@@ -386,8 +386,7 @@ func (h *handlers) liveCoreExpired(id string) bool {
 	return ok && !created.After(h.clock().Add(-h.keepCores))
 }
 
-// dropOldLiveCores deletes cached live cores older than live.keepCores. The age is the
-// creation time in the ID, the same rule as the controller. Crash folders stay.
+// pruneCacheLoop drops old live cores at start and on a timer.
 func (h *handlers) pruneCacheLoop(ctx context.Context) {
 	for {
 		h.dropOldLiveCores()
@@ -420,12 +419,17 @@ func (h *handlers) logEvent() *slog.Logger {
 	return slog.Default()
 }
 
+// dropOldLiveCores deletes cached live cores older than live.keepCores. The age is the
+// creation time in the ID, the same rule as the controller. Crash folders stay.
 func (h *handlers) dropOldLiveCores() {
 	if h.keepCores <= 0 || h.cache == "" {
 		return
 	}
 	es, err := os.ReadDir(h.cache)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return // the folder appears at the first fetch
+		}
 		h.logEvent().Error("live core cache: list", "error", err)
 		return
 	}
