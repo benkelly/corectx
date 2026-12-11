@@ -388,6 +388,28 @@ func TestSettleLateStop(t *testing.T) {
 	}
 }
 
+// TestSettleLastLookNewProcess: the target ends, and a new process gets its PID, after
+// the last look of the loop. A failed resume ends the loop at once, so only the look
+// after the loop sees the new start time (issue #70).
+func TestSettleLastLookNewProcess(t *testing.T) {
+	for _, state := range []string{"T", "S"} {
+		p := newFakeProc(t)
+		p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
+		before, _ := ReadProc(p.fs(), 7)
+		setState(p, "T")
+		resumes := 0
+		note := settle(p.fs(), 7, before, func(int) error {
+			resumes++
+			p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) // another start time
+			setState(p, state)
+			return errors.New("no such process")
+		})
+		if !strings.Contains(note, "may name another process") || resumes != 1 {
+			t.Errorf("new process in state %s: note %q, %d resumes; want %q and 1", state, note, resumes, "may name another process")
+		}
+	}
+}
+
 var stateMu sync.Mutex
 
 // setState changes the state of the fake process 7 in its stat file. The mutex keeps two
