@@ -53,6 +53,7 @@ type Controller struct {
 	Live              LiveStore     // the live bucket, with the delete key, or nil
 	KeepCores         time.Duration // the controller deletes a live result after this time
 	AllowCore         bool          // live.allowCore: false refuses every core request
+	MaxCoreSize       int64         // live.maxCoreSize in bytes. 0 means 2 GiB
 	Events            *slog.Logger
 	Now               func() time.Time
 }

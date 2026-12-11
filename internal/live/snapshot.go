@@ -43,6 +43,10 @@ type SnapshotOptions struct {
 	Dir  string
 	// Resume sends SIGCONT to a target that the debugger left stopped. Nil means kill(2).
 	Resume func(pid int) error
+	// MaxCore is live.maxCoreSize in bytes. 0 means the caller did not ask for the check.
+	MaxCore int64
+	// Free reads the free bytes of a folder. Nil means statfs of the folder.
+	Free func(dir string) (int64, error)
 }
 
 // Snapshot picks the process of a container, and takes the stacks of all its threads.

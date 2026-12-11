@@ -99,6 +99,10 @@ func deadline(s Spec) int64 {
 func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 	no, yes := false, true
 	zero, ttl, dl := int32(0), int32(3600), deadline(r.Spec)
+	disk := scratchSize
+	if r.Spec.Kind == "core" {
+		disk = coreScratch(c.maxCore())
+	}
 	podSec := &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 	if len(capabilities(r.Spec)) == 0 {
 		// As root with no capabilities, a Job could still read /proc/<pid>/environ of each
@@ -142,11 +146,11 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 							ReadOnlyRootFilesystem:   &yes,
 							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: capabilities(r.Spec)},
 						},
-						Resources:                jobResources(r.Spec),
+						Resources:                jobResources(r.Spec, disk),
 						VolumeMounts:             jobMounts(r.Spec),
 						TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 					}},
-					Volumes: jobVolumes(r.Spec),
+					Volumes: jobVolumes(r.Spec, disk),
 				},
 			},
 		},
@@ -186,6 +190,9 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 	if stops(r.Spec.Kind) {
 		env = append(env, corev1.EnvVar{Name: "CORECTX_LIVE_MAX_PAUSE", Value: c.MaxPause.String()})
 	}
+	if r.Spec.Kind == "core" {
+		env = append(env, corev1.EnvVar{Name: "CORECTX_LIVE_MAX_CORE_SIZE", Value: resource.NewQuantity(c.maxCore(), resource.BinarySI).String()})
+	}
 	if scratch(r.Spec.Kind) {
 		env = append(env, corev1.EnvVar{Name: "HOME", Value: "/tmp"}) // dlv and perf write under $HOME
 	}
@@ -204,9 +211,26 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		corev1.EnvVar{Name: "S3_SECRET_KEY", ValueFrom: key(c.S3.KeyPrefix + "secret-key")})
 }
 
-// scratchSize is the size of /tmp for a kind that copies the mapped files: the limits of
-// DefaultLimits, and room for the debugger or perf.data.
+// scratchSize is the size of /tmp for stacks and profile: the limits of DefaultLimits,
+// and room for the debugger or perf.data. A core Job uses coreScratch.
 var scratchSize = resource.MustParse("3Gi")
+
+// coreScratchPad is room past the core and one copied file, for gdb.
+const coreScratchPad = 512 << 20
+
+// maxCore is live.maxCoreSize. 0 means the default of 2 GiB.
+func (c *Controller) maxCore() int64 {
+	if c.MaxCoreSize > 0 {
+		return c.MaxCoreSize
+	}
+	return 2 << 30
+}
+
+// coreScratch is the emptyDir size of a core Job: live.maxCoreSize, the per-file copy
+// limit, and coreScratchPad. With the defaults, that is 3.5 GiB.
+func coreScratch(maxCore int64) resource.Quantity {
+	return *resource.NewQuantity(maxCore+DefaultLimits.File+coreScratchPad, resource.BinarySI)
+}
 
 // scratch is true for the kinds that copy the mapped files into /tmp.
 func scratch(kind string) bool { return stops(kind) || kind == "profile" }
@@ -214,7 +238,7 @@ func scratch(kind string) bool { return stops(kind) || kind == "profile" }
 // jobResources sets small requests and the real limits. With limits only, the requests
 // equal them, and the kubelet of a full node, where a person wants a snapshot most,
 // rejects the Job.
-func jobResources(s Spec) corev1.ResourceRequirements {
+func jobResources(s Spec, disk resource.Quantity) corev1.ResourceRequirements {
 	small := corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")}
 	if !scratch(s.Kind) {
 		return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")}}
@@ -222,7 +246,7 @@ func jobResources(s Spec) corev1.ResourceRequirements {
 	small[corev1.ResourceEphemeralStorage] = resource.MustParse("100Mi")
 	return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{
 		corev1.ResourceMemory:           resource.MustParse("1Gi"),
-		corev1.ResourceEphemeralStorage: scratchSize,
+		corev1.ResourceEphemeralStorage: disk,
 	}}
 }
 
@@ -233,9 +257,9 @@ func jobMounts(s Spec) []corev1.VolumeMount {
 	return []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}}
 }
 
-func jobVolumes(s Spec) []corev1.Volume {
+func jobVolumes(s Spec, disk resource.Quantity) []corev1.Volume {
 	if !scratch(s.Kind) {
 		return nil
 	}
-	return []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &scratchSize}}}}
+	return []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &disk}}}}
 }

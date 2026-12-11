@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/benkelly/corectx/internal/analyse"
+	"golang.org/x/sys/unix"
 )
 
 // Core picks the process of a container, and writes its core to <o.Dir>/core.
@@ -29,6 +30,9 @@ func Core(ctx context.Context, proc fs.FS, containerID, process string, o Snapsh
 // of a stack snapshot. The core goes to <o.Dir>/core, and the mapped files to
 // <o.Dir>/root, as in a crash. The core stays on disk, for an upload in parts.
 func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+	if err := coreLimits(proc, pid, o); err != nil {
+		return nil, "", err
+	}
 	core, root := filepath.Join(o.Dir, "core"), filepath.Join(o.Dir, "root")
 	d, err := debugTarget(ctx, proc, pid, start, o, root, func(exe string) (string, []string, string) {
 		return "gdb", []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none",
@@ -109,6 +113,49 @@ func coreWhole(path, gdbOut string) error {
 		}
 	}
 	return nil
+}
+
+// coreLimits refuses a dump that cannot fit. It reads VmSize, because gcore writes the
+// mappings. The resident size can be smaller than the core file.
+func coreLimits(proc fs.FS, pid int, o SnapshotOptions) error {
+	if o.MaxCore <= 0 {
+		return nil
+	}
+	p, err := ReadProc(proc, pid)
+	if err != nil || p.VmSizeKB <= 0 {
+		return fmt.Errorf("cannot read the memory size of pid %d", pid)
+	}
+	size := p.VmSizeKB << 10
+	if size > o.MaxCore {
+		return fmt.Errorf("memory %d bytes is over live.maxCoreSize of %d bytes", size, o.MaxCore)
+	}
+	freeFn := o.Free
+	if freeFn == nil {
+		freeFn = freeSpace
+	}
+	free, err := freeFn(o.Dir)
+	if err != nil {
+		return fmt.Errorf("cannot read the free space of %s: %w", o.Dir, err)
+	}
+	if free < 2*size {
+		return fmt.Errorf("free space %d bytes is less than %d bytes, twice the memory size of %d bytes", free, 2*size, size)
+	}
+	return nil
+}
+
+// freeSpace returns the free bytes of dir. statfs of the Job folder /tmp shows the free
+// space of the node disk under the emptyDir.
+func freeSpace(dir string) (int64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return int64(st.Bavail) * int64(st.Bsize), nil
+}
+
+// FinishCore deletes the core file after upload, also when upload fails.
+func FinishCore(path string, upload func() error) error {
+	return dropCore(path, upload())
 }
 
 // dropCore deletes the core file. A missing file is not an error. A file that remains
