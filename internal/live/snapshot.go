@@ -47,9 +47,18 @@ type SnapshotOptions struct {
 
 // Snapshot picks the process of a container, and takes the stacks of all its threads.
 func Snapshot(ctx context.Context, proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
-	pids, err := ContainerPIDs(proc, containerID)
+	chosen, reason, err := pickIn(proc, containerID, process)
 	if err != nil {
 		return nil, "", err
+	}
+	return SnapshotPID(ctx, proc, chosen.PID, chosen.Start, reason, o, m)
+}
+
+// pickIn chooses the process of a container, and says why.
+func pickIn(proc fs.FS, containerID, process string) (Proc, string, error) {
+	pids, err := ContainerPIDs(proc, containerID)
+	if err != nil {
+		return Proc{}, "", err
 	}
 	var procs []Proc
 	for _, pid := range pids {
@@ -57,18 +66,26 @@ func Snapshot(ctx context.Context, proc fs.FS, containerID, process string, o Sn
 			procs = append(procs, p)
 		}
 	}
-	chosen, reason, err := PickProcess(procs, process)
-	if err != nil {
-		return nil, "", err
-	}
-	return SnapshotPID(ctx, proc, chosen.PID, chosen.Start, reason, o, m)
+	return PickProcess(procs, process)
 }
 
-// SnapshotPID takes the stacks of all threads of one process. start is its start time
-// from the choice of the process. The PID must keep it at the start, directly before the
-// attach, and at the end, so that the debugger never stops another process. Every
-// function name and path in the card is text from the target, so it is cleaned.
-func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+// debugRun is what a debugger left: its output, the pause, the process before it, the
+// note of settle, and the mapped files that the copy skipped.
+type debugRun struct {
+	out     string
+	pause   time.Duration
+	before  Proc
+	note    string
+	skipped []Skip
+}
+
+// debugTarget runs one debugger on a process, with the guards that every stop of a
+// target needs. The PID must keep its start time before the copy, before the attach, and
+// after the debugger, so that the debugger never stops another process. o.Run keeps the
+// time limit, and settle resumes a target that the debugger left stopped. cmd builds the
+// command from the copied executable. The files go to dir.
+func debugTarget(ctx context.Context, proc fs.FS, pid int, start uint64, o SnapshotOptions, dir string,
+	cmd func(exe string) (name string, args []string, stdin string)) (debugRun, error) {
 	same := func(when string) (Proc, error) {
 		p, err := ReadProc(proc, pid)
 		if err != nil || p.Start != start {
@@ -76,45 +93,66 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 		}
 		return p, nil
 	}
+	var d debugRun
 	before, err := same("at the start of the snapshot")
 	if err != nil {
-		return nil, "", err
+		return d, err
 	}
-	exe, skipped, err := o.Copy(pid, o.Dir)
+	d.before = before
+	exe, skipped, err := o.Copy(pid, dir)
 	if err != nil {
-		return nil, "", fmt.Errorf("copy of the mapped files: %w", err)
+		return d, fmt.Errorf("copy of the mapped files: %w", err)
 	}
+	d.skipped = skipped
 	// NOTE: a PID can still change between this read and the attach. Only a pidfd closes it.
 	if _, err := same("after the copy, so the debugger did not attach"); err != nil {
-		return nil, "", err
+		return d, err
 	}
-	rt, name, args, stdin := "c", "gdb", []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none",
-		"-iex", "set sysroot " + o.Dir, "-iex", "set solib-search-path " + analyse.LibDirs(o.Dir),
-		"-ex", "set pagination off", "-ex", "set width 0", "-ex", "thread apply all bt 64", exe, "-p", strconv.Itoa(pid)}, ""
-	if _, err := buildinfo.ReadFile(exe); err == nil {
-		// exit asks "Would you like to kill the process? [Y/n]", and the default is yes, so
-		// the answer n must follow. quit -c works only with an --accept-multiclient server.
-		rt, name, args, stdin = "go", "dlv", []string{"attach", strconv.Itoa(pid), exe, "--allow-non-terminal-interactive=true"},
-			"goroutines -t 50\nexit\nn\n"
-	}
+	name, args, stdin := cmd(exe)
 	began := time.Now()
 	out, err := o.Run(ctx, name, args, stdin)
-	pause := time.Since(began)
+	d.out, d.pause = out, time.Since(began)
 	resume := o.Resume
 	if resume == nil {
 		resume = func(pid int) error { return syscall.Kill(pid, syscall.SIGCONT) }
 	}
-	note := settle(proc, pid, before, resume)
+	d.note = settle(proc, pid, before, resume)
 	if err != nil {
+		note := d.note
 		if note == "" {
 			note = "The process runs on"
 		}
-		return nil, "", fmt.Errorf("%w. %s", err, note)
+		return d, fmt.Errorf("%w. %s", err, note)
 	}
 	if _, err := same("after the snapshot"); err != nil {
+		return d, err
+	}
+	return d, nil
+}
+
+// SnapshotPID takes the stacks of all threads of one process. start is its start time
+// from the choice of the process. The PID must keep it at the start, directly before the
+// attach, and at the end, so that the debugger never stops another process. Every
+// function name and path in the card is text from the target, so it is cleaned.
+func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+	rt, name := "c", "gdb"
+	d, err := debugTarget(ctx, proc, pid, start, o, o.Dir, func(exe string) (string, []string, string) {
+		args, stdin := []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none",
+			"-iex", "set sysroot " + o.Dir, "-iex", "set solib-search-path " + analyse.LibDirs(o.Dir),
+			"-ex", "set pagination off", "-ex", "set width 0", "-ex", "thread apply all bt 64", exe, "-p", strconv.Itoa(pid)}, ""
+		if _, err := buildinfo.ReadFile(exe); err == nil {
+			// exit asks "Would you like to kill the process? [Y/n]", and the default is yes, so
+			// the answer n must follow. quit -c works only with an --accept-multiclient server.
+			rt, name, args, stdin = "go", "dlv", []string{"attach", strconv.Itoa(pid), exe, "--allow-non-terminal-interactive=true"},
+				"goroutines -t 50\nexit\nn\n"
+		}
+		return name, args, stdin
+	})
+	if err != nil {
 		return nil, "", err
 	}
-	stdout, stderr := splitStderr(out)
+	before, note, pause, skipped := d.before, d.note, d.pause, d.skipped
+	stdout, stderr := splitStderr(d.out)
 	threads := analyse.ParseStacks(rt, stdout)
 	if len(threads) == 0 {
 		msg := strings.TrimSpace(stderr + "\n" + stdout)

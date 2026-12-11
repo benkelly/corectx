@@ -1416,6 +1416,10 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
 - The controller checks the rules in this order, all before the approval step: the live
   bucket, `live.allowCore`, then the kinds that the version can run. So nobody approves
   a request that cannot run.
+- Stage A has `live.CorePID`: it writes the core with `gdb gcore` to `<dir>/core`, and
+  the mapped files to `<dir>/root`, the layout of a crash. It has the guards of a stack
+  snapshot, in one shared function. The Job command `corectx inspect core` comes with the
+  upload in the last stage, where `make e2e-kind` runs a real Job.
 - Before the dump, the Job reads the memory size. It refuses when the size is over
   `live.maxCoreSize` (default 2 GiB), when the node folder has less free space than
   twice the size, or when the pause estimate is over the liveness rule above.
@@ -1707,16 +1711,16 @@ The PR of this design has the commands that repeat the measurement.
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
 | 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID | `TestSnapshotCore` |
-| 2 | The target runs after the dump | `TestSnapshotCoreTargetSurvives` |
+| 2 | The target runs after the dump. Done in stage A: a core of 64 MiB, and its stack reaches `main` | `TestLiveSnapshotCoreTargetSurvives` in `make e2e-live` |
 | 3 | Too much memory, or too little free disk, fails before the dump and names both numbers | `TestSnapshotCoreLimits` |
 | 4 | A pause estimate over the liveness rule fails before the dump | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
-| 6 | The card shows the dump time | `TestSnapshotCorePause` |
-| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
-| 8 | If the Job pod is killed during the dump, the target runs on | `TestSnapshotCoreJobKilled` |
+| 6 | The card shows the dump time. Done in stage A, with the size | `TestSnapshotCorePause` |
+| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live` |
+| 8 | If the Job pod is killed during the dump, the target runs on. Done in stage A | `TestLiveSnapshotCoreJobKilled` in `make e2e-live` |
 | 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Until the `core` PR, a `core` request with a live bucket gets "kind core is not available in this version" | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadFile` sends parts of 16 MiB. For 512 MiB, the heap grows by about 4 MiB | `TestUploadFileStreams` |
-| 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros | `TestSnapshotCoreOtherUser` in `make e2e-live` |
+| 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros. Done in stage A: a Job with only the capabilities of `core` writes a core whose stack reaches `main` | `TestLiveSnapshotCoreOtherUser` in `make e2e-live` |
 | 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers | `TestSnapshotCoreProbeBudget` |
 | 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it. Done for the Jobs and the MCP server: `live.bucket` and `live.s3.existingSecret`. On the demo store, a user key with no statement in the policy of a bucket has no rights there: the crash bucket checks of `TestLiveBucketKeys`. In the demo, the node agent still uses the root key, so its part of the criterion is open | `TestControllerLiveBucketKeys`, `TestS3StoreLiveBucket`, `make e2e-kind` |
 | 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time. Done for the controller: the age comes from the creation time in the ID, and it prunes every `live.keepCores` divided by two, at most every hour. The cache of the MCP server is open | `TestPruneLive`, `TestS3LivePrune` and the prune check in `make e2e-kind` |
