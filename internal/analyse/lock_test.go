@@ -223,6 +223,11 @@ func TestLockWaitRole(t *testing.T) {
 		{"c", stack("futex_wait", "__GI___lll_lock_wait", "lll_mutex_lock_optimized", "___pthread_mutex_lock", "take"), true},
 		{"c", stack("??", "??", "??", "??", "pthread_mutex_lock", "take"), true},
 		{"c", stack("??", "??", "??", "??", "??", "pthread_mutex_lock", "take"), false},
+		// A real glibc wait: the lock function is frame 4, the limit.
+		{"c", stack("__futex_abstimed_wait_common", "__GI___futex_abstimed_wait64", "__futex_clocklock64",
+			"__pthread_mutex_clocklock_common", "___pthread_mutex_clocklock64"), true},
+		{"c", stack("__futex_abstimed_wait_common", "__GI___futex_abstimed_wait64", "__futex_clocklock64",
+			"__pthread_mutex_clocklock_common", "___pthread_mutex_timedlock64"), true},
 		{"c", stack("__futex_abstimed_wait_common64", "__futex_abstimed_wait_common", "__GI___futex_abstimed_wait64",
 			"__pthread_rwlock_rdlock_full64", "___pthread_rwlock_rdlock", "rd"), true},
 		{"c", stack("??", "pthread_rwlock_wrlock", "wr"), true},
