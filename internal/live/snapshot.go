@@ -270,6 +270,15 @@ func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
 // leave a SIGSTOP that arrives after the end (issue #64).
 var settleFor = time.Second
 
+// pidEndedNote is the note for a changed start time. It names SIGCONT only after the
+// Job sent that signal to the old process.
+func pidEndedNote(pid int, resumed bool) string {
+	if resumed {
+		return fmt.Sprintf("The process %d ended after the Job sent SIGCONT to the old process, and the Job sent no further signal because the PID may name another process now", pid)
+	}
+	return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
+}
+
 // settle watches the target for settleFor after the debugger ended, and returns a note,
 // or "" if the target runs. A debugger that dies during the attach can leave a SIGSTOP
 // behind, also more than one. So a target that ran before and goes to state T gets
@@ -283,7 +292,7 @@ func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 			return ""
 		}
 		if p.Start != before.Start {
-			return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
+			return pidEndedNote(pid, resumed)
 		}
 		if (p.State == "T" || p.State == "t") && before.State == "T" {
 			return fmt.Sprintf("The process %d was stopped before the snapshot (state T), so the Job left it stopped", pid)
@@ -304,7 +313,7 @@ func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 	case err != nil:
 		return ""
 	case p.Start != before.Start:
-		return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
+		return pidEndedNote(pid, resumed)
 	case p.State != "T" && p.State != "t" && resumed:
 		return fmt.Sprintf("The debugger left the process %d stopped, and the Job resumed it with SIGCONT", pid)
 	case p.State != "T" && p.State != "t":

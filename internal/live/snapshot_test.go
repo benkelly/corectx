@@ -404,7 +404,7 @@ func TestSettleLastLookNewProcess(t *testing.T) {
 			setState(p, state)
 			return errors.New("no such process")
 		})
-		if !strings.Contains(note, "may name another process") || resumes != 1 {
+		if !strings.Contains(note, "may name another process") || !strings.Contains(note, "the Job sent no signal") || resumes != 1 {
 			t.Errorf("new process in state %s: note %q, %d resumes; want %q and 1", state, note, resumes, "may name another process")
 		}
 	}
@@ -423,6 +423,48 @@ func setState(p *fakeProc, state string) {
 	i := strings.LastIndexByte(s, ')')
 	os.WriteFile(stat+".new", []byte(s[:i+2]+state+s[i+3:]), 0o644)
 	os.Rename(stat+".new", stat)
+}
+
+// TestSettlePIDChangedNote checks the note when the start time of the PID changed.
+// The note says the Job sent no signal, unless it already sent SIGCONT to the old process.
+func TestSettlePIDChangedNote(t *testing.T) {
+	none := "The process 7 ended, and the PID may name another process now, so the Job sent no signal"
+	sent := "The process 7 ended after the Job sent SIGCONT to the old process, and the Job sent no further signal because the PID may name another process now"
+	for _, tt := range []struct {
+		name    string
+		early   bool
+		last    bool
+		want    string
+		resumes int
+	}{
+		{name: "no signal", early: true, want: none},
+		{name: "SIGCONT, then a later look", want: sent, resumes: 1},
+		{name: "SIGCONT, then the last look", last: true, want: sent, resumes: 1},
+	} {
+		p := newFakeProc(t)
+		p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
+		before, _ := ReadProc(p.fs(), 7)
+		if tt.early {
+			p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) // the start time already changed
+		} else {
+			setState(p, "T")
+		}
+		old := settleFor
+		if tt.last {
+			settleFor = -time.Millisecond // the watch is already over, so the look after the loop runs
+		}
+		resumes := 0
+		note := settle(p.fs(), 7, before, func(int) error {
+			resumes++
+			setState(p, "S")
+			p.set(7, 1, "other", 999, 1, 1, 1, 1, 1)
+			return nil
+		})
+		settleFor = old
+		if note != tt.want || resumes != tt.resumes {
+			t.Errorf("%s: note %q, %d resumes; want %q and %d", tt.name, note, resumes, tt.want, tt.resumes)
+		}
+	}
 }
 
 // TestFakeProcStateIsAtomic: TestSettleLateStop changes the state from a timer while
