@@ -30,8 +30,6 @@ type Group struct {
 	Stack string
 }
 
-var lockFuncs = []string{"mutex_lock", "rwlock_", "Mutex).Lock", "Mutex).RLock"}
-
 // own reports whether f is application code and not runtime or library code.
 func (c *Crash) own(f Frame) bool {
 	if c.Runtime == "go" {
@@ -77,20 +75,14 @@ func (c *Crash) rank(t Thread) (int, string) {
 	if t.Crashing {
 		return rankCrashing, "crashing"
 	}
-	hasOwn := false
-	for _, f := range t.Frames {
-		for _, l := range lockFuncs {
-			if strings.Contains(f.Func, l) {
-				return rankLock, "lock wait"
-			}
-		}
-		hasOwn = hasOwn || c.own(f)
+	if lockWait(t) {
+		return rankLock, "lock wait"
 	}
 	role := t.State
 	if role == "" {
 		role = "other"
 	}
-	if !hasOwn {
+	if !slices.ContainsFunc(t.Frames, c.own) {
 		return rankRuntime, role
 	}
 	return rankOwn, role
@@ -204,7 +196,8 @@ func (c *Crash) waits() (waits []waitCount, n int, blocked bool) {
 }
 
 // deadlocked tells whether a Go crash looks like a deadlock: no goroutine crashed, and
-// each goroutine with application code blocks. It proves no cycle.
+// each goroutine with application code blocks. It proves no cycle. If no goroutine
+// crashed, it also gives the waits.
 func (c *Crash) deadlocked() ([]waitCount, int, bool) {
 	if c.Runtime != "go" || slices.ContainsFunc(c.Threads, func(t Thread) bool { return t.Crashing }) {
 		return nil, 0, false
@@ -241,9 +234,8 @@ func (c *Crash) Card() string {
 		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
 	}
 	fmt.Fprintf(&b, "WHERE    %s\n", c.Where())
-	if waits, _, ok := c.deadlocked(); ok {
-		writeWaits(&b, waits)
-	}
+	waits, _, _ := c.deadlocked()
+	writeWaits(&b, waits)
 	label := "LOCKS"
 	for _, l := range c.locks() {
 		fmt.Fprintf(&b, "%-8s %s\n", label, l)
