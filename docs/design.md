@@ -1409,8 +1409,13 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   live.keepCores`. The MCP server lists `snapshot_core` only with `live.allowCore` and
   `CORECTX_LIVE_BUCKET`. The chart fails when `live.allowCore` is set and `live.bucket`
   is not.
-- The controller checks both rules, the live bucket and the kinds that the version can
-  run, before the approval step. So nobody approves a request that cannot run.
+- Without `live.allowCore`, the controller also refuses a `core` request, with the
+  message `the core kind needs live.allowCore, and this cluster has it off`. So
+  `allowCore: false` means no cores in the cluster, also for a request made with
+  `kubectl` (issue #73, option a).
+- The controller checks the rules in this order, all before the approval step: the live
+  bucket, `live.allowCore`, then the kinds that the version can run. So nobody approves
+  a request that cannot run.
 - Before the dump, the Job reads the memory size. It refuses when the size is over
   `live.maxCoreSize` (default 2 GiB), when the node folder has less free space than
   twice the size, or when the pause estimate is over the liveness rule above.
@@ -1705,7 +1710,7 @@ The PR of this design has the commands that repeat the measurement.
 | 2 | The target runs after the dump | `TestSnapshotCoreTargetSurvives` |
 | 3 | Too much memory, or too little free disk, fails before the dump and names both numbers | `TestSnapshotCoreLimits` |
 | 4 | A pause estimate over the liveness rule fails before the dump | `TestSnapshotCoreProbeBudget` |
-| 5 | Without `live.allowCore`, the server does not list the tool | `TestSnapshotCoreNeedsAllow` |
+| 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
 | 6 | The card shows the dump time | `TestSnapshotCorePause` |
 | 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on | `TestSnapshotCoreTimeout` |
 | 8 | If the Job pod is killed during the dump, the target runs on | `TestSnapshotCoreJobKilled` |
