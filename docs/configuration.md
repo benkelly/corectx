@@ -39,6 +39,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.bucket` | empty | a separate bucket for live results. Set it with `live.s3.existingSecret`, or leave both empty. Empty: live results go to `live/` in `s3.bucket`, with the keys of `s3.existingSecret` |
 | `live.s3.existingSecret` | empty | Secret with the keys of `live.bucket`: `write-access-key` and `write-secret-key` for the inspection Jobs, `read-access-key` and `read-secret-key` for the MCP server, `delete-access-key` and `delete-secret-key` for the controller. See "The live bucket" |
 | `live.allowCore` | `false` | allow cores of running processes. With it, the MCP server lists `snapshot_core`, and the controller accepts a `core` request. Without it, the controller refuses every `core` request, also one made with `kubectl`. It needs `live.bucket`, and the chart fails without it. The `core` kind is not available yet in this version |
+| `live.maxCoreSize` | `2Gi` | the largest core the Job will write. The Job refuses a larger process before the dump. The scratch folder of a core Job is this size plus 1 GiB plus 512 MiB |
 | `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age |
 | `live.controller.resources` | `{}` | controller resources |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
@@ -160,6 +161,7 @@ configure the provider. The module needs these variables:
 | `live_s3_existing_secret` | `live.s3.existingSecret` |
 | `live_keep_cores` | `live.keepCores` |
 | `live_allow_core` | `live.allowCore` |
+| `live_max_core_size` | `live.maxCoreSize` |
 | `redaction_names`, `redaction_patterns`, `redaction_strict` | `redaction.*` |
 | `extra_values` | any other value, deep-merged |
 
@@ -216,6 +218,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_MAX_JOBS_PER_NODE` | controller | `2` | `live.maxJobsPerNode` |
 | `CORECTX_LIVE_MAX_JOBS_PER_CLUSTER` | controller | `10` | `live.maxJobsPerCluster` |
 | `CORECTX_LIVE_MAX_PAUSE` | controller | `5s` | `live.maxPause` |
+| `CORECTX_LIVE_MAX_CORE_SIZE` | controller | `2Gi` | `live.maxCoreSize`. The controller sets the scratch folder of a core Job from it, and passes the value to the Job |
 | `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `live.s3.existingSecret` with a live bucket, and `s3.existingSecret` without |
 | `CORECTX_LIVE_BUCKET` | controller, mcp | not set | `live.bucket`. The controller gives the Jobs this bucket and the keys `write-access-key` and `write-secret-key` of `CORECTX_LIVE_S3_SECRET`. The MCP server reads `live/` from it |
 | `CORECTX_LIVE_S3_ACCESS_KEY`, `CORECTX_LIVE_S3_SECRET_KEY` | mcp | not set | the read key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the server stops |

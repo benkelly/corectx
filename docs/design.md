@@ -1420,6 +1420,13 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   the mapped files to `<dir>/root`, the layout of a crash. It has the guards of a stack
   snapshot, in one shared function. The Job command `corectx inspect core` comes with the
   upload in the last stage, where `make e2e-kind` runs a real Job.
+- Stage B checks the size before the dump. The Job refuses when VmSize is over
+  `live.maxCoreSize` (default 2 GiB). It also refuses when the free space of the output
+  folder is less than twice that size. The error names both numbers. The scratch folder
+  of a core Job is `live.maxCoreSize` plus the per-file copy limit (1 GiB) plus 512 MiB.
+  With the defaults, that is 3.5 GiB. The core file is deleted after the upload, also
+  after a failed upload, and after a failed dump. The Job command still comes in the
+  last stage. That command must pass `live.maxCoreSize` into the size test.
 - Before the dump, the Job reads the memory size. It refuses when the size is over
   `live.maxCoreSize` (default 2 GiB), when the node folder has less free space than
   twice the size, or when the pause estimate is over the liveness rule above.
@@ -1712,7 +1719,7 @@ The PR of this design has the commands that repeat the measurement.
 | --- | --- | --- |
 | 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID | `TestSnapshotCore` |
 | 2 | The target runs after the dump. Done in stage A: a core of 64 MiB, and its stack reaches `main` | `TestLiveSnapshotCoreTargetSurvives` in `make e2e-live` |
-| 3 | Too much memory, or too little free disk, fails before the dump and names both numbers | `TestSnapshotCoreLimits` |
+| 3 | Too much memory, or too little free disk, fails before the dump and names both numbers. Done in stage B: the Job reads VmSize, and the error names both numbers | `TestSnapshotCoreLimits` |
 | 4 | A pause estimate over the liveness rule fails before the dump | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
 | 6 | The card shows the dump time. Done in stage A, with the size | `TestSnapshotCorePause` |
@@ -1727,7 +1734,7 @@ The PR of this design has the commands that repeat the measurement.
 | 14 | From decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core (done in 0.13.1, #57) | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
 | 15 | The dump rate holds on a real node, for 1 GiB | manual |
 | 16 | From decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores`. Done | `TestPruneLive`, `TestS3LivePrune` |
-| 17 | The Job deletes the core file after the upload, also after a failed one, and refuses before the dump when `/tmp` has less free space than twice the memory size | `TestSnapshotCoreFile` |
+| 17 | The Job deletes the core file after the upload, also after a failed one. It refuses before the dump when `/tmp` has less free space than twice the memory size. Done in stage B. A failed dump deletes a partial core too. The Job command that calls the delete comes in the last stage | `TestSnapshotCoreFile` |
 | 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/`. Done | `TestLiveBucketKeys` in `make e2e-kind` |
 | 19 | From decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
