@@ -171,9 +171,9 @@ func elements(s string) []string {
 	return out
 }
 
-// stringBytes counts the bytes of a gdb or dlv string: literals joined by ", ", and
-// "'c' <repeats N times>". more is true for a gdb cut ("abc"...): n is the visible
-// length. A dlv cut ("abc"...+N more) adds N. It returns false for any other form.
+// stringBytes counts bytes in gdb or dlv string literals, and in "'c' <repeats N times>".
+// more is true for a gdb cut ("abc"...): n is the visible length. A dlv cut adds N.
+// Any other form returns false.
 func stringBytes(v string) (n int, more, ok bool) {
 	for {
 		if v == "" || (v[0] != '"' && v[0] != '\'') {
