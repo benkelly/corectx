@@ -104,7 +104,7 @@ variable "live_keep_cores" {
 }
 
 variable "live_max_core_size" {
-  description = "The largest core the Job will write. The Job refuses a larger process before the dump."
+  description = "The length of the core file. This is VmSize, not the resident size. The Job refuses a longer file before the dump."
   type        = string
   default     = "2Gi"
 }
