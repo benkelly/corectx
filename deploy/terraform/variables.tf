@@ -103,6 +103,12 @@ variable "live_keep_cores" {
   default     = "24h"
 }
 
+variable "live_max_core_size" {
+  description = "The length of the core file. This is VmSize, not the resident size. The Job refuses a longer file before the dump."
+  type        = string
+  default     = "2Gi"
+}
+
 variable "redaction_names" {
   description = "More secret names for the values that get_frame and get_locals return."
   type        = list(string)

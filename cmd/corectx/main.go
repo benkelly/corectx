@@ -23,6 +23,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -225,6 +226,7 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxJobsPerNode:    envInt("CORECTX_LIVE_MAX_JOBS_PER_NODE", 2),
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
 		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
+		MaxCoreSize:       envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi"),
 		S3:                liveS3Config(),
 		KeepCores:         envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour),
 		AllowCore:         os.Getenv("CORECTX_LIVE_ALLOW_CORE") == "true",
@@ -293,6 +295,14 @@ func envDuration(name string, def time.Duration) time.Duration {
 		log.Fatalf("%s: want a positive duration such as 15m", name)
 	}
 	return d
+}
+
+func envQuantity(name, def string) int64 {
+	q, err := resource.ParseQuantity(envOr(name, def))
+	if err != nil || q.Value() <= 0 {
+		log.Fatalf("%s: want a size such as 2Gi", name)
+	}
+	return q.Value()
 }
 
 func envInt(name string, def int) int {

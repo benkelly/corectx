@@ -13,6 +13,7 @@ run "live_bucket" {
     live_s3_existing_secret = "corectx-live-keys"
     live_keep_cores         = "12h"
     live_allow_core         = true
+    live_max_core_size      = "1Gi"
   }
   assert {
     condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "corectx-live"
@@ -30,12 +31,16 @@ run "live_bucket" {
     condition     = yamldecode(helm_release.corectx.values[0]).live.allowCore == true
     error_message = "live_allow_core does not reach live.allowCore"
   }
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).live.maxCoreSize == "1Gi"
+    error_message = "live_max_core_size does not reach live.maxCoreSize"
+  }
 }
 
 run "defaults" {
   command = plan
   assert {
-    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "" && yamldecode(helm_release.corectx.values[0]).live.keepCores == "24h" && yamldecode(helm_release.corectx.values[0]).live.allowCore == false
-    error_message = "the defaults differ from the chart: live.bucket empty, live.keepCores 24h, live.allowCore false"
+    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "" && yamldecode(helm_release.corectx.values[0]).live.keepCores == "24h" && yamldecode(helm_release.corectx.values[0]).live.allowCore == false && yamldecode(helm_release.corectx.values[0]).live.maxCoreSize == "2Gi"
+    error_message = "the defaults differ from the chart: live.bucket empty, live.keepCores 24h, live.allowCore false, live.maxCoreSize 2Gi"
   }
 }

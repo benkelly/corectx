@@ -558,6 +558,85 @@ func TestLiveSnapshotCoreGo(t *testing.T) {
 	noDebugger(t)
 }
 
+// TestLiveSnapshotCoreSize records VmSize, the resident size, the core file length, and
+// the bytes on disk, for a C target and a Go target. The log line is the measurement.
+func TestLiveSnapshotCoreSize(t *testing.T) {
+	pid, bin := bigHeap(t, 64, false)
+	measureCore(t, "c", pid, bin, false)
+	pid, bin = goHold(t)
+	measureCore(t, "go", pid, bin, true)
+}
+
+func measureCore(t *testing.T, kind string, pid int, bin string, goRuntime bool) {
+	t.Helper()
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	start := time.Now()
+	_, summary, err := CorePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", coreOptions(dir, 20*time.Second), ResultMeta{Kind: "core"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "core")
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("SIZE %s VmSize=%d RSS=%d swap=%d file=%d disk=%d wall=%s %s",
+		kind, p.VmSizeKB<<10, p.RSSKB<<10, p.SwapKB<<10, st.Size, st.Blocks*512, time.Since(start).Round(time.Millisecond), summary)
+	if goRuntime {
+		dlv := exec.Command("dlv", "core", bin, path, "--allow-non-terminal-interactive=true")
+		dlv.Stdin = strings.NewReader("goroutines -t 50\nexit\n")
+		out, err := dlv.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "main.main") {
+			t.Fatalf("dlv core: %v\n%s", err, out)
+		}
+	} else if bt := stackOf(t, bin, path); !strings.Contains(bt, " main (") {
+		t.Errorf("the stack from the core does not reach main:\n%s", bt)
+	}
+	runsOn(t, pid)
+	noDebugger(t)
+}
+
+const goHoldSrc = `package main
+import "time"
+func main() {
+	b := make([]byte, 64<<20)
+	for i := range b {
+		b[i] = 1
+	}
+	time.Sleep(time.Hour)
+}
+`
+
+func goHold(t *testing.T) (int, string) {
+	t.Helper()
+	dir := t.TempDir()
+	src, bin := filepath.Join(dir, "main.go"), filepath.Join(dir, "target")
+	if err := os.WriteFile(src, []byte(goHoldSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", bin, src).CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := exec.Command(bin)
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.Process.Kill(); run.Wait() })
+	for range 50 {
+		p, err := ReadProc(os.DirFS("/proc"), run.Process.Pid)
+		if err == nil && p.RSSKB > 32<<10 {
+			return run.Process.Pid, bin
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the target did not allocate")
+	return 0, ""
+}
+
 // TestLiveSnapshotCoreTimeout: a dump of 1 GiB takes longer than a time limit of 100 ms.
 // RunDebugger kills gdb, and the target runs on (L3 criterion 7).
 func TestLiveSnapshotCoreTimeout(t *testing.T) {

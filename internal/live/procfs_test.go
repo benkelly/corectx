@@ -51,6 +51,21 @@ func (f *fakeProc) set(pid, ppid int, comm string, start, cpu uint64, threads in
 	os.WriteFile(filepath.Join(d, "status"), []byte(status), 0o644)
 }
 
+// vmSize sets VmSize in kB. gcore writes the mappings, so the file length uses this.
+func (f *fakeProc) vmSize(pid int, kb int64) {
+	f.statusKB(pid, "VmSize", kb)
+}
+
+// statusKB appends one /proc status field in kB. A later line wins.
+func (f *fakeProc) statusKB(pid int, key string, kb int64) {
+	p := filepath.Join(f.dir, fmt.Sprint(pid), "status")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		panic(err)
+	}
+	os.WriteFile(p, append(b, []byte(fmt.Sprintf("%s:\t%d kB\n", key, kb))...), 0o644)
+}
+
 func (f *fakeProc) fs() fs.FS { return os.DirFS(f.dir) }
 
 // logFS records each path that is opened.

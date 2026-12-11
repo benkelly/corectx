@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -183,5 +184,135 @@ func TestSnapshotCoreWhole(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(o.Dir, "core")); !os.IsNotExist(err) {
 		t.Errorf("warned core file: %v; want not exist", err)
+	}
+}
+
+// coreLimit runs one core with a file length, a resident size, a swap size, a max
+// size, and a free-space reading.
+func coreLimit(t *testing.T, fileKB, rssKB, swapKB, maxCore, free int64, freeErr error) (string, map[string][]byte, error) {
+	t.Helper()
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	if fileKB > 0 {
+		p.vmSize(7, fileKB)
+	}
+	if rssKB > 0 {
+		p.statusKB(7, "VmRSS", rssKB)
+	}
+	if swapKB > 0 {
+		p.statusKB(7, "VmSwap", swapKB)
+	}
+	d := &fakeDebugger{}
+	o := coreOpts(t, d, "/bin/sh", 1<<20)
+	o.MaxCore = maxCore
+	o.Free = func(string) (int64, error) { return free, freeErr }
+	files, _, err := Core(t.Context(), p.fs(), cid, "", o, coreMeta)
+	return d.name, files, err
+}
+
+// TestSnapshotCoreLimits: too much memory, or too little free disk, fails before the
+// dump and names both numbers (L3 criterion 3).
+func TestSnapshotCoreLimits(t *testing.T) {
+	mem, maxCore := int64(3<<20), int64(2<<20)
+	name, files, err := coreLimit(t, mem>>10, mem>>10, 0, maxCore, 1<<40, nil)
+	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "live.maxCoreSize") ||
+		!strings.Contains(err.Error(), strconv.FormatInt(mem, 10)) || !strings.Contains(err.Error(), strconv.FormatInt(maxCore, 10)) {
+		t.Errorf("debugger %q, files %v, err %v; want both numbers, and no dump", name, files, err)
+	}
+
+	// Free space between the memory size and twice that size must still fail.
+	mem, free := int64(1<<20), int64(1<<20)+int64(1<<19)
+	name, files, err = coreLimit(t, mem>>10, mem>>10, 0, 2<<20, free, nil)
+	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "free space") ||
+		!strings.Contains(err.Error(), strconv.FormatInt(free, 10)) || !strings.Contains(err.Error(), strconv.FormatInt(2*mem, 10)) {
+		t.Errorf("debugger %q, files %v, err %v; want the free space and twice the memory size, and no dump", name, files, err)
+	}
+
+	name, _, err = coreLimit(t, 0, 0, 0, 2<<20, 1<<40, nil)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "memory size") {
+		t.Errorf("debugger %q, err %v; want a missing memory size, and no dump", name, err)
+	}
+	name, _, err = coreLimit(t, (1<<20)>>10, (1<<20)>>10, 0, 2<<20, 0, fmt.Errorf("statfs failed"))
+	if err == nil || name != "" || !strings.Contains(err.Error(), "free space") {
+		t.Errorf("debugger %q, err %v; want the free-space error, and no dump", name, err)
+	}
+
+	name, _, err = coreLimit(t, (1<<20)>>10, (1<<20)>>10, 0, 2<<20, 4<<20, nil)
+	if err != nil || name != "gdb" {
+		t.Errorf("debugger %q, err %v; want the dump", name, err)
+	}
+
+	// The free-space check uses resident plus swap, not the file length.
+	// 1 MiB file, 1 MiB resident, 1 MiB swap, 3 MiB free: twice the disk estimate is 4 MiB.
+	file, disk := int64(1<<20), int64(2<<20)
+	free = int64(3 << 20)
+	name, files, err = coreLimit(t, file>>10, (1<<20)>>10, (1<<20)>>10, 8<<20, free, nil)
+	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "free space") ||
+		!strings.Contains(err.Error(), strconv.FormatInt(2*disk, 10)) || strings.Contains(err.Error(), strconv.FormatInt(file, 10)) {
+		t.Errorf("debugger %q, files %v, err %v; want twice the resident size plus swap, not the file length", name, files, err)
+	}
+}
+
+// TestSnapshotCoreFile: the core file is deleted after the upload, also after a failed
+// one, and a dump refuses when the folder has less free space than twice the memory
+// size (L3 criterion 17).
+func TestSnapshotCoreFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "core")
+	if err := os.WriteFile(path, []byte("core-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := FinishCore(path, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("after the upload: %v; want not exist", err)
+	}
+
+	if err := os.WriteFile(path, []byte("core-bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := FinishCore(path, func() error { return fmt.Errorf("upload failed") }); err == nil || !strings.Contains(err.Error(), "upload failed") {
+		t.Fatalf("err %v; want the upload error", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("after a failed upload: %v; want not exist", err)
+	}
+
+	stuck := filepath.Join(dir, "stuck")
+	if err := os.Mkdir(stuck, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuck, "x"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := FinishCore(stuck, func() error { return nil }); err == nil || !strings.Contains(err.Error(), "remains") {
+		t.Errorf("err %v; want the file remains", err)
+	}
+
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	o := coreOpts(t, &fakeDebugger{}, "/bin/sh", -1)
+	o.Run = func(context.Context, string, []string, string) (string, error) {
+		if werr := os.WriteFile(filepath.Join(o.Dir, "core"), []byte("partial"), 0o600); werr != nil {
+			t.Fatal(werr)
+		}
+		return "", fmt.Errorf("gdb: %w", ErrTimeLimit)
+	}
+	if _, _, err := Core(t.Context(), p.fs(), cid, "", o, coreMeta); err == nil {
+		t.Fatal("want the time limit")
+	}
+	if _, err := os.Stat(filepath.Join(o.Dir, "core")); !os.IsNotExist(err) {
+		t.Errorf("partial core: %v; want not exist", err)
+	}
+
+	mem, free := int64(1<<20), int64(1<<20)+int64(1<<19)
+	name, files, err := coreLimit(t, mem>>10, mem>>10, 0, 2<<20, free, nil)
+	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), strconv.FormatInt(free, 10)) ||
+		!strings.Contains(err.Error(), strconv.FormatInt(2*mem, 10)) {
+		t.Errorf("debugger %q, files %v, err %v; want both numbers, and no dump", name, files, err)
+	}
+	if n, err := freeSpace(t.TempDir()); err != nil || n <= 0 {
+		t.Errorf("freeSpace = %d, %v; want the free bytes of the folder", n, err)
 	}
 }
