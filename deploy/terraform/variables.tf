@@ -91,6 +91,12 @@ variable "live_s3_existing_secret" {
   default     = ""
 }
 
+variable "live_allow_core" {
+  description = "Allow cores of running processes. It needs live_bucket."
+  type        = bool
+  default     = false
+}
+
 variable "live_keep_cores" {
   description = "With live_bucket, the controller deletes a live result this long after its request."
   type        = string

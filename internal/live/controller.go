@@ -52,6 +52,7 @@ type Controller struct {
 	S3                S3Config
 	Live              LiveStore     // the live bucket, with the delete key, or nil
 	KeepCores         time.Duration // the controller deletes a live result after this time
+	AllowCore         bool          // live.allowCore: false refuses every core request
 	Events            *slog.Logger
 	Now               func() time.Time
 }
@@ -139,6 +140,9 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 	}
 	if r.Spec.Kind == "core" && c.Live == nil {
 		return 0, c.finish(ctx, r, Refused, "the core kind needs live.bucket, so that the controller deletes the core after live.keepCores")
+	}
+	if r.Spec.Kind == "core" && !c.AllowCore {
+		return 0, c.finish(ctx, r, Refused, "the core kind needs live.allowCore, and this cluster has it off")
 	}
 	// Before the approval, so nobody approves a request that cannot run.
 	if !slices.Contains(available, r.Spec.Kind) {
