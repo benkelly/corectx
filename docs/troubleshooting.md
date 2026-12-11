@@ -150,6 +150,19 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
   `kubectl -n corectx logs deploy/corectx-controller`. If the Job pods do not start, the
   release namespace needs the Pod Security level `privileged`.
 
+## A target that was stopped on purpose runs again after a snapshot
+
+After the debugger of a stack snapshot ends, the Job watches the target for one second.
+Each time the target goes to state `T` in that second, the Job sends `SIGCONT`, because
+a debugger can leave a late `SIGSTOP`. The Job cannot tell that signal from a `SIGSTOP`
+that a person or a tool sends on purpose in the same second. So it resumes the target
+in both cases. The note of the result then says that the Job resumed the process with
+`SIGCONT`: the card shows it on the `RESUMED` line, or the status message of the
+request shows it if the snapshot failed.
+
+A target that is in state `T` before the snapshot stays stopped. If you must stop the
+target, wait until the request is `Done`, then send `SIGSTOP` again.
+
 ## The MCP server lists no live tools
 
 - Set `CORECTX_LIVE_ENABLED=true`. The chart sets it with `live.enabled`.
