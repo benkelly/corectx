@@ -37,6 +37,8 @@ func TestSnapshotCorePause(t *testing.T) {
 		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
 		d := &fakeDebugger{}
 		o := coreOpts(t, d, exe, 3<<20)
+		copied := ""
+		o.Copy = func(_ int, dir string) (string, []Skip, error) { copied = dir; return exe, nil, nil }
 		files, summary, err := Core(t.Context(), p.fs(), cid, "", o, coreMeta)
 		if err != nil {
 			t.Fatalf("%s: %v", exe, err)
@@ -45,6 +47,10 @@ func TestSnapshotCorePause(t *testing.T) {
 		if d.name != "gdb" || !strings.Contains(args, "-iex set auto-load off") || !strings.Contains(args, "-batch") ||
 			!slices.Contains(d.args, "gcore "+filepath.Join(o.Dir, "core")) || !strings.HasSuffix(args, "-p 7") {
 			t.Errorf("%s: %s %s", exe, d.name, args)
+		}
+		// The layout of a crash: the core in the folder, the mapped files in root.
+		if root := filepath.Join(o.Dir, "root"); copied != root || !slices.Contains(d.args, "set sysroot "+root) {
+			t.Errorf("%s: copy to %q, args %s; want the files and the sysroot in %s", exe, copied, args, root)
 		}
 		card := string(files["card.md"])
 		for _, want := range []string{"CORE     core of spin (pid 7)", "POD      demo/spin", "PAUSE    ", "SIZE     3.0 MiB", "WHY      the only process"} {
