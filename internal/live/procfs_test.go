@@ -66,16 +66,6 @@ func (f *fakeProc) statusKB(pid int, key string, kb int64) {
 	os.WriteFile(p, append(b, []byte(fmt.Sprintf("%s:\t%d kB\n", key, kb))...), 0o644)
 }
 
-// statusKB appends one /proc status field in kB. A later line wins.
-func (f *fakeProc) statusKB(pid int, key string, kb int64) {
-	p := filepath.Join(f.dir, fmt.Sprint(pid), "status")
-	b, err := os.ReadFile(p)
-	if err != nil {
-		panic(err)
-	}
-	os.WriteFile(p, append(b, []byte(fmt.Sprintf("%s:\t%d kB\n", key, kb))...), 0o644)
-}
-
 func (f *fakeProc) fs() fs.FS { return os.DirFS(f.dir) }
 
 // logFS records each path that is opened.
