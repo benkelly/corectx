@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,6 +70,19 @@ func TestPruneLive(t *testing.T) {
 	c.Live = f
 	if err := c.PruneLive(t.Context()); err == nil || len(f.aborted) != 1 {
 		t.Errorf("a failed list: error %v, aborted %v; want the error, and the uploads still stopped", err, f.aborted)
+	}
+}
+
+func TestCheckKeepCores(t *testing.T) {
+	floor := time.Duration(deadline(Spec{Kind: "core"}))*time.Second + time.Minute
+	if err := CheckKeepCores(floor); err != nil {
+		t.Errorf("live.keepCores %s: %v, want accept", floor, err)
+	}
+	for _, d := range []time.Duration{time.Minute, floor - time.Second} {
+		err := CheckKeepCores(d)
+		if err == nil || !strings.Contains(err.Error(), "live.keepCores") || !strings.Contains(err.Error(), floor.String()) {
+			t.Errorf("live.keepCores %s: %v; want an error that names live.keepCores and %s", d, err, floor)
+		}
 	}
 }
 

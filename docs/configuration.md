@@ -39,7 +39,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.bucket` | empty | a separate bucket for live results. Set it with `live.s3.existingSecret`, or leave both empty. Empty: live results go to `live/` in `s3.bucket`, with the keys of `s3.existingSecret` |
 | `live.s3.existingSecret` | empty | Secret with the keys of `live.bucket`: `write-access-key` and `write-secret-key` for the inspection Jobs, `read-access-key` and `read-secret-key` for the MCP server, `delete-access-key` and `delete-secret-key` for the controller. See "The live bucket" |
 | `live.allowCore` | `false` | allow cores of running processes. With it, the MCP server lists `snapshot_core`, and the controller accepts a `core` request. Without it, the controller refuses every `core` request, also one made with `kubectl`. It needs `live.bucket`, and the chart fails without it. The `core` kind is not available yet in this version |
-| `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age |
+| `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The chart and the controller refuse a value shorter than the core Job time limit plus one minute. |
 | `live.controller.resources` | `{}` | controller resources |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
 | `redaction.strict` | `false` | show no string, array, or map value of a crash core, only numbers, pointers, names, and types. Live cores always use it |

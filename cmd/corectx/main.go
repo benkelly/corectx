@@ -200,6 +200,10 @@ func runController(ctx context.Context, events *slog.Logger) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	keepCores := envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour)
+	if err := live.CheckKeepCores(keepCores); err != nil {
+		log.Fatal(err)
+	}
 	namespace, image := os.Getenv("POD_NAMESPACE"), os.Getenv("CORECTX_LIVE_IMAGE")
 	if namespace == "" || image == "" {
 		log.Fatal("POD_NAMESPACE and CORECTX_LIVE_IMAGE must be set")
@@ -226,7 +230,7 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
 		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
 		S3:                liveS3Config(),
-		KeepCores:         envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour),
+		KeepCores:         keepCores,
 		AllowCore:         os.Getenv("CORECTX_LIVE_ALLOW_CORE") == "true",
 	}
 	pruner, err := livePruner()
