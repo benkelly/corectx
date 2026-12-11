@@ -445,3 +445,163 @@ func TestLiveSnapshotCapsHelper(t *testing.T) {
 	}
 	fmt.Println(string(files["crash.json"]))
 }
+
+const bigHeapC = `#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void hold(volatile char *p) {
+	for (;;) {
+		p[0]++;
+		sleep(1);
+	}
+}
+
+int main(int argc, char **argv) {
+	size_t n = (size_t)atoi(argv[1]) << 20;
+	char *p = malloc(n);
+	memset(p, 0x5a, n);
+	hold(p);
+}
+`
+
+// bigHeap starts a C target that holds a heap of mib MiB that it wrote, as uid 1000 when
+// asUser is set. It returns the PID and the binary.
+func bigHeap(t *testing.T, mib int, asUser bool) (int, string) {
+	t.Helper()
+	dir := t.TempDir()
+	os.Chmod(dir, 0o755)
+	src, bin := filepath.Join(dir, "heap.c"), filepath.Join(dir, "heap")
+	os.WriteFile(src, []byte(bigHeapC), 0o644)
+	if out, err := exec.Command("gcc", "-g", "-O0", "-o", bin, src).CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := exec.Command(bin, strconv.Itoa(mib))
+	if asUser {
+		run = exec.Command("setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", bin, strconv.Itoa(mib))
+	}
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.Process.Kill(); run.Wait() })
+	time.Sleep(time.Duration(300+mib) * time.Millisecond) // the memset
+	return run.Process.Pid, bin
+}
+
+// stackOf returns the backtrace that gdb reads from a core.
+func stackOf(t *testing.T, bin, core string) string {
+	t.Helper()
+	out, _ := exec.Command("gdb", "-batch", "-nx", "-iex", "set auto-load off", "-ex", "bt", bin, core).CombinedOutput()
+	return string(out)
+}
+
+func coreOptions(dir string, maxPause time.Duration) SnapshotOptions {
+	return SnapshotOptions{MaxPause: maxPause, Run: RunDebugger(maxPause), Copy: CopyFiles, Dir: dir}
+}
+
+// TestLiveSnapshotCoreTargetSurvives: gdb writes a core of a running target, the core
+// holds its stack down to main, and the target runs after the dump (L3 criteria 2, 6).
+func TestLiveSnapshotCoreTargetSurvives(t *testing.T) {
+	pid, bin := bigHeap(t, 64, false)
+	p, _ := ReadProc(os.DirFS("/proc"), pid)
+	dir := t.TempDir()
+	files, summary, err := CorePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", coreOptions(dir, 5*time.Second), ResultMeta{Kind: "core"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(summary)
+	st, err := os.Stat(filepath.Join(dir, "core"))
+	if err != nil || st.Size() < 64<<20 {
+		t.Fatalf("the core: %v, %v; want 64 MiB or more", st, err)
+	}
+	if bt := stackOf(t, bin, filepath.Join(dir, "core")); !strings.Contains(bt, " main (") {
+		t.Errorf("the stack from the core does not reach main:\n%s", bt)
+	}
+	if card := string(files["card.md"]); !strings.Contains(card, "PAUSE    ") || !strings.Contains(card, "SIZE     ") {
+		t.Errorf("card:\n%s", card)
+	}
+	runsOn(t, pid)
+	noDebugger(t)
+}
+
+// TestLiveSnapshotCoreTimeout: a dump of 1 GiB takes longer than a time limit of 100 ms.
+// RunDebugger kills gdb, and the target runs on (L3 criterion 7).
+func TestLiveSnapshotCoreTimeout(t *testing.T) {
+	pid, _ := bigHeap(t, 1024, false)
+	p, _ := ReadProc(os.DirFS("/proc"), pid)
+	_, _, err := CorePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", coreOptions(t.TempDir(), 100*time.Millisecond), ResultMeta{Kind: "core"})
+	if !errors.Is(err, ErrTimeLimit) {
+		t.Fatalf("err %v; want the time limit", err)
+	}
+	runsOn(t, pid)
+	noDebugger(t)
+}
+
+// TestLiveSnapshotCoreHelper is the Job of the two tests below. It writes a core of
+// CORECTX_TEST_CORE_PID into CORECTX_TEST_CORE_DIR.
+func TestLiveSnapshotCoreHelper(t *testing.T) {
+	pid, _ := strconv.Atoi(os.Getenv("CORECTX_TEST_CORE_PID"))
+	if pid == 0 {
+		t.Skip("helper of TestLiveSnapshotCoreJobKilled and TestLiveSnapshotCoreOtherUser")
+	}
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, summary, err := CorePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", coreOptions(os.Getenv("CORECTX_TEST_CORE_DIR"), time.Minute), ResultMeta{Kind: "core"})
+	fmt.Println("helper:", summary, err)
+}
+
+func coreHelper(t *testing.T, pid int, dir string, wrap ...string) *exec.Cmd {
+	args := append(wrap, os.Args[0], "-test.run=^TestLiveSnapshotCoreHelper$", "-test.v")
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Env = append(os.Environ(), fmt.Sprintf("CORECTX_TEST_CORE_PID=%d", pid), "CORECTX_TEST_CORE_DIR="+dir)
+	return cmd
+}
+
+// TestLiveSnapshotCoreJobKilled: SIGKILL to the Job during the dump of 1 GiB. Pdeathsig
+// kills gdb, and the kernel resumes the target (L3 criterion 8).
+func TestLiveSnapshotCoreJobKilled(t *testing.T) {
+	pid, _ := bigHeap(t, 1024, false)
+	helper := coreHelper(t, pid, t.TempDir())
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	for range 500 {
+		if p, err := ReadProc(os.DirFS("/proc"), pid); err == nil && p.State == "t" {
+			stopped = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !stopped {
+		helper.Process.Kill()
+		t.Fatal("gdb never stopped the target")
+	}
+	time.Sleep(200 * time.Millisecond) // gdb writes the core now
+	helper.Process.Kill()              // as Kubernetes kills the Job pod
+	helper.Wait()
+	runsOn(t, pid)
+	noDebugger(t)
+}
+
+// TestLiveSnapshotCoreOtherUser: a target with uid 1000, and a Job with only the
+// capabilities of a core Job. The core holds the memory of the target, not zeros, so its
+// stack reaches main (L3 criterion 10).
+func TestLiveSnapshotCoreOtherUser(t *testing.T) {
+	pid, bin := bigHeap(t, 16, true)
+	caps := []string{"-all"}
+	for _, c := range capabilities(Spec{Kind: "core"}) {
+		caps = append(caps, "+"+strings.ToLower(string(c)))
+	}
+	dir := t.TempDir()
+	out, err := coreHelper(t, pid, dir, "setpriv", "--bounding-set="+strings.Join(caps, ","), "--inh-caps=-all").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "helper: core of") {
+		t.Fatalf("helper with %v: %v\n%s", caps, err, out)
+	}
+	if bt := stackOf(t, bin, filepath.Join(dir, "core")); !strings.Contains(bt, " main (") {
+		t.Errorf("with %v, the stack from the core does not reach main:\n%s", caps, bt)
+	}
+	runsOn(t, pid)
+}
