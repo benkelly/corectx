@@ -3,11 +3,15 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/benkelly/corectx/internal/live"
 )
 
 // slowStore writes the core, waits, then writes the binary, like a slow S3 download.
@@ -53,5 +57,90 @@ func TestFetchSharedCache(t *testing.T) {
 		if err != nil {
 			t.Errorf("fetch %d: %v", i, err)
 		}
+	}
+}
+
+func liveCacheID(sec int64) string {
+	return fmt.Sprintf("%010d-0c09f38d-c8b7-4181-a171-d6c586e4bae8", sec)
+}
+
+type fetchCount struct{ n int }
+
+func (f *fetchCount) IDs(context.Context) ([]string, error) { return nil, nil }
+func (f *fetchCount) Get(context.Context, string, string) ([]byte, error) {
+	return nil, errors.New("no")
+}
+func (f *fetchCount) Fetch(context.Context, string, string) error {
+	f.n++
+	return errors.New("downloaded")
+}
+func (f *fetchCount) LiveIDs(context.Context) ([]string, error) { return nil, nil }
+
+// TestPruneLiveCache: the MCP cache drops a live core after live.keepCores. The age is
+// the creation time in the ID, the same rule as the controller. A crash folder stays
+// (L3 criterion 13, second half).
+func TestPruneLiveCache(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	keep := 24 * time.Hour
+	cache := t.TempDir()
+	old := liveCacheID(now.Add(-keep).Unix())
+	young := liveCacheID(now.Add(-keep).Add(time.Second).Unix())
+	crash := "1796653023-10255"
+	for _, name := range []string{old, young, crash, old + ".tmp-1"} {
+		dir := filepath.Join(cache, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "core"), []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A fresh mtime must not save an old ID. An old mtime must not drop a crash.
+	os.Chtimes(filepath.Join(cache, old), now, now)
+	os.Chtimes(filepath.Join(cache, crash), now.Add(-48*time.Hour), now.Add(-48*time.Hour))
+	if !live.IDPattern.MatchString(old) || live.IDPattern.MatchString(crash) {
+		t.Fatalf("id shape: old %s crash %s", old, crash)
+	}
+
+	store := &fetchCount{}
+	h := &handlers{store: store, cache: cache, keepCores: keep, now: func() time.Time { return now }}
+	if _, err := h.fetch(t.Context(), crash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, old)); !os.IsNotExist(err) {
+		t.Errorf("old live core: %v; want not exist", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, young, "core")); err != nil {
+		t.Errorf("young live core: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, crash, "core")); err != nil {
+		t.Errorf("crash: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, old+".tmp-1")); err != nil {
+		t.Errorf("download temp: %v", err)
+	}
+	if _, err := h.fetch(t.Context(), old); err == nil || !strings.Contains(err.Error(), "keepCores") || store.n != 0 {
+		t.Errorf("old id: err %v, downloads %d; want keepCores, and no download", err, store.n)
+	}
+	if _, err := os.Stat(filepath.Join(cache, old)); !os.IsNotExist(err) {
+		t.Errorf("old live core after fetch: %v; want not exist", err)
+	}
+
+	kept := t.TempDir()
+	if err := os.Mkdir(filepath.Join(kept, old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(kept, crash), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kept, crash, "core"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	idle := &handlers{store: store, cache: kept, now: func() time.Time { return now }}
+	if _, err := idle.fetch(t.Context(), crash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(kept, old)); err != nil {
+		t.Errorf("keepCores 0: %v; want the folder", err)
 	}
 }
