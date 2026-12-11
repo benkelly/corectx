@@ -909,7 +909,37 @@ func TestControllerCoreNeedsLiveBucket(t *testing.T) {
 // refused before the approval step, so nobody approves a request that cannot run.
 func TestControllerUnavailableKindBeforeApproval(t *testing.T) {
 	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
-	e.c.Live = &fakeLive{}
+	e.c.Live, e.c.AllowCore = &fakeLive{}, true
 	e.reconcile(t)
 	wantPhase(t, e.get(t, "r1"), Refused, "kind core is not available in this version")
+}
+
+// TestControllerCoreNeedsAllowCore: live.allowCore false means no cores in this cluster,
+// also for a request that a person creates with kubectl (issue #73). The controller
+// refuses it after the live bucket rule, and before the approval step.
+func TestControllerCoreNeedsAllowCore(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		live  LiveStore
+		allow bool
+		want  string
+	}{
+		{"no live bucket, no allowCore", nil, false, "the core kind needs live.bucket"},
+		{"a live bucket, no allowCore", &fakeLive{}, false, "the core kind needs live.allowCore"},
+		{"a live bucket and allowCore", &fakeLive{}, true, "kind core is not available in this version"},
+	} {
+		e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
+		e.c.Live, e.c.AllowCore = tc.live, tc.allow
+		e.reconcile(t)
+		if r := e.get(t, "r1"); r.Status.Phase != Refused || !strings.Contains(r.Status.Message, tc.want) {
+			t.Errorf("%s: %s %q, want Refused with %q", tc.name, r.Status.Phase, r.Status.Message, tc.want)
+		}
+	}
+	// Another kind does not need allowCore.
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "ping"))
+	e.c.Live = &fakeLive{}
+	e.reconcile(t)
+	if r := e.get(t, "r1"); strings.Contains(r.Status.Message, "allowCore") {
+		t.Errorf("a ping: %s %q", r.Status.Phase, r.Status.Message)
+	}
 }

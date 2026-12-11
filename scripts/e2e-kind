@@ -211,7 +211,7 @@ k -n corectx create secret generic corectx-live-keys \
 old=live/1700000001-0c09f38d-c8b7-4181-a171-d6c586e4bae8
 k -n corectx exec deploy/s3 -- sh -c "mkdir -p /data/corectx-live/$old && echo old >/data/corectx-live/$old/card.md"
 helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 --set live.enabled=true \
-	--set live.bucket=corectx-live --set live.s3.existingSecret=corectx-live-keys \
+	--set live.bucket=corectx-live --set live.s3.existingSecret=corectx-live-keys --set live.allowCore=true \
 	--set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
 	--show-only templates/live.yaml --show-only templates/controller.yaml | k -n corectx apply -f - >/dev/null
 for target in spin serve; do
