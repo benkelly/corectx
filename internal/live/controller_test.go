@@ -867,8 +867,8 @@ func TestCoreJobScratch(t *testing.T) {
 	}
 }
 
-// corePause runs one core with a memory size, a dump rate, and a liveness budget.
-func corePause(t *testing.T, memKB, rate int64, budget time.Duration) (string, error) {
+// pauseRun runs one core with a memory size, a dump rate, and a liveness budget.
+func pauseRun(t *testing.T, memKB, rate int64, budget time.Duration) (string, error) {
 	t.Helper()
 	p := newFakeProc(t)
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
@@ -888,25 +888,25 @@ func corePause(t *testing.T, memKB, rate int64, budget time.Duration) (string, e
 func TestSnapshotCoreProbeBudget(t *testing.T) {
 	const rate = int64(128 << 20) // 128 MiB each second
 	budget := time.Second
-	name, err := corePause(t, (64<<20)>>10, rate, budget)
+	name, err := pauseRun(t, (64<<20)>>10, rate, budget)
 	if err != nil || name != "gdb" {
 		t.Errorf("64 MiB: debugger %q, err %v; want the dump. Half of 1s allows about 64 MiB", name, err)
 	}
-	name, err = corePause(t, (80<<20)>>10, rate, budget)
+	name, err = pauseRun(t, (80<<20)>>10, rate, budget)
 	est := time.Duration(float64(80<<20) / float64(rate) * float64(time.Second))
 	if err == nil || name != "" || !strings.Contains(err.Error(), est.String()) || !strings.Contains(err.Error(), budget.String()) ||
 		!strings.Contains(err.Error(), "live.dumpRate") || !strings.Contains(err.Error(), "83886080") || !strings.Contains(err.Error(), "134217728") {
 		t.Errorf("80 MiB: debugger %q, err %v; want %s and %s, and no dump", name, err, est, budget)
 	}
-	name, err = corePause(t, (80<<20)>>10, rate*4, budget)
+	name, err = pauseRun(t, (80<<20)>>10, rate*4, budget)
 	if err != nil || name != "gdb" {
 		t.Errorf("80 MiB at 4x rate: debugger %q, err %v; want the dump", name, err)
 	}
-	name, err = corePause(t, (80<<20)>>10, rate, 0)
+	name, err = pauseRun(t, (80<<20)>>10, rate, 0)
 	if err != nil || name != "gdb" {
 		t.Errorf("no budget: debugger %q, err %v; want the dump", name, err)
 	}
-	name, err = corePause(t, 0, rate, budget)
+	name, err = pauseRun(t, 0, rate, budget)
 	if err == nil || name != "" || !strings.Contains(err.Error(), "memory size") {
 		t.Errorf("no size: debugger %q, err %v; want a missing size, and no dump", name, err)
 	}
@@ -932,6 +932,19 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 	q, qerr := resource.ParseQuantity(env["CORECTX_LIVE_DUMP_RATE"])
 	if qerr != nil || q.Value() != 128<<20 || env["CORECTX_LIVE_LIVENESS_BUDGET"] != "1s" {
 		t.Errorf("env rate %q budget %q; want 128Mi and 1s", env["CORECTX_LIVE_DUMP_RATE"], env["CORECTX_LIVE_LIVENESS_BUDGET"])
+	}
+	stacks := newEnv(t, withPolicy(stackPod("web-1", "n1", "u2", probe)), req("s1", "web-1", "stacks", approvedBy("bob", "u2")))
+	stacks.reconcile(t)
+	if stacks.get(t, "s1").Status.Phase != Refused {
+		t.Errorf("stacks: %s; want Refused by live.maxPause", stacks.get(t, "s1").Status.Phase)
+	}
+	sj := (&Controller{Namespace: "corectx", Image: "img"}).job(&Request{
+		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "shop", UID: "uid-s1"},
+		Spec:       Spec{Kind: "stacks", Pod: "web-1", Requester: "alice"}}, stackPod("web-1", "n1", "u2", nil))
+	for _, v := range sj.Spec.Template.Spec.Containers[0].Env {
+		if v.Name == "CORECTX_LIVE_DUMP_RATE" {
+			t.Errorf("stacks has %s", v.Name)
+		}
 	}
 }
 

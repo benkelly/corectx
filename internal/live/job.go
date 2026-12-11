@@ -191,7 +191,16 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		env = append(env, corev1.EnvVar{Name: "CORECTX_LIVE_MAX_PAUSE", Value: c.MaxPause.String()})
 	}
 	if r.Spec.Kind == "core" {
-		env = append(env, corev1.EnvVar{Name: "CORECTX_LIVE_MAX_CORE_SIZE", Value: resource.NewQuantity(c.maxCore(), resource.BinarySI).String()})
+		budget := "0"
+		if name, _, err := PickContainer(pod, r.Spec.Container); err == nil {
+			if b, ok := livenessBudget(pod, name); ok {
+				budget = b.String()
+			}
+		}
+		env = append(env,
+			corev1.EnvVar{Name: "CORECTX_LIVE_MAX_CORE_SIZE", Value: resource.NewQuantity(c.maxCore(), resource.BinarySI).String()},
+			corev1.EnvVar{Name: "CORECTX_LIVE_DUMP_RATE", Value: resource.NewQuantity(c.dumpRate(), resource.BinarySI).String()},
+			corev1.EnvVar{Name: "CORECTX_LIVE_LIVENESS_BUDGET", Value: budget})
 	}
 	if scratch(r.Spec.Kind) {
 		env = append(env, corev1.EnvVar{Name: "HOME", Value: "/tmp"}) // dlv and perf write under $HOME
@@ -217,6 +226,14 @@ var scratchSize = resource.MustParse("3Gi")
 
 // coreScratchPad is room past the core and one copied file, for gdb.
 const coreScratchPad = 512 << 20
+
+// dumpRate is live.dumpRate. 0 means 128 MiB each second, the measured worst case.
+func (c *Controller) dumpRate() int64 {
+	if c.DumpRate > 0 {
+		return c.DumpRate
+	}
+	return 128 << 20
+}
 
 // maxCore is live.maxCoreSize. 0 means the default of 2 GiB.
 func (c *Controller) maxCore() int64 {

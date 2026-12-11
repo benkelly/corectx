@@ -33,6 +33,9 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 	if err := coreLimits(proc, pid, o); err != nil {
 		return nil, "", err
 	}
+	if err := corePause(proc, pid, o); err != nil {
+		return nil, "", err
+	}
 	core, root := filepath.Join(o.Dir, "core"), filepath.Join(o.Dir, "root")
 	d, err := debugTarget(ctx, proc, pid, start, o, root, func(exe string) (string, []string, string) {
 		return "gdb", []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none",
@@ -156,6 +159,25 @@ func freeSpace(dir string) (int64, error) {
 		return 0, err
 	}
 	return int64(st.Bavail) * int64(st.Bsize), nil
+}
+
+// corePause refuses a dump whose estimate is more than half the liveness budget.
+// The controller has no hostPID, so the Job applies this before gdb starts.
+func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
+	if o.DumpRate <= 0 || o.Budget <= 0 {
+		return nil
+	}
+	p, err := ReadProc(proc, pid)
+	if err != nil || p.VmSizeKB <= 0 {
+		return fmt.Errorf("cannot read the memory size of pid %d", pid)
+	}
+	size := p.VmSizeKB << 10
+	est := dumpEstimate(size, o.DumpRate)
+	if est <= o.Budget/2 {
+		return nil
+	}
+	return fmt.Errorf("a dump of %d bytes at live.dumpRate of %d bytes/s takes %s, more than half the liveness budget of %s",
+		size, o.DumpRate, est, o.Budget)
 }
 
 // FinishCore deletes the core file after upload, also when upload fails.

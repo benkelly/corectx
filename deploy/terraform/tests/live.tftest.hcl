@@ -14,6 +14,7 @@ run "live_bucket" {
     live_keep_cores         = "12h"
     live_allow_core         = true
     live_max_core_size      = "1Gi"
+    live_dump_rate          = "64Mi"
   }
   assert {
     condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "corectx-live"
@@ -35,12 +36,16 @@ run "live_bucket" {
     condition     = yamldecode(helm_release.corectx.values[0]).live.maxCoreSize == "1Gi"
     error_message = "live_max_core_size does not reach live.maxCoreSize"
   }
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).live.dumpRate == "64Mi"
+    error_message = "live_dump_rate does not reach live.dumpRate"
+  }
 }
 
 run "defaults" {
   command = plan
   assert {
-    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "" && yamldecode(helm_release.corectx.values[0]).live.keepCores == "24h" && yamldecode(helm_release.corectx.values[0]).live.allowCore == false && yamldecode(helm_release.corectx.values[0]).live.maxCoreSize == "2Gi"
-    error_message = "the defaults differ from the chart: live.bucket empty, live.keepCores 24h, live.allowCore false, live.maxCoreSize 2Gi"
+    condition     = yamldecode(helm_release.corectx.values[0]).live.bucket == "" && yamldecode(helm_release.corectx.values[0]).live.keepCores == "24h" && yamldecode(helm_release.corectx.values[0]).live.allowCore == false && yamldecode(helm_release.corectx.values[0]).live.maxCoreSize == "2Gi" && yamldecode(helm_release.corectx.values[0]).live.dumpRate == "128Mi"
+    error_message = "the defaults differ from the chart: live.bucket empty, live.keepCores 24h, live.allowCore false, live.maxCoreSize 2Gi, live.dumpRate 128Mi"
   }
 }

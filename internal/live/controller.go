@@ -54,6 +54,7 @@ type Controller struct {
 	KeepCores         time.Duration // the controller deletes a live result after this time
 	AllowCore         bool          // live.allowCore: false refuses every core request
 	MaxCoreSize       int64         // live.maxCoreSize in bytes. 0 means 2 GiB
+	DumpRate          int64         // live.dumpRate in bytes each second. 0 means 128 MiB
 	Events            *slog.Logger
 	Now               func() time.Time
 }
@@ -191,9 +192,12 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 			if starting(pod, name) {
 				return 0, c.finish(ctx, r, Refused, "the container is still starting: its liveness probe is off until the startup probe passes, so a pause could restart it. Try again later")
 			}
-			if budget, ok := livenessBudget(pod, name); ok && 2*c.MaxPause > budget {
-				return 0, c.finish(ctx, r, Refused, fmt.Sprintf("live.maxPause of %s is more than half the liveness budget of %s of container %s, so a pause could restart it",
-					c.MaxPause, budget, name))
+			// NOTE: no hostPID here, so the Job applies the core estimate. Move that refusal here if this process can read the target size.
+			if r.Spec.Kind != "core" {
+				if budget, ok := livenessBudget(pod, name); ok && 2*c.MaxPause > budget {
+					return 0, c.finish(ctx, r, Refused, fmt.Sprintf("live.maxPause of %s is more than half the liveness budget of %s of container %s, so a pause could restart it",
+						c.MaxPause, budget, name))
+				}
 			}
 			if wait := cooldown(reqs, r, now); wait > 0 {
 				return 0, c.finish(ctx, r, Refused, fmt.Sprintf("the pod had a stopping inspection less than %s ago. Try again in %s", stopCooldown, wait.Round(time.Second)))
@@ -536,6 +540,14 @@ const stopCooldown = 60 * time.Second
 
 // stops is true for the kinds that stop the process while they run.
 func stops(kind string) bool { return kind == "stacks" || kind == "core" }
+
+// dumpEstimate is the pause of a core of size bytes at rate bytes each second.
+func dumpEstimate(size, rate int64) time.Duration {
+	if rate <= 0 || size <= 0 {
+		return 0
+	}
+	return time.Duration(float64(size) / float64(rate) * float64(time.Second))
+}
 
 // livenessBudget is the shortest time to a restart when a pause starts just before a
 // probe: (failureThreshold - 1) x periodSeconds + timeoutSeconds, with the defaults of

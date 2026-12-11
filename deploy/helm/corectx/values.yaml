@@ -66,6 +66,9 @@ live:
   # The length of the core file. This is VmSize, not the resident size.
   # The Job refuses a longer file before the dump.
   maxCoreSize: 2Gi
+  # Bytes each second for the core pause estimate. The Job refuses a dump whose
+  # estimate is more than half the liveness budget.
+  dumpRate: 128Mi
   # The MCP server refuses a new request when this many are open in the namespace.
   maxOpenRequests: 20
   # Namespaces where the MCP server can create requests. Empty means every namespace.

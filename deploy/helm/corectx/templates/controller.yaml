@@ -132,6 +132,8 @@ spec:
               value: {{ .Values.live.maxPause | quote }}
             - name: CORECTX_LIVE_MAX_CORE_SIZE
               value: {{ .Values.live.maxCoreSize | quote }}
+            - name: CORECTX_LIVE_DUMP_RATE
+              value: {{ .Values.live.dumpRate | quote }}
             # The Jobs write their results to live/<id>/ with these settings.
             - name: S3_ENDPOINT
               value: {{ required "s3.endpoint is required" .Values.s3.endpoint | quote }}
