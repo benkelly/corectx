@@ -22,7 +22,11 @@ func coreOpts(t *testing.T, d *fakeDebugger, exe string, size int) SnapshotOptio
 	o.Run = func(ctx context.Context, name string, args []string, stdin string) (string, error) {
 		for _, a := range args {
 			if path, ok := strings.CutPrefix(a, "gcore "); ok && size >= 0 {
-				os.WriteFile(path, make([]byte, size), 0o600)
+				body := make([]byte, size)
+				if size >= 120 {
+					copy(body, elfCore(size-120, size-120))
+				}
+				os.WriteFile(path, body, 0o600)
 			}
 		}
 		return d.run(ctx, name, args, stdin)
