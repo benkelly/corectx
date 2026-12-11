@@ -18,7 +18,6 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- if and .Values.live.allowCore (not .Values.live.bucket) -}}
 {{- fail "live.allowCore needs live.bucket, so that the controller deletes each core after live.keepCores" -}}
 {{- end -}}
-{{- /* keepCoresFloor 360 */ -}}
 {{- $floor := 360 -}}
 {{- $base := mustToDate "2006-01-02T15:04:05Z" "2000-01-01T00:00:00Z" -}}
 {{- $secs := sub (unixEpoch (dateModify (toString .Values.live.keepCores) $base)) (unixEpoch $base) -}}
