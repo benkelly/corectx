@@ -39,6 +39,8 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_PAUSE | grep -q '"5s"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_CORE_SIZE | grep -q '"2Gi"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.maxCoreSize=1Gi --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_CORE_SIZE | grep -q '"1Gi"'
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_DUMP_RATE | grep -q '"128Mi"'
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.dumpRate=64Mi --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_DUMP_RATE | grep -q '"64Mi"'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -c '^kind: RoleBinding$$')" = 2
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop}' --show-only templates/mcp.yaml | grep -q '^kind: ClusterRoleBinding$$'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set-json mcp.maxResult=1000000 --set-json live.maxOpenRequests=1000000 --set-json live.maxJobsPerNode=1000000 --set-json live.maxJobsPerCluster=1000000 | grep -c 'value: "1000000"')" = 4

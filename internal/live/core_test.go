@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 var coreMeta = ResultMeta{Time: "2026-12-08T12:00:00Z", Namespace: "demo", Pod: "spin", Kind: "core", Node: "n1"}
@@ -314,5 +315,22 @@ func TestSnapshotCoreFile(t *testing.T) {
 	}
 	if n, err := freeSpace(t.TempDir()); err != nil || n <= 0 {
 		t.Errorf("freeSpace = %d, %v; want the free bytes of the folder", n, err)
+	}
+}
+
+// TestCoreDumpLimit: with no liveness probe, gdb still stops. The limit is twice the
+// estimate, and never later than the core Job deadline of 300s.
+func TestCoreDumpLimit(t *testing.T) {
+	if CoreDumpLimit(10*time.Second) != 20*time.Second {
+		t.Errorf("10s estimate: %s; want 20s", CoreDumpLimit(10*time.Second))
+	}
+	if CoreDumpLimit(200*time.Second) != 300*time.Second {
+		t.Errorf("200s estimate: %s; want the 300s cap", CoreDumpLimit(200*time.Second))
+	}
+	if CoreDumpLimit(0) != 300*time.Second {
+		t.Errorf("no estimate: %s; want the 300s cap", CoreDumpLimit(0))
+	}
+	if deadline(Spec{Kind: "core"}) != 300 {
+		t.Errorf("core Job deadline %d; want 300, the same cap", deadline(Spec{Kind: "core"}))
 	}
 }

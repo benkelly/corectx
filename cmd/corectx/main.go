@@ -227,6 +227,7 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxJobsPerCluster: envInt("CORECTX_LIVE_MAX_JOBS_PER_CLUSTER", 10),
 		MaxPause:          envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second),
 		MaxCoreSize:       envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi"),
+		DumpRate:          envQuantity("CORECTX_LIVE_DUMP_RATE", "128Mi"),
 		S3:                liveS3Config(),
 		KeepCores:         envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour),
 		AllowCore:         os.Getenv("CORECTX_LIVE_ALLOW_CORE") == "true",

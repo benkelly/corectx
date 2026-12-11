@@ -109,6 +109,12 @@ variable "live_max_core_size" {
   default     = "2Gi"
 }
 
+variable "live_dump_rate" {
+  description = "Bytes each second for the core pause estimate. The estimate uses the resident size plus swap."
+  type        = string
+  default     = "128Mi"
+}
+
 variable "redaction_names" {
   description = "More secret names for the values that get_frame and get_locals return."
   type        = list(string)

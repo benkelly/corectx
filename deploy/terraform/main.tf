@@ -38,6 +38,7 @@ resource "helm_release" "corectx" {
         keepCores   = var.live_keep_cores
         allowCore   = var.live_allow_core
         maxCoreSize = var.live_max_core_size
+        dumpRate    = var.live_dump_rate
       }
       redaction = { names = var.redaction_names, patterns = var.redaction_patterns, strict = var.redaction_strict }
     }),

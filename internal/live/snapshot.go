@@ -47,6 +47,10 @@ type SnapshotOptions struct {
 	MaxCore int64
 	// Free reads the free bytes of a folder. Nil means statfs of the folder.
 	Free func(dir string) (int64, error)
+	// DumpRate is live.dumpRate in bytes each second. 0 skips the pause estimate.
+	DumpRate int64
+	// Budget is the liveness budget of the container. 0 means the container has no probe.
+	Budget time.Duration
 }
 
 // Snapshot picks the process of a container, and takes the stacks of all its threads.
