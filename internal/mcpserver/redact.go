@@ -44,10 +44,11 @@ var (
 // Redactor masks secret values in debugger output. Redaction by name and shape cannot
 // be complete: a secret with no known name and no known shape passes.
 type Redactor struct {
-	names     *regexp.Regexp
-	nameValue *regexp.Regexp // NAME=value in a string: environ, argv, URL queries
-	jsonValue *regexp.Regexp // \"name\":\"value\" in a string: a JSON body
-	patterns  []*regexp.Regexp
+	names      *regexp.Regexp
+	nameValue  *regexp.Regexp // NAME=value in a string: environ, argv, URL queries
+	jsonValue  *regexp.Regexp // \"name\":\"value\" in a string: a JSON body
+	jsonScalar *regexp.Regexp // \"name\": number, true, false, or null in a string
+	patterns   []*regexp.Regexp
 }
 
 // NewRedactor builds a Redactor with the built-in rules, and the operator's names and
@@ -64,11 +65,13 @@ func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
 		words += "|" + regexp.QuoteMeta(n)
 	}
 	name := `[\w.-]*(?:` + words + `)[\w.-]*`
-	quoted := `\\"(?:[^"\\]|\\[^"])*\\"` // a string inside a string, with \" around it
+	quoted := `\\"(?:[^"\\]|\\\\\\"|\\[^"])*\\"` // \"...\" in a string. \\\" is an escaped quote, not the end.
+	scalar := `(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)`
 	r := &Redactor{
-		names:     regexp.MustCompile(`(?i)` + words),
-		nameValue: regexp.MustCompile(`(?i)\b(` + name + `)=('[^']*'|` + quoted + `|[^\s&"',;\\]+)`),
-		jsonValue: regexp.MustCompile(`(?i)(\\"` + name + `\\"\s*:\s*)` + quoted),
+		names:      regexp.MustCompile(`(?i)` + words),
+		nameValue:  regexp.MustCompile(`(?i)\b(` + name + `)=('[^']*'|` + quoted + `|[^\s&"',;\\]+)`),
+		jsonValue:  regexp.MustCompile(`(?i)(\\"` + name + `\\"\s*:\s*)` + quoted),
+		jsonScalar: regexp.MustCompile(`(?i)(\\"` + name + `\\"\s*:\s*)` + scalar + `\b`),
 	}
 	patterns, err := ruleList("CORECTX_REDACT_PATTERNS", patternsJSON)
 	if err != nil {
@@ -133,6 +136,7 @@ func (r *Redactor) RedactCount(s string) (string, map[string]int) {
 		s = re.ReplaceAllString(s, repl)
 	}
 	replace("json", r.jsonValue, `${1}\"`+redacted+`\"`)
+	replace("json", r.jsonScalar, `${1}`+redacted)
 	replace("name-value", r.nameValue, "${1}="+redacted)
 	for _, sh := range shapes {
 		replace(sh.rule, sh.re, sh.repl)
