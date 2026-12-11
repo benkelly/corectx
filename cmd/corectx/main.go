@@ -360,7 +360,8 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 	if maxResult < 1000 {
 		log.Fatalf("CORECTX_MCP_MAX_RESULT is %d; it must be at least 1000", maxResult)
 	}
-	o := mcpserver.Options{Redact: red, Strict: strict == "true", MaxResult: maxResult}
+	o := mcpserver.Options{Redact: red, Strict: strict == "true", MaxResult: maxResult,
+		KeepCores: envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour)}
 	if !liveEnabled(stdio) {
 		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
 			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")

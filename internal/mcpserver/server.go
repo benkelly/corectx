@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/benkelly/corectx/internal/analyse"
@@ -50,12 +51,14 @@ type handlers struct {
 	strict    bool
 	events    *slog.Logger
 	maxResult int
+	keepCores time.Duration
+	now       func() time.Time // tests. Nil means time.Now.
 	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error)
 	mu        sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
 }
 
 // New returns an MCP server. cache is a folder for downloaded crashes.
-// NOTE: the cache is never pruned. Run with a size-limited volume.
+// NOTE: crash folders are not pruned. A size-limited volume still bounds them.
 func New(store Store, cache string) *mcp.Server {
 	return NewServer(store, cache, Options{})
 }
@@ -67,7 +70,8 @@ type Options struct {
 	Strict bool         // strict mode for every result of get_frame and get_locals
 	Events *slog.Logger // the "values read" events, or nil for slog.Default()
 
-	MaxResult int // the budget of each tool result and resource read in characters, or 0 for DefaultMaxResult
+	MaxResult int           // the budget of each tool result and resource read in characters, or 0 for DefaultMaxResult
+	KeepCores time.Duration // drop a cached live core after this. 0 drops none
 
 	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error) // tests
 }
@@ -76,7 +80,7 @@ type Options struct {
 func NewServer(store Store, cache string, o Options) *mcp.Server {
 	h := &handlers{store: store, cache: cache, redactor: cmp.Or(o.Redact, defaultRedactor),
 		strict: o.Strict, events: cmp.Or(o.Events, slog.Default()), maxResult: cmp.Or(o.MaxResult, DefaultMaxResult),
-		frameVars: o.frameVars}
+		keepCores: o.KeepCores, frameVars: o.frameVars}
 	if h.frameVars == nil {
 		h.frameVars = analyse.FrameVars
 	}
@@ -330,6 +334,10 @@ func (h *handlers) getThread(ctx context.Context, _ *mcp.CallToolRequest, a thre
 func (h *handlers) fetch(ctx context.Context, id string) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.dropOldLiveCores()
+	if h.liveCoreExpired(id) {
+		return "", fmt.Errorf("live core %s is older than live.keepCores", id)
+	}
 	dir := filepath.Join(h.cache, id)
 	if _, err := os.Stat(filepath.Join(dir, "core")); err == nil {
 		return dir, nil
@@ -354,6 +362,39 @@ func (h *handlers) fetch(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	return dir, nil
+}
+
+func (h *handlers) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// liveCoreExpired reports whether id is a live core older than live.keepCores.
+func (h *handlers) liveCoreExpired(id string) bool {
+	if h.keepCores <= 0 {
+		return false
+	}
+	created, ok := live.IDCreated(id)
+	return ok && !created.After(h.clock().Add(-h.keepCores))
+}
+
+// dropOldLiveCores deletes cached live cores older than live.keepCores. The age is the
+// creation time in the ID, the same rule as the controller. Crash folders stay.
+func (h *handlers) dropOldLiveCores() {
+	if h.keepCores <= 0 || h.cache == "" {
+		return
+	}
+	es, err := os.ReadDir(h.cache)
+	if err != nil {
+		return
+	}
+	for _, e := range es {
+		if e.IsDir() && h.liveCoreExpired(e.Name()) {
+			os.RemoveAll(filepath.Join(h.cache, e.Name()))
+		}
+	}
 }
 
 func (h *handlers) vars(ctx context.Context, a frameArgs, what string) (string, error) {

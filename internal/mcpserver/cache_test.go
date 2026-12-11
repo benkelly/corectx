@@ -85,7 +85,7 @@ func TestPruneLiveCache(t *testing.T) {
 	cache := t.TempDir()
 	old := liveCacheID(now.Add(-keep).Unix())
 	young := liveCacheID(now.Add(-keep).Add(time.Second).Unix())
-	crash := "1796653023-10255"
+	crash := "1000000000-10255" // old clock time, but not a live ID
 	for _, name := range []string{old, young, crash, old + ".tmp-1"} {
 		dir := filepath.Join(cache, name)
 		if err := os.Mkdir(dir, 0o755); err != nil {
