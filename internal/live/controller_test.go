@@ -882,9 +882,7 @@ func pauseRunSizes(t *testing.T, fileKB, rssKB, swapKB, rate int64, budget time.
 	if fileKB > 0 {
 		p.vmSize(7, fileKB)
 	}
-	if rssKB > 0 {
-		p.statusKB(7, "VmRSS", rssKB)
-	}
+	p.statusKB(7, "VmRSS", rssKB)
 	if swapKB > 0 {
 		p.statusKB(7, "VmSwap", swapKB)
 	}
@@ -920,14 +918,18 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 		t.Errorf("no budget: debugger %q, err %v; want the dump", name, err)
 	}
 	name, err = pauseRun(t, 0, rate, budget)
-	if err == nil || name != "" || !strings.Contains(err.Error(), "memory size") {
-		t.Errorf("no size: debugger %q, err %v; want a missing size, and no dump", name, err)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "resident size") {
+		t.Errorf("no size: debugger %q, err %v; want a missing resident size, and no dump", name, err)
 	}
 	// The estimate uses the resident size, not VmSize. 80 MiB resident is over half of 1 s.
 	// 400 MiB of VmSize must not be the number in the error.
 	name, err = pauseRunSizes(t, (400<<20)>>10, (80<<20)>>10, 0, rate, budget)
 	if err == nil || name != "" || !strings.Contains(err.Error(), "83886080") || strings.Contains(err.Error(), "419430400") {
 		t.Errorf("resident 80 MiB, VmSize 400 MiB: debugger %q, err %v; want 83886080, not the virtual size", name, err)
+	}
+	name, err = pauseRunSizes(t, (1<<20)>>10, (40<<20)>>10, (40<<20)>>10, rate, budget)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "83886080") {
+		t.Errorf("40 MiB resident plus 40 MiB swap: debugger %q, err %v; want 83886080", name, err)
 	}
 
 	// The controller has no hostPID, so it does not apply live.maxPause to core. A 1s

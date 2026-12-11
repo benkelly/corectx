@@ -207,9 +207,13 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 	if msg := c.overLimit(*jobs, pod, r); msg != "" {
 		return left, c.pending(ctx, r, "waiting: "+msg)
 	}
-	j, err := c.Kube.BatchV1().Jobs(c.Namespace).Create(ctx, c.job(r, pod), metav1.CreateOptions{})
+	spec := c.job(r, pod)
+	if bad := badCoreBudget(spec); bad != "" {
+		return 0, c.finish(ctx, r, Refused, "cannot read the liveness budget of the container: "+bad)
+	}
+	j, err := c.Kube.BatchV1().Jobs(c.Namespace).Create(ctx, spec, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
-		j, err = c.Kube.BatchV1().Jobs(c.Namespace).Get(ctx, c.job(r, pod).Name, metav1.GetOptions{})
+		j, err = c.Kube.BatchV1().Jobs(c.Namespace).Get(ctx, spec.Name, metav1.GetOptions{})
 	}
 	if err != nil {
 		return left, err

@@ -162,22 +162,40 @@ func freeSpace(dir string) (int64, error) {
 }
 
 // corePause refuses a dump whose estimate is more than half the liveness budget.
+// The estimate uses the resident size plus swap. That size tracks the dump time.
 // The controller has no hostPID, so the Job applies this before gdb starts.
 func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
 	if o.DumpRate <= 0 || o.Budget <= 0 {
 		return nil
 	}
 	p, err := ReadProc(proc, pid)
-	if err != nil || p.VmSizeKB <= 0 {
-		return fmt.Errorf("cannot read the memory size of pid %d", pid)
+	disk := int64(0)
+	if err == nil {
+		disk = (p.RSSKB + p.SwapKB) << 10
 	}
-	size := p.VmSizeKB << 10
-	est := dumpEstimate(size, o.DumpRate)
+	if err != nil || disk <= 0 {
+		return fmt.Errorf("cannot read the resident size of pid %d", pid)
+	}
+	est := dumpEstimate(disk, o.DumpRate)
 	if est <= o.Budget/2 {
 		return nil
 	}
 	return fmt.Errorf("a dump of %d bytes at live.dumpRate of %d bytes/s takes %s, more than half the liveness budget of %s",
-		size, o.DumpRate, est, o.Budget)
+		disk, o.DumpRate, est, o.Budget)
+}
+
+// coreDeadlineSeconds is the core Job deadline, and the latest gdb may run.
+const coreDeadlineSeconds = 300
+
+// CoreDumpLimit is the time limit of gdb for one core. It is twice the estimate, and
+// never later than the core Job deadline. The last stage passes this to RunDebugger.
+// NOTE: the cap equals the Job deadline. Shorten the gdb limit if detach races that deadline.
+func CoreDumpLimit(est time.Duration) time.Duration {
+	cap := time.Duration(coreDeadlineSeconds) * time.Second
+	if est <= 0 {
+		return cap
+	}
+	return min(2*est, cap)
 }
 
 // FinishCore deletes the core file after upload, also when upload fails.

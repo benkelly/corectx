@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -89,7 +90,7 @@ func deadline(s Spec) int64 {
 	case "ping":
 		return 60
 	case "core":
-		return 300
+		return coreDeadlineSeconds
 	}
 	return int64(max(s.Seconds, 10)) + 60
 }
@@ -164,6 +165,23 @@ func nodeKey(name string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// badCoreBudget is set when a core Job has no usable liveness budget. "0" means no
+// probe. Any other value must be a duration. A failed container choice is not "0".
+func badCoreBudget(j *batchv1.Job) string {
+	if len(j.Spec.Template.Spec.Containers) == 0 {
+		return ""
+	}
+	for _, v := range j.Spec.Template.Spec.Containers[0].Env {
+		if v.Name != "CORECTX_LIVE_LIVENESS_BUDGET" || v.Value == "0" {
+			continue
+		}
+		if _, err := time.ParseDuration(v.Value); err != nil {
+			return v.Value
+		}
+	}
+	return ""
+}
+
 // jobEnv tells the Job where to write its result.
 func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 	env := []corev1.EnvVar{
@@ -173,9 +191,12 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		{Name: "CORECTX_LIVE_POD", Value: r.Spec.Pod},
 		{Name: "CORECTX_LIVE_REQUEST", Value: r.Name},
 	}
+	var name, id string
+	var pickErr error
 	if r.Spec.Kind != "ping" {
-		// The controller checked the choice before it built the Job.
-		name, id, _ := PickContainer(pod, r.Spec.Container)
+		// The controller checked the choice before it built the Job. One pick here.
+		// A second pick that fails must not become a budget of 0.
+		name, id, pickErr = PickContainer(pod, r.Spec.Container)
 		seconds := r.Spec.Seconds
 		if seconds == 0 {
 			seconds = 10
@@ -191,11 +212,12 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		env = append(env, corev1.EnvVar{Name: "CORECTX_LIVE_MAX_PAUSE", Value: c.MaxPause.String()})
 	}
 	if r.Spec.Kind == "core" {
+		// 0 means no probe, and the Job allows the dump. A failed choice is not that.
 		budget := "0"
-		if name, _, err := PickContainer(pod, r.Spec.Container); err == nil {
-			if b, ok := livenessBudget(pod, name); ok {
-				budget = b.String()
-			}
+		if pickErr != nil {
+			budget = "error"
+		} else if b, ok := livenessBudget(pod, name); ok {
+			budget = b.String()
 		}
 		env = append(env,
 			corev1.EnvVar{Name: "CORECTX_LIVE_MAX_CORE_SIZE", Value: resource.NewQuantity(c.maxCore(), resource.BinarySI).String()},
