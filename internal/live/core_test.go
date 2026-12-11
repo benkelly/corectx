@@ -187,13 +187,20 @@ func TestSnapshotCoreWhole(t *testing.T) {
 	}
 }
 
-// coreLimit runs one core with a memory size, a max size, and a free-space reading.
-func coreLimit(t *testing.T, memKB, maxCore, free int64, freeErr error) (string, map[string][]byte, error) {
+// coreLimit runs one core with a file length, a resident size, a swap size, a max
+// size, and a free-space reading.
+func coreLimit(t *testing.T, fileKB, rssKB, swapKB, maxCore, free int64, freeErr error) (string, map[string][]byte, error) {
 	t.Helper()
 	p := newFakeProc(t)
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
-	if memKB > 0 {
-		p.vmSize(7, memKB)
+	if fileKB > 0 {
+		p.vmSize(7, fileKB)
+	}
+	if rssKB > 0 {
+		p.statusKB(7, "VmRSS", rssKB)
+	}
+	if swapKB > 0 {
+		p.statusKB(7, "VmSwap", swapKB)
 	}
 	d := &fakeDebugger{}
 	o := coreOpts(t, d, "/bin/sh", 1<<20)
@@ -207,7 +214,7 @@ func coreLimit(t *testing.T, memKB, maxCore, free int64, freeErr error) (string,
 // dump and names both numbers (L3 criterion 3).
 func TestSnapshotCoreLimits(t *testing.T) {
 	mem, maxCore := int64(3<<20), int64(2<<20)
-	name, files, err := coreLimit(t, mem>>10, maxCore, 1<<40, nil)
+	name, files, err := coreLimit(t, mem>>10, mem>>10, 0, maxCore, 1<<40, nil)
 	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "live.maxCoreSize") ||
 		!strings.Contains(err.Error(), strconv.FormatInt(mem, 10)) || !strings.Contains(err.Error(), strconv.FormatInt(maxCore, 10)) {
 		t.Errorf("debugger %q, files %v, err %v; want both numbers, and no dump", name, files, err)
@@ -215,24 +222,34 @@ func TestSnapshotCoreLimits(t *testing.T) {
 
 	// Free space between the memory size and twice that size must still fail.
 	mem, free := int64(1<<20), int64(1<<20)+int64(1<<19)
-	name, files, err = coreLimit(t, mem>>10, 2<<20, free, nil)
+	name, files, err = coreLimit(t, mem>>10, mem>>10, 0, 2<<20, free, nil)
 	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "free space") ||
 		!strings.Contains(err.Error(), strconv.FormatInt(free, 10)) || !strings.Contains(err.Error(), strconv.FormatInt(2*mem, 10)) {
 		t.Errorf("debugger %q, files %v, err %v; want the free space and twice the memory size, and no dump", name, files, err)
 	}
 
-	name, _, err = coreLimit(t, 0, 2<<20, 1<<40, nil)
+	name, _, err = coreLimit(t, 0, 0, 0, 2<<20, 1<<40, nil)
 	if err == nil || name != "" || !strings.Contains(err.Error(), "memory size") {
 		t.Errorf("debugger %q, err %v; want a missing memory size, and no dump", name, err)
 	}
-	name, _, err = coreLimit(t, (1<<20)>>10, 2<<20, 0, fmt.Errorf("statfs failed"))
+	name, _, err = coreLimit(t, (1<<20)>>10, (1<<20)>>10, 0, 2<<20, 0, fmt.Errorf("statfs failed"))
 	if err == nil || name != "" || !strings.Contains(err.Error(), "free space") {
 		t.Errorf("debugger %q, err %v; want the free-space error, and no dump", name, err)
 	}
 
-	name, _, err = coreLimit(t, (1<<20)>>10, 2<<20, 4<<20, nil)
+	name, _, err = coreLimit(t, (1<<20)>>10, (1<<20)>>10, 0, 2<<20, 4<<20, nil)
 	if err != nil || name != "gdb" {
 		t.Errorf("debugger %q, err %v; want the dump", name, err)
+	}
+
+	// The free-space check uses resident plus swap, not the file length.
+	// 1 MiB file, 1 MiB resident, 1 MiB swap, 3 MiB free: twice the disk estimate is 4 MiB.
+	file, disk := int64(1<<20), int64(2<<20)
+	free = int64(3 << 20)
+	name, files, err = coreLimit(t, file>>10, (1<<20)>>10, (1<<20)>>10, 8<<20, free, nil)
+	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "free space") ||
+		!strings.Contains(err.Error(), strconv.FormatInt(2*disk, 10)) || strings.Contains(err.Error(), strconv.FormatInt(2*file, 10)) {
+		t.Errorf("debugger %q, files %v, err %v; want twice the resident size plus swap, not twice the file length", name, files, err)
 	}
 }
 
@@ -290,7 +307,7 @@ func TestSnapshotCoreFile(t *testing.T) {
 	}
 
 	mem, free := int64(1<<20), int64(1<<20)+int64(1<<19)
-	name, files, err := coreLimit(t, mem>>10, 2<<20, free, nil)
+	name, files, err := coreLimit(t, mem>>10, mem>>10, 0, 2<<20, free, nil)
 	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), strconv.FormatInt(free, 10)) ||
 		!strings.Contains(err.Error(), strconv.FormatInt(2*mem, 10)) {
 		t.Errorf("debugger %q, files %v, err %v; want both numbers, and no dump", name, files, err)
