@@ -303,6 +303,8 @@ func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 	switch {
 	case err != nil:
 		return ""
+	case p.Start != before.Start:
+		return fmt.Sprintf("The process %d ended, and the PID may name another process now, so the Job sent no signal", pid)
 	case p.State != "T" && p.State != "t" && resumed:
 		return fmt.Sprintf("The debugger left the process %d stopped, and the Job resumed it with SIGCONT", pid)
 	case p.State != "T" && p.State != "t":
