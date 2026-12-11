@@ -1,9 +1,11 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,5 +144,75 @@ func TestPruneLiveCache(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(kept, old)); err != nil {
 		t.Errorf("keepCores 0: %v; want the folder", err)
+	}
+}
+
+// TestPruneLiveCacheIdle: the cache drops an old live core at start and on a timer.
+// No fetch runs. The age comes from the fake clock.
+func TestPruneLiveCacheIdle(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	keep := 24 * time.Hour
+	cache := t.TempDir()
+	old := liveCacheID(now.Add(-keep).Unix())
+	if err := os.Mkdir(filepath.Join(cache, old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, old, "core"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tick := make(chan time.Time)
+	h := &handlers{
+		cache: cache, keepCores: keep,
+		now:   func() time.Time { return now },
+		after: func(time.Duration) <-chan time.Time { return tick },
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go h.pruneCacheLoop(ctx)
+	waitGone(t, filepath.Join(cache, old))
+
+	young := liveCacheID(now.Add(-time.Hour).Unix())
+	if err := os.Mkdir(filepath.Join(cache, young), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(keep)
+	tick <- time.Now()
+	waitGone(t, filepath.Join(cache, young))
+	cancel()
+}
+
+func waitGone(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("%s still exists; want not exist, with no fetch", path)
+}
+
+// TestPruneLiveCacheDeleteError: a core that cannot be deleted is logged with its ID.
+func TestPruneLiveCacheDeleteError(t *testing.T) {
+	var log bytes.Buffer
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	id := liveCacheID(now.Add(-48 * time.Hour).Unix())
+	cache := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cache, id), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := &handlers{
+		cache: cache, keepCores: 24 * time.Hour,
+		now:    func() time.Time { return now },
+		events: slog.New(slog.NewTextHandler(&log, nil)),
+		remove: func(string) error { return errors.New("busy") },
+	}
+	h.dropOldLiveCores()
+	if !strings.Contains(log.String(), id) || !strings.Contains(log.String(), "busy") {
+		t.Errorf("log %q; want the id and the error", log.String())
+	}
+	if _, err := os.Stat(filepath.Join(cache, id)); err != nil {
+		t.Errorf("failed delete removed the folder: %v", err)
 	}
 }
