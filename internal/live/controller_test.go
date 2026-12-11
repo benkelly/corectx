@@ -820,6 +820,53 @@ func TestSnapshotJobSpec(t *testing.T) {
 	}
 }
 
+// TestCoreJobScratch: a core Job gets a scratch folder of live.maxCoreSize plus the
+// per-file copy limit plus 512 MiB. With the default, that is 3.5 GiB. Other kinds stay
+// at 3 GiB (L3 stage B).
+func TestCoreJobScratch(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-0", UID: "u1"},
+		Spec: corev1.PodSpec{NodeName: "n1", Containers: []corev1.Container{{Name: "app"}}}}
+	for _, maxCore := range []int64{0, 2 << 30, 1 << 30} {
+		c := &Controller{Namespace: "corectx", Image: "img", MaxCoreSize: maxCore}
+		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
+			Spec: Spec{Kind: "core", Pod: "web-0", Requester: "alice", Container: "app"}}
+		j := c.job(r, pod)
+		ps := j.Spec.Template.Spec
+		configured := maxCore
+		if configured <= 0 {
+			configured = 2 << 30
+		}
+		want := resource.NewQuantity(configured+DefaultLimits.File+512<<20, resource.BinarySI)
+		got := ps.Volumes[0].EmptyDir.SizeLimit
+		ephemeral := ps.Containers[0].Resources.Limits[corev1.ResourceEphemeralStorage]
+		if got == nil || got.Cmp(*want) != 0 || ephemeral.Cmp(*got) != 0 {
+			t.Errorf("maxCore %d: volume %v, ephemeral %v; want %s", maxCore, got, ephemeral, want)
+		}
+		var raw string
+		for _, v := range ps.Containers[0].Env {
+			if v.Name == "CORECTX_LIVE_MAX_CORE_SIZE" {
+				raw = v.Value
+			}
+		}
+		q, err := resource.ParseQuantity(raw)
+		if err != nil || q.Value() != configured {
+			t.Errorf("maxCore %d: env %q, %v; want %d bytes", maxCore, raw, err, configured)
+		}
+	}
+	c := &Controller{Namespace: "corectx", Image: "img", MaxCoreSize: 2 << 30}
+	r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
+		Spec: Spec{Kind: "stacks", Pod: "web-0", Requester: "alice"}}
+	j := c.job(r, pod)
+	if got := j.Spec.Template.Spec.Volumes[0].EmptyDir.SizeLimit; got == nil || got.Cmp(scratchSize) != 0 {
+		t.Errorf("stacks volume %v; want %s", got, scratchSize.String())
+	}
+	for _, v := range j.Spec.Template.Spec.Containers[0].Env {
+		if v.Name == "CORECTX_LIVE_MAX_CORE_SIZE" {
+			t.Errorf("stacks has %s=%s", v.Name, v.Value)
+		}
+	}
+}
+
 // TestControllerJobKilledWarns: a stopping Job that ended with no message died before it
 // could check the target. The request must tell a person that the process may be stopped.
 func TestControllerJobKilledWarns(t *testing.T) {
