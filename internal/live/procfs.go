@@ -24,7 +24,8 @@ type Proc struct {
 	CPU         uint64 // user and system time in clock ticks
 	Threads     int
 	RSSKB       int64
-	VmSizeKB    int64 // VmSize. The core file can be larger than the resident set
+	VmSizeKB    int64 // VmSize. The core file length tracks this, not the bytes on disk
+	SwapKB      int64 // VmSwap. Resident plus swap is the disk estimate
 	Voluntary   int64 // context switches
 	Involuntary int64
 }
@@ -90,6 +91,8 @@ func ReadProc(proc fs.FS, pid int) (Proc, error) {
 				p.RSSKB = n
 			case "VmSize":
 				p.VmSizeKB = n
+			case "VmSwap":
+				p.SwapKB = n
 			case "voluntary_ctxt_switches":
 				p.Voluntary = n
 			case "nonvoluntary_ctxt_switches":

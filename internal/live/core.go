@@ -115,8 +115,9 @@ func coreWhole(path, gdbOut string) error {
 	return nil
 }
 
-// coreLimits refuses a dump that cannot fit. It reads VmSize, because gcore writes the
-// mappings. The resident size can be smaller than the core file.
+// coreLimits refuses a dump that cannot fit. live.maxCoreSize limits the file length,
+// which is VmSize. The free-space check uses the resident size plus swap. That is what
+// lands on disk. A Go process can have a file length far above that.
 func coreLimits(proc fs.FS, pid int, o SnapshotOptions) error {
 	if o.MaxCore <= 0 {
 		return nil
@@ -125,9 +126,13 @@ func coreLimits(proc fs.FS, pid int, o SnapshotOptions) error {
 	if err != nil || p.VmSizeKB <= 0 {
 		return fmt.Errorf("cannot read the memory size of pid %d", pid)
 	}
-	size := p.VmSizeKB << 10
-	if size > o.MaxCore {
-		return fmt.Errorf("memory %d bytes is over live.maxCoreSize of %d bytes", size, o.MaxCore)
+	fileLen := p.VmSizeKB << 10
+	if fileLen > o.MaxCore {
+		return fmt.Errorf("file length %d bytes is over live.maxCoreSize of %d bytes", fileLen, o.MaxCore)
+	}
+	disk := (p.RSSKB + p.SwapKB) << 10
+	if disk <= 0 {
+		return fmt.Errorf("cannot read the resident size of pid %d", pid)
 	}
 	freeFn := o.Free
 	if freeFn == nil {
@@ -137,8 +142,8 @@ func coreLimits(proc fs.FS, pid int, o SnapshotOptions) error {
 	if err != nil {
 		return fmt.Errorf("cannot read the free space of %s: %w", o.Dir, err)
 	}
-	if free < 2*size {
-		return fmt.Errorf("free space %d bytes is less than %d bytes, twice the memory size of %d bytes", free, 2*size, size)
+	if free < 2*disk {
+		return fmt.Errorf("free space %d bytes is less than %d bytes, twice the resident size of %d bytes", free, 2*disk, disk)
 	}
 	return nil
 }

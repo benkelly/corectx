@@ -248,8 +248,8 @@ func TestSnapshotCoreLimits(t *testing.T) {
 	free = int64(3 << 20)
 	name, files, err = coreLimit(t, file>>10, (1<<20)>>10, (1<<20)>>10, 8<<20, free, nil)
 	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "free space") ||
-		!strings.Contains(err.Error(), strconv.FormatInt(2*disk, 10)) || strings.Contains(err.Error(), strconv.FormatInt(2*file, 10)) {
-		t.Errorf("debugger %q, files %v, err %v; want twice the resident size plus swap, not twice the file length", name, files, err)
+		!strings.Contains(err.Error(), strconv.FormatInt(2*disk, 10)) || strings.Contains(err.Error(), strconv.FormatInt(file, 10)) {
+		t.Errorf("debugger %q, files %v, err %v; want twice the resident size plus swap, not the file length", name, files, err)
 	}
 }
 
