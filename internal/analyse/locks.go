@@ -27,7 +27,7 @@ var (
 	futex    = map[string]string{"amd64": "202", "arm64": "98"}
 	// glibc's own lock function, which sits within the top frames of a mutex wait:
 	// futex_wait, __lll_lock_wait, lll_mutex_lock_optimized, then this one.
-	glibcLock   = regexp.MustCompile(`^(__GI_)?_{0,3}pthread_mutex_lock$`)
+	glibcLock   = regexp.MustCompile(`^(__GI_)?_{0,3}pthread_mutex_(timed|clock)?lock(64)?$`)
 	glibcRWLock = regexp.MustCompile(`^(__GI_)?_{0,3}pthread_rwlock_(timed|clock)?(rd|wr)lock(64)?$`)
 	// The Go lock functions call only the runtime, so their depth is not limited.
 	goLock = regexp.MustCompile(`^(internal/)?sync\.\(\*(Mutex\)\.Lock|RWMutex\)\.R?Lock)$`)
@@ -44,7 +44,7 @@ func lockWait(t Thread) bool {
 	})
 }
 
-// readLocks sets LockOwner for each thread in glibc's pthread_mutex_lock, if gdb ran the lock
+// readLocks sets LockOwner for each thread in a glibc mutex lock, if gdb ran the lock
 // commands: the LWP of the owner, or -1 if the owner is not read.
 func readLocks(out string, threads []Thread) {
 	owners := map[string]int{}
