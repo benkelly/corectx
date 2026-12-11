@@ -524,6 +524,40 @@ func TestLiveSnapshotCoreTargetSurvives(t *testing.T) {
 	noDebugger(t)
 }
 
+// TestLiveSnapshotCoreGo: gcore of a Go target, then dlv core reads a stack down to
+// main.main, and the target runs on.
+func TestLiveSnapshotCoreGo(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "target")
+	cmd := exec.Command("go", "build", "-o", bin, "/src/testdata/crashers/serve/main.go")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	run := exec.Command(bin)
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { run.Process.Kill(); run.Wait() })
+	time.Sleep(300 * time.Millisecond)
+	pid := run.Process.Pid
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coreDir := t.TempDir()
+	if _, _, err := CorePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", coreOptions(coreDir, 20*time.Second), ResultMeta{Kind: "core"}); err != nil {
+		t.Fatal(err)
+	}
+	dlv := exec.Command("dlv", "core", bin, filepath.Join(coreDir, "core"), "--allow-non-terminal-interactive=true")
+	dlv.Stdin = strings.NewReader("goroutines -t 50\nexit\n")
+	out, err := dlv.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "main.main") {
+		t.Fatalf("dlv core: %v\n%s", err, out)
+	}
+	runsOn(t, pid)
+	noDebugger(t)
+}
+
 // TestLiveSnapshotCoreTimeout: a dump of 1 GiB takes longer than a time limit of 100 ms.
 // RunDebugger kills gdb, and the target runs on (L3 criterion 7).
 func TestLiveSnapshotCoreTimeout(t *testing.T) {
