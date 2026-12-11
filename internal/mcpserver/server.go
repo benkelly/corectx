@@ -52,7 +52,9 @@ type handlers struct {
 	events    *slog.Logger
 	maxResult int
 	keepCores time.Duration
-	now       func() time.Time // tests. Nil means time.Now.
+	now       func() time.Time                     // tests. Nil means time.Now.
+	after     func(time.Duration) <-chan time.Time // tests. Nil means time.After.
+	remove    func(string) error                   // tests. Nil means os.RemoveAll.
 	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error)
 	mu        sync.Mutex // NOTE: one fetch at a time. Use per-ID locks if many agents share a server.
 }
@@ -70,8 +72,9 @@ type Options struct {
 	Strict bool         // strict mode for every result of get_frame and get_locals
 	Events *slog.Logger // the "values read" events, or nil for slog.Default()
 
-	MaxResult int           // the budget of each tool result and resource read in characters, or 0 for DefaultMaxResult
-	KeepCores time.Duration // drop a cached live core after this. 0 drops none
+	MaxResult int             // the budget of each tool result and resource read in characters, or 0 for DefaultMaxResult
+	KeepCores time.Duration   // drop a cached live core after this. 0 drops none
+	PruneCtx  context.Context // drop old live cores at start and on a timer. Nil skips the loop.
 
 	frameVars func(ctx context.Context, core, binary, sysroot, thread string, frame int, what string) (string, error) // tests
 }
@@ -83,6 +86,9 @@ func NewServer(store Store, cache string, o Options) *mcp.Server {
 		keepCores: o.KeepCores, frameVars: o.frameVars}
 	if h.frameVars == nil {
 		h.frameVars = analyse.FrameVars
+	}
+	if o.PruneCtx != nil {
+		go h.pruneCacheLoop(o.PruneCtx)
 	}
 	return h.server(o.Live)
 }
@@ -382,17 +388,54 @@ func (h *handlers) liveCoreExpired(id string) bool {
 
 // dropOldLiveCores deletes cached live cores older than live.keepCores. The age is the
 // creation time in the ID, the same rule as the controller. Crash folders stay.
+func (h *handlers) pruneCacheLoop(ctx context.Context) {
+	for {
+		h.dropOldLiveCores()
+		select {
+		case <-ctx.Done():
+			return
+		case <-h.pruneAfter(live.PruneEvery(h.keepCores)):
+		}
+	}
+}
+
+func (h *handlers) pruneAfter(d time.Duration) <-chan time.Time {
+	if h.after != nil {
+		return h.after(d)
+	}
+	return time.After(d)
+}
+
+func (h *handlers) removeAll(path string) error {
+	if h.remove != nil {
+		return h.remove(path)
+	}
+	return os.RemoveAll(path)
+}
+
+func (h *handlers) logEvent() *slog.Logger {
+	if h.events != nil {
+		return h.events
+	}
+	return slog.Default()
+}
+
 func (h *handlers) dropOldLiveCores() {
 	if h.keepCores <= 0 || h.cache == "" {
 		return
 	}
 	es, err := os.ReadDir(h.cache)
 	if err != nil {
+		h.logEvent().Error("live core cache: list", "error", err)
 		return
 	}
 	for _, e := range es {
-		if e.IsDir() && h.liveCoreExpired(e.Name()) {
-			os.RemoveAll(filepath.Join(h.cache, e.Name()))
+		if !e.IsDir() || !h.liveCoreExpired(e.Name()) {
+			continue
+		}
+		id := e.Name()
+		if err := h.removeAll(filepath.Join(h.cache, id)); err != nil {
+			h.logEvent().Error("live core cache: delete", "id", id, "error", err)
 		}
 	}
 }

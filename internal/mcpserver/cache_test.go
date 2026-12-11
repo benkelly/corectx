@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,25 +161,36 @@ func TestPruneLiveCacheIdle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cache, old, "core"), []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	var clock atomic.Int64
+	clock.Store(now.Unix())
 	tick := make(chan time.Time)
 	h := &handlers{
 		cache: cache, keepCores: keep,
-		now:   func() time.Time { return now },
+		now:   func() time.Time { return time.Unix(clock.Load(), 0).UTC() },
 		after: func(time.Duration) <-chan time.Time { return tick },
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go h.pruneCacheLoop(ctx)
+	done := make(chan struct{})
+	go func() {
+		h.pruneCacheLoop(ctx)
+		close(done)
+	}()
 	waitGone(t, filepath.Join(cache, old))
 
 	young := liveCacheID(now.Add(-time.Hour).Unix())
 	if err := os.Mkdir(filepath.Join(cache, young), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(keep)
+	clock.Store(now.Add(keep).Unix())
 	tick <- time.Now()
 	waitGone(t, filepath.Join(cache, young))
 	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("the loop did not stop")
+	}
 }
 
 func waitGone(t *testing.T, path string) {

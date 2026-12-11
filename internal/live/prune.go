@@ -49,7 +49,7 @@ func (c *Controller) PruneLive(ctx context.Context) error {
 
 // pruneEvery is the time between two prunes: half of keepCores, from one minute to one
 // hour.
-func pruneEvery(keepCores time.Duration) time.Duration {
+func PruneEvery(keepCores time.Duration) time.Duration {
 	return max(min(keepCores/2, time.Hour), time.Minute)
 }
 
@@ -61,7 +61,7 @@ func (c *Controller) pruneLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(pruneEvery(c.KeepCores)):
+		case <-time.After(PruneEvery(c.KeepCores)):
 		}
 	}
 }

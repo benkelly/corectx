@@ -91,9 +91,11 @@ func main() {
 		if err != nil {
 			cache = os.TempDir()
 		}
-		srv := newMCPServer(filepath.Join(cache, "corectx"), true)
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		srv := newMCPServer(filepath.Join(cache, "corectx"), true, ctx)
 		log.Printf("MCP server on stdio, version %s", mcpserver.Version)
-		if err := mcpserver.ServeStdio(context.Background(), srv, os.Stdin, os.Stdout); err != nil {
+		if err := mcpserver.ServeStdio(ctx, srv, os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
 	case cmd == "controller" && len(args) == 0:
@@ -324,7 +326,7 @@ func logging(ctx context.Context, service string, out io.Writer) (*slog.Logger, 
 
 // newMCPServer builds the MCP server from the S3_* variables. CORECTX_CACHE overrides
 // the cache folder.
-func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
+func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mcp.Server {
 	client, bucket, err := capture.S3FromEnv()
 	if err != nil {
 		log.Fatal(err)
@@ -361,7 +363,7 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 		log.Fatalf("CORECTX_MCP_MAX_RESULT is %d; it must be at least 1000", maxResult)
 	}
 	o := mcpserver.Options{Redact: red, Strict: strict == "true", MaxResult: maxResult,
-		KeepCores: envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour)}
+		KeepCores: envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour), PruneCtx: pruneCtx}
 	if !liveEnabled(stdio) {
 		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
 			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")
@@ -422,7 +424,9 @@ func serveMCP() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"), false)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"), false, ctx)
 	token, set := os.LookupEnv("CORECTX_MCP_TOKEN")
 	if set && token == "" {
 		log.Fatal("CORECTX_MCP_TOKEN is set but empty; set a token, or unset the variable to run without one")
