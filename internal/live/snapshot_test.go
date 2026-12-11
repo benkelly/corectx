@@ -388,13 +388,19 @@ func TestSettleLateStop(t *testing.T) {
 	}
 }
 
-// setState changes the state of the fake process 7 in its stat file.
+var stateMu sync.Mutex
+
+// setState changes the state of the fake process 7 in its stat file. The mutex keeps two
+// writers apart, and the rename shows a reader the old file or the new one, never a part.
 func setState(p *fakeProc, state string) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	stat := filepath.Join(p.dir, "7", "stat")
 	b, _ := os.ReadFile(stat)
 	s := string(b)
 	i := strings.LastIndexByte(s, ')')
-	os.WriteFile(stat, []byte(s[:i+2]+state+s[i+3:]), 0o644)
+	os.WriteFile(stat+".new", []byte(s[:i+2]+state+s[i+3:]), 0o644)
+	os.Rename(stat+".new", stat)
 }
 
 // TestFakeProcStateIsAtomic: TestSettleLateStop changes the state from a timer while
