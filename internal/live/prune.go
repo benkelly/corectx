@@ -28,6 +28,9 @@ type LiveStore interface {
 // PruneLive deletes each result whose request is older than KeepCores, by the creation
 // time in its ID, and stops each unfinished upload under live/ that started before then.
 func (c *Controller) PruneLive(ctx context.Context) error {
+	if err := CheckKeepCores(c.KeepCores); err != nil {
+		return err
+	}
 	cut := c.Now().Add(-c.KeepCores)
 	ids, err := c.Live.Results(ctx)
 	errs := []error{err}
@@ -47,10 +50,32 @@ func (c *Controller) PruneLive(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// pruneEvery is the time between two prunes: half of keepCores, from one minute to one
+// pruneMin is the shortest gap between prunes.
+const pruneMin = time.Minute
+
+// pruneEvery is the time between two prunes: half of keepCores, from pruneMin to one
 // hour.
 func PruneEvery(keepCores time.Duration) time.Duration {
-	return max(min(keepCores/2, time.Hour), time.Minute)
+	return max(min(keepCores/2, time.Hour), pruneMin)
+}
+
+// minKeepCores is the shortest live.keepCores: the longest Job deadline plus pruneMin.
+// A shorter value can stop an upload while the Job still runs.
+func minKeepCores() time.Duration {
+	var n int64
+	for _, kind := range kinds {
+		n = max(n, deadline(Spec{Kind: kind}))
+	}
+	return time.Duration(n)*time.Second + pruneMin
+}
+
+// CheckKeepCores refuses a live.keepCores below minKeepCores.
+func CheckKeepCores(keep time.Duration) error {
+	floor := minKeepCores()
+	if keep < floor {
+		return fmt.Errorf("live.keepCores %s is shorter than %s, the longest Job deadline plus the shortest prune gap", keep, floor)
+	}
+	return nil
 }
 
 func (c *Controller) pruneLoop(ctx context.Context) {

@@ -58,6 +58,8 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.bucket=corectx-live --set live.s3.existingSecret=lk --show-only templates/controller.yaml | grep -q CORECTX_LIVE_ALLOW_CORE
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.allowCore=true >/dev/null 2>&1
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.bucket=corectx-live --set live.s3.existingSecret=lk --set live.keepCores=2h --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_KEEP_CORES | grep -q 'value: "2h"'
+	err=$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.keepCores=5m59s 2>&1 || true); printf '%s\n' "$$err" | grep -q live.keepCores
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.keepCores=6m >/dev/null
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.bucket=corectx-live --set live.s3.existingSecret=lk --show-only templates/controller.yaml | grep -A3 CORECTX_LIVE_S3_DELETE_ACCESS_KEY | grep -q 'name: "lk", key: delete-access-key'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.bucket=corectx-live --set live.s3.existingSecret=lk --show-only templates/controller.yaml | grep -A3 CORECTX_LIVE_S3_DELETE_SECRET_KEY | grep -q 'name: "lk", key: delete-secret-key'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -q CORECTX_LIVE_S3_DELETE
