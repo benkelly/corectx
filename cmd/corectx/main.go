@@ -239,6 +239,16 @@ func runController(ctx context.Context, events *slog.Logger) {
 	}
 }
 
+// liveAllowCore is true if the MCP server lists snapshot_core: CORECTX_LIVE_ALLOW_CORE, and
+// a live bucket, where the controller deletes a core after live.keepCores (L3 criterion 21).
+func liveAllowCore() bool {
+	allow := os.Getenv("CORECTX_LIVE_ALLOW_CORE") == "true"
+	if allow && os.Getenv("CORECTX_LIVE_BUCKET") == "" {
+		log.Print("warning: CORECTX_LIVE_ALLOW_CORE needs CORECTX_LIVE_BUCKET, so the MCP server lists no snapshot_core")
+	}
+	return allow && os.Getenv("CORECTX_LIVE_BUCKET") != ""
+}
+
 // liveS3Config is where the Jobs write their results. With CORECTX_LIVE_BUCKET, they write
 // to that bucket with the write keys of CORECTX_LIVE_S3_SECRET (L3 decision 1).
 func liveS3Config() live.S3Config {
@@ -390,7 +400,7 @@ func newLive(stdio bool) (*mcpserver.Live, error) {
 		return nil, err
 	}
 	log.Printf("live tools: requests come from %s", user)
-	return &mcpserver.Live{Dyn: dyn, Requester: user, MaxOpen: envInt("CORECTX_LIVE_MAX_OPEN_REQUESTS", 20),
+	return &mcpserver.Live{Dyn: dyn, Requester: user, AllowCore: liveAllowCore(), MaxOpen: envInt("CORECTX_LIVE_MAX_OPEN_REQUESTS", 20),
 		Wait: envDuration("CORECTX_LIVE_WAIT", 30*time.Second), Poll: time.Second}, nil
 }
 

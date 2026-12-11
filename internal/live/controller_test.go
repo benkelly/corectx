@@ -886,3 +886,30 @@ func TestPing(t *testing.T) {
 		t.Errorf("Ping: %q, %v; want \"node n1, 3 processes\"", got, err)
 	}
 }
+
+// TestControllerCoreNeedsLiveBucket: only in live-bucket mode does the controller delete a
+// core after live.keepCores, so it refuses a core request without a live bucket (L3
+// criterion 21). It refuses before an approval, so nobody approves what cannot run.
+func TestControllerCoreNeedsLiveBucket(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "the core kind needs live.bucket, so that the controller deletes the core after live.keepCores")
+	if len(e.jobs(t)) != 0 {
+		t.Error("a Job for a refused request")
+	}
+	e = newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
+	e.c.Live = &fakeLive{}
+	e.reconcile(t)
+	if r := e.get(t, "r1"); strings.Contains(r.Status.Message, "live.bucket") {
+		t.Errorf("with a live bucket: %s: %s", r.Status.Phase, r.Status.Message)
+	}
+}
+
+// TestControllerUnavailableKindBeforeApproval: a kind that this version cannot run is
+// refused before the approval step, so nobody approves a request that cannot run.
+func TestControllerUnavailableKindBeforeApproval(t *testing.T) {
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
+	e.c.Live = &fakeLive{}
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "kind core is not available in this version")
+}

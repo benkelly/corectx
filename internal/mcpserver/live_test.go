@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -431,5 +432,29 @@ func TestProfileSeconds(t *testing.T) {
 	rs := requests(t, dyn, "shop")
 	if isErr || len(rs) != 1 || rs[0].Spec.Kind != "profile" || rs[0].Spec.Seconds != 10 || !strings.HasPrefix(rs[0].Name, "profile-") {
 		t.Errorf("isError %t, %+v:\n%s", isErr, rs, got)
+	}
+}
+
+// TestSnapshotCoreListed: the MCP server lists snapshot_core only with Live.AllowCore, and
+// the tool asks for a core.
+func TestSnapshotCoreListed(t *testing.T) {
+	has := func(cs *mcp.ClientSession) bool {
+		res, err := cs.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "snapshot_core" })
+	}
+	cs, _ := liveEnv(t, t.TempDir(), nil)
+	if has(cs) {
+		t.Error("snapshot_core is listed without AllowCore")
+	}
+	cs, dyn := liveEnv(t, t.TempDir(), &Live{Requester: "alice", MaxOpen: 20, Wait: 50 * time.Millisecond, Poll: 10 * time.Millisecond, AllowCore: true})
+	if !has(cs) {
+		t.Fatal("snapshot_core is not listed with AllowCore")
+	}
+	got, isErr := call(t, cs, "snapshot_core", map[string]any{"namespace": "shop", "pod": "web-0", "reason": "leak"})
+	if rs := requests(t, dyn, "shop"); isErr || len(rs) != 1 || rs[0].Spec.Kind != "core" || rs[0].Spec.Reason != "leak" || !strings.HasPrefix(rs[0].Name, "core-") {
+		t.Errorf("snapshot_core: isError %t, %d requests %+v:\n%s", isErr, len(rs), rs, got)
 	}
 }

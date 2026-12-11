@@ -57,7 +57,7 @@ func budgetEnv(t *testing.T, max int) *mcp.ClientSession {
 	for i := range 100 {
 		lines = append(lines, fmt.Sprintf("password = hunter2-%03d", i))
 	}
-	o := Options{MaxResult: max, Live: &Live{Requester: "alice", MaxOpen: 20, Wait: 20 * time.Millisecond, Poll: 5 * time.Millisecond},
+	o := Options{MaxResult: max, Live: &Live{Requester: "alice", MaxOpen: 20, Wait: 20 * time.Millisecond, Poll: 5 * time.Millisecond, AllowCore: true},
 		frameVars: func(context.Context, string, string, string, string, int, string) (string, error) {
 			return strings.Join(lines, "\n"), nil
 		}}
@@ -75,6 +75,7 @@ var budgetArgs = map[string]map[string]any{
 	"ping_pod":        {"namespace": "shop", "pod": "web-0", "reason": strings.Repeat("r", 500)},
 	"process_stats":   {"namespace": "shop", "pod": "web-0"},
 	"snapshot_stacks": {"namespace": "shop", "pod": "web-0"},
+	"snapshot_core":   {"namespace": "shop", "pod": "web-0"},
 	"profile_cpu":     {"namespace": "shop", "pod": "web-0"},
 	"get_live":        {"id": "1796731000-" + liveUID},
 	"list_live":       {"limit": 100},

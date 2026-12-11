@@ -15,6 +15,9 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- if ne (empty .Values.live.bucket) (empty .Values.live.s3.existingSecret) -}}
 {{- fail "set live.bucket and live.s3.existingSecret together, or neither" -}}
 {{- end -}}
+{{- if and .Values.live.allowCore (not .Values.live.bucket) -}}
+{{- fail "live.allowCore needs live.bucket, so that the controller deletes each core after live.keepCores" -}}
+{{- end -}}
 {{- .Values.live.bucket -}}
 {{- end -}}
 

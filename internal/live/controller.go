@@ -137,6 +137,13 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 	if err := r.check(); err != nil {
 		return 0, c.finish(ctx, r, Refused, "bad request: "+err.Error())
 	}
+	if r.Spec.Kind == "core" && c.Live == nil {
+		return 0, c.finish(ctx, r, Refused, "the core kind needs live.bucket, so that the controller deletes the core after live.keepCores")
+	}
+	// Before the approval, so nobody approves a request that cannot run.
+	if !slices.Contains(available, r.Spec.Kind) {
+		return 0, c.finish(ctx, r, Refused, "kind "+r.Spec.Kind+" is not available in this version")
+	}
 	pod, err := c.Kube.CoreV1().Pods(r.Namespace).Get(ctx, r.Spec.Pod, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return 0, c.finish(ctx, r, Refused, "pod not found")
@@ -164,9 +171,6 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 	}
 	if err := c.policyActive(ctx); err != nil {
 		return 0, c.finish(ctx, r, Refused, err.Error())
-	}
-	if !slices.Contains(available, r.Spec.Kind) {
-		return 0, c.finish(ctx, r, Refused, "kind "+r.Spec.Kind+" is not available in this version")
 	}
 	if pod.Spec.NodeName == "" || pod.Status.Phase != corev1.PodRunning {
 		// No watch sees the pod start, so wake again soon.

@@ -26,6 +26,7 @@ type Live struct {
 	MaxOpen   int           // open requests in one namespace, at most
 	Wait      time.Duration // how long a tool waits for a result
 	Poll      time.Duration // how often a tool reads the request while it waits
+	AllowCore bool          // list snapshot_core: live.allowCore, with a live bucket
 }
 
 type pingArgs struct {
@@ -65,6 +66,14 @@ func (h *handlers) addLive(s *mcp.Server, l *Live) {
 			"The card shows the top stacks and functions, and the result has profile.folded for flame graph tools.",
 		Annotations: &mcp.ToolAnnotations{Title: "Profile CPU", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
 		h.profileCPU)
+	if l.AllowCore {
+		mcp.AddTool(s, &mcp.Tool{Name: "snapshot_core", Title: "Snapshot core",
+			Description: "Write a core of one process in a running container, so that get_frame and get_locals work on its live ID. " +
+				"This stops the process for longer than snapshot_stacks, so a person must approve it. " +
+				"The core holds the memory of the process, and the controller deletes it after live.keepCores.",
+			Annotations: &mcp.ToolAnnotations{Title: "Snapshot core", ReadOnlyHint: false, DestructiveHint: &no, IdempotentHint: false, OpenWorldHint: &closed}},
+			h.snapshotCore)
+	}
 	read := &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &closed}
 	mcp.AddTool(s, &mcp.Tool{Name: "get_live", Title: "Get live result",
 		Description: "Get the card of one live result, or the state of its request while it waits or runs.", Annotations: read}, h.getLive)
@@ -107,6 +116,11 @@ type snapshotArgs struct {
 
 func (h *handlers) snapshotStacks(ctx context.Context, _ *mcp.CallToolRequest, a snapshotArgs) (*mcp.CallToolResult, any, error) {
 	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "stacks",
+		Container: a.Container, Process: a.Process, Reason: a.Reason})
+}
+
+func (h *handlers) snapshotCore(ctx context.Context, _ *mcp.CallToolRequest, a snapshotArgs) (*mcp.CallToolResult, any, error) {
+	return h.createRequest(ctx, a.Namespace, live.Spec{Requester: h.live.Requester, Pod: a.Pod, Kind: "core",
 		Container: a.Container, Process: a.Process, Reason: a.Reason})
 }
 
