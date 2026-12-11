@@ -1007,9 +1007,10 @@ liveness probe, and then the kubelet restarts the container.
   short time and comes back. The card and the docs say so.
 - `live.maxPause` (default 5 s) is the time limit of `snapshot_stacks`. The controller
   refuses the request when `live.maxPause` is more than half the liveness budget.
-- For `snapshot_core`, the controller estimates the dump time from the memory size and a dump
-  rate that L3 measures first. It refuses when the estimate is more than half the
-  liveness budget.
+- For `snapshot_core`, the estimate is the target size divided by a dump rate. It
+  refuses when the estimate is more than half the liveness budget. The controller has
+  no hostPID, so it cannot read the target size. It passes the rate and the budget to
+  the Job, and the Job refuses before the dump.
 - The Job starts each debugger directly, never through a wrapper script, in its own
   process group. A time limit kills the whole group. `gcore` is a shell script that
   starts gdb, so L3 runs `gdb -batch -ex "gcore <file>"` itself.
@@ -1436,6 +1437,12 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   after the upload, also after a failed upload, and after a failed dump. The Job
   command still comes in the last stage. That command must pass `live.maxCoreSize`
   into the size test.
+- Stage C estimates the pause before the dump. The estimate is the target VmSize divided
+  by `live.dumpRate` (default 128 MiB each second). The Job refuses when the estimate is
+  more than half the liveness budget. The error names both numbers. The controller has
+  no hostPID, so it cannot read the target size. It does not apply `live.maxPause` to
+  core. It passes the rate and the budget to the Job. The last stage must pass both
+  into the estimate.
 - Before the dump, the Job reads the file length and the disk estimate. It refuses
   when VmSize is over `live.maxCoreSize` (default 2 GiB). It also refuses when the
   free space is less than twice the resident size plus swap, or when the pause
@@ -1730,7 +1737,7 @@ The PR of this design has the commands that repeat the measurement.
 | 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID | `TestSnapshotCore` |
 | 2 | The target runs after the dump. Done in stage A: a core of 64 MiB, and its stack reaches `main` | `TestLiveSnapshotCoreTargetSurvives` in `make e2e-live` |
 | 3 | Too much memory, or too little free disk, fails before the dump and names both numbers. Done in stage B: the file length is VmSize, and the free-space check uses the resident size plus swap | `TestSnapshotCoreLimits` |
-| 4 | A pause estimate over the liveness rule fails before the dump | `TestSnapshotCoreProbeBudget` |
+| 4 | A pause estimate over the liveness rule fails before the dump. Done in stage C: 80 MiB at 128 MiB each second is over a 1 s budget, and gdb does not start | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
 | 6 | The card shows the dump time. Done in stage A, with the size | `TestSnapshotCorePause` |
 | 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live` |
@@ -1738,7 +1745,7 @@ The PR of this design has the commands that repeat the measurement.
 | 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Until the `core` PR, a `core` request with a live bucket gets "kind core is not available in this version" | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadFile` sends parts of 16 MiB. For 512 MiB, the heap grows by about 4 MiB | `TestUploadFileStreams` |
 | 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros. Done in stage A: a Job with only the capabilities of `core` writes a core whose stack reaches `main` | `TestLiveSnapshotCoreOtherUser` in `make e2e-live` |
-| 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers | `TestSnapshotCoreProbeBudget` |
+| 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers. Done in stage C. The error names the estimate and the budget | `TestSnapshotCoreProbeBudget` |
 | 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it. Done for the Jobs and the MCP server: `live.bucket` and `live.s3.existingSecret`. On the demo store, a user key with no statement in the policy of a bucket has no rights there: the crash bucket checks of `TestLiveBucketKeys`. In the demo, the node agent still uses the root key, so its part of the criterion is open | `TestControllerLiveBucketKeys`, `TestS3StoreLiveBucket`, `make e2e-kind` |
 | 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time. Done for the controller: the age comes from the creation time in the ID, and it prunes every `live.keepCores` divided by two, at most every hour. The cache of the MCP server is open | `TestPruneLive`, `TestS3LivePrune` and the prune check in `make e2e-kind` |
 | 14 | From decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core (done in 0.13.1, #57) | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
@@ -1746,7 +1753,7 @@ The PR of this design has the commands that repeat the measurement.
 | 16 | From decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores`. Done | `TestPruneLive`, `TestS3LivePrune` |
 | 17 | The Job deletes the core file after the upload, also after a failed one. It refuses before the dump when `/tmp` has less free space than twice the memory size. Done in stage B. A failed dump deletes a partial core too. The Job command that calls the delete comes in the last stage | `TestSnapshotCoreFile` |
 | 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/`. Done | `TestLiveBucketKeys` in `make e2e-kind` |
-| 19 | From decision 4: `live.dumpRate` changes the estimate | `TestSnapshotCoreProbeBudget` |
+| 19 | From decision 4: `live.dumpRate` changes the estimate. Done in stage C: the same target is allowed at four times the rate | `TestSnapshotCoreProbeBudget` |
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
