@@ -327,16 +327,70 @@ func TestSnapshotCoreFile(t *testing.T) {
 // TestCoreDumpLimit: with no liveness probe, gdb still stops. The limit is twice the
 // estimate, and never later than the core Job deadline of 300s.
 func TestCoreDumpLimit(t *testing.T) {
+	// The cap is 30 s under the Job deadline, so the Job can still delete the core and
+	// report after gdb is killed (review of #87).
 	if CoreDumpLimit(10*time.Second) != 20*time.Second {
 		t.Errorf("10s estimate: %s; want 20s", CoreDumpLimit(10*time.Second))
 	}
-	if CoreDumpLimit(200*time.Second) != 300*time.Second {
-		t.Errorf("200s estimate: %s; want the 300s cap", CoreDumpLimit(200*time.Second))
+	if CoreDumpLimit(200*time.Second) != 270*time.Second {
+		t.Errorf("200s estimate: %s; want the 270s cap", CoreDumpLimit(200*time.Second))
 	}
-	if CoreDumpLimit(0) != 300*time.Second {
-		t.Errorf("no estimate: %s; want the 300s cap", CoreDumpLimit(0))
+	if CoreDumpLimit(0) != 270*time.Second {
+		t.Errorf("no estimate: %s; want the 270s cap", CoreDumpLimit(0))
 	}
-	if deadline(Spec{Kind: "core"}) != 300 {
-		t.Errorf("core Job deadline %d; want 300, the same cap", deadline(Spec{Kind: "core"}))
+	if d := deadline(Spec{Kind: "core"}); time.Duration(d)*time.Second-CoreDumpLimit(0) != 30*time.Second {
+		t.Errorf("core Job deadline %ds; want 30s more than the cap", d)
+	}
+}
+
+// TestCoreRunLimit: with no Run, CorePID kills gdb at CoreDumpLimit of the estimate from
+// the resident size plus swap.
+func TestCoreRunLimit(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, (64<<20)>>10)
+	o := SnapshotOptions{DumpRate: 128 << 20}
+	if got := coreRunLimit(p.fs(), 7, o); got != time.Second {
+		t.Errorf("64 MiB at 128 MiB/s: %s; want twice 0.5 s", got)
+	}
+	if got := coreRunLimit(p.fs(), 7, SnapshotOptions{}); got != 270*time.Second {
+		t.Errorf("no rate: %s; want the 270s cap", got)
+	}
+}
+
+// TestCoreResult: the Job uploads the core after the dump, then deletes it, also after a
+// failed upload. A failed dump uploads nothing.
+func TestCoreResult(t *testing.T) {
+	for _, upErr := range []error{nil, fmt.Errorf("upload failed")} {
+		p := newFakeProc(t)
+		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+		o := coreOpts(t, &fakeDebugger{}, "/bin/sh", 1<<20)
+		var sent string
+		var existed bool
+		files, err := CoreResult(t.Context(), p.fs(), cid, "", o, coreMeta, func(path string) error {
+			sent = path
+			_, serr := os.Stat(path)
+			existed = serr == nil
+			return upErr
+		})
+		if sent != filepath.Join(o.Dir, "core") || !existed {
+			t.Errorf("upload got %q, file there %v; want the core of the dump", sent, existed)
+		}
+		if _, serr := os.Stat(sent); !os.IsNotExist(serr) {
+			t.Errorf("after the upload (err %v): %v; want the core deleted", upErr, serr)
+		}
+		if upErr == nil && (err != nil || files["card.md"] == nil) {
+			t.Errorf("files %v, err %v; want the card", files, err)
+		}
+		if upErr != nil && (err == nil || !strings.Contains(err.Error(), "upload failed") || files != nil) {
+			t.Errorf("files %v, err %v; want the upload error", files, err)
+		}
+	}
+	p := newFakeProc(t)
+	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+	called := false
+	_, err := CoreResult(t.Context(), p.fs(), cid, "", coreOpts(t, &fakeDebugger{}, "/bin/sh", -1), coreMeta,
+		func(string) error { called = true; return nil })
+	if err == nil || called {
+		t.Errorf("err %v, upload called %v; want the dump error and no upload", err, called)
 	}
 }
