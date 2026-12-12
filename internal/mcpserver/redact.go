@@ -66,7 +66,9 @@ func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
 		words += "|" + regexp.QuoteMeta(n)
 	}
 	name := `[\w.-]*(?:` + words + `)[\w.-]*`
-	quoted := `\\"(?:[^"\\]|\\\\\\"|\\[^"])*\\"` // \"...\" in a string. \\\" is an escaped quote, not the end.
+	// \"...\" in a string. Like jsonEnd, it reads each gdb escape \x as one character. A JSON
+	// escape is \\ and the next character, so \\\" is a quote and \\\\ is a backslash.
+	quoted := `\\"(?:[^"\\]|\\[^"\\]|\\\\(?:[^"\\]|\\.))*\\"`
 	scalar := `(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)`
 	r := &Redactor{
 		names:      regexp.MustCompile(`(?i)` + words),

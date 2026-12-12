@@ -168,6 +168,8 @@ var jsonStrings = []struct{ name, in, want, gone, strict string }{
 		`body = "{\"secret\":\"<redacted>\",\"n\":1}"`, "XUtnFEMI", `body = <string, 34 bytes>`},
 	{"backslash before a quote", `body = "{\"token\":\"wJalr\\\\\\\"XUtnFEMI\",\"n\":1}"`,
 		`body = "{\"token\":\"<redacted>\",\"n\":1}"`, "XUtnFEMI", `body = <string, 35 bytes>`},
+	{"gdb escape inside", `body = "{\"token\":\"wJalr\303\251XUtnFEMI\",\"n\":1}"`,
+		`body = "{\"token\":\"<redacted>\",\"n\":1}"`, "XUtnFEMI", `body = <string, 33 bytes>`},
 	{"name and value", `cmd = "run password=\"K7MDENG\\\\\" user=\"bob\""`,
 		`cmd = "run password=<redacted> user=\"bob\""`, "K7MDENG", `cmd = <string, 35 bytes>`},
 }
