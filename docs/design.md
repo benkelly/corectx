@@ -1629,6 +1629,79 @@ size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job sta
   failed `core` Job at once. Until then, the core holds the secrets of the target on the
   node disk, as a crash core does in the node folder before its upload.
 
+#### The upload of a sparse core (issue #91)
+
+`gcore` writes pages that the target never touched as holes, so the core is a sparse
+file (a file whose length is larger than its data on disk). A Go process reserves a
+large address range. Its core can have a length of 1.3 GiB and 65 MiB of data. S3 has
+no holes, so `UploadFile` sends the full length. The MCP server then downloads the full
+length and writes it to its cache.
+
+Options:
+
+| Option | Upload | MCP download |
+| --- | --- | --- |
+| a. As today | the whole file | `FGetObject`, the whole length on disk |
+| b. gzip, standard library, `BestSpeed` | the file through gzip | gunzip, and skip blocks of zeros |
+| c. zstd, `klauspost/compress`, `SpeedFastest` | the file through zstd | unzstd, and skip blocks of zeros |
+| d. Data extents | each data range from `SEEK_DATA` and `SEEK_HOLE`, as offset, length, and bytes, then the file length | seek to each offset, write, then set the length |
+
+`klauspost/compress` is in the module graph already, through `minio-go`. Option d needs
+only `golang.org/x/sys/unix`, which corectx uses already.
+
+Measurement: `TestLiveUploadSparseCore`, 3 runs of each option on each target. The
+target is a Go program that holds 64 MiB. Each core goes to a Versity Gateway 1.11.0
+store on the same Docker network, and comes back. After each round trip, the core is
+equal byte for byte. Docker Desktop 28.3.2, arm64 VM with 10 CPUs and 8 GiB, gdb 16.3,
+Go 1.27.5. The table gives the median, and the range in brackets.
+
+Heap of random bytes, the worst case for compression. The core has a length of
+1293.5 MiB and 65.0 MiB on disk:
+
+| Option | Object | Upload | Download | MCP cache on disk |
+| --- | --- | --- | --- | --- |
+| a | 1293.5 MiB | 3.66 s (3.32 to 5.02) | 2.00 s (1.68 to 2.41) | 1293.5 MiB |
+| b | 65.3 MiB | 1.31 s (1.13 to 1.64) | 0.35 s (0.35 to 0.38) | 67.1 MiB |
+| c | 64.3 MiB | 0.83 s (0.74 to 1.21) | 0.32 s (0.32 to 0.38) | 67.1 MiB |
+| d | 65.0 MiB | 0.28 s (0.25 to 0.38) | 0.05 s (0.04 to 0.05) | 65.0 MiB |
+
+Heap of ones, the best case for compression. The core has a length of 1261.8 MiB and
+65.0 MiB on disk. The objects are 1261.8 MiB (a), 1.3 MiB (b), 0.3 MiB (c), and
+65.0 MiB (d). The order of the times is the same as above.
+
+What the numbers show:
+
+- Option a moves 20 times the data. Each other option moves about the disk size, or
+  less when the heap compresses.
+- Options b and c read the whole length, holes included, so their CPU time grows with
+  the address range of the target. Option d reads only the data. It is the fastest in
+  each run, for both heaps.
+- Compression helps only when the memory compresses. Random bytes do not, and an
+  encrypted or compressed payload in a heap acts the same.
+- The store and the Job are on one machine, so the times are a lower bound. On a real
+  network, the object size counts more.
+
+Recommendation: d. It sends the data of the core and nothing else, and its time follows
+the data, not the length. It adds about 70 lines and no dependency. The cost: the object
+is not a plain core, so only corectx can read it. The MCP server already fetches every
+core through corectx.
+
+With d, the MCP server reads an object that a Job wrote, so it checks the stream before
+it writes a byte:
+
+- The offsets go up, and the extents do not overlap.
+- Each extent ends at or before the file length.
+- The file length equals `coreLength` in `meta.json`, and is at most 1 TiB.
+- If a check fails, the fetch fails, and the partial file is deleted.
+
+With d, the length of the core costs no upload, no bucket space, and no cache space. So
+the last stage changes `live.maxCoreSize` to limit the resident size plus swap, not
+VmSize. A Go service with a large address range then needs no higher limit. The last
+stage must also check that the kubelet counts the scratch `emptyDir` by its data, not
+by the file length.
+
+Decided: open.
+
 #### Unfinished uploads
 
 Criterion 9 streams the core to S3, so the Job uses a multipart upload (an upload in
@@ -1769,6 +1842,9 @@ The PR of this design has the commands that repeat the measurement.
 | 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/`. Done | `TestLiveBucketKeys` in `make e2e-kind` |
 | 19 | From decision 4: `live.dumpRate` changes the estimate. Done in stage C: the same target is allowed at four times the rate | `TestSnapshotCoreProbeBudget` |
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
+
+| 22 | From issue #91: for a Go target with a file length over 1 GiB and 64 MiB of heap, the object and the MCP cache file each hold at most the disk size plus 1 MiB. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main` | `TestLiveUploadSparseCore`, and `make e2e-kind` |
+| 23 | From issue #91: the MCP server refuses an extent stream with offsets out of order, an extent past the length, or a length that differs from `meta.json`, and leaves no file | `TestFetchExtentsRefused` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
