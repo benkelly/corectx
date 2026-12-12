@@ -1686,21 +1686,66 @@ the data, not the length. It adds about 70 lines and no dependency. The cost: th
 is not a plain core, so only corectx can read it. The MCP server already fetches every
 core through corectx.
 
-With d, the MCP server reads an object that a Job wrote, so it checks the stream before
-it writes a byte:
+What d does not give: d does not compress. For a target with 1.5 GiB of data, d sends
+1.5 GiB. This measurement does not show how well a normal heap compresses. zstd over
+the data of each extent is a possible later step, and the format version leaves room
+for it.
 
-- The offsets go up, and the extents do not overlap.
-- Each extent ends at or before the file length.
-- The file length equals `coreLength` in `meta.json`, and is at most 1 TiB.
-- If a check fails, the fetch fails, and the partial file is deleted.
+The format of the stream:
+
+- A header of 16 bytes: the ASCII text `CTXEXTNT`, then the format version as a
+  little-endian 32-bit number (1), then 4 bytes of zero.
+- For each data extent, in file order: the offset and the length, each a little-endian
+  64-bit number, then the bytes.
+- An end record: the file length, then a length of 0.
+- `meta.json` names the format, as `"coreFormat": "extents/1"`.
+
+With d, the MCP server reads an object that a Job wrote, so it checks the stream before
+it keeps a byte. It refuses the stream in each of these cases:
+
+- The header has another magic text, another version, or reserved bytes that are not
+  zero. An object without the header is not read as a plain core.
+- `meta.json` names another format.
+- An offset is lower than the end of the extent before it, so the offsets do not go
+  up, or two extents overlap.
+- An extent ends after the file length.
+- The file length differs from `coreLength` in `meta.json`, or is over 1 TiB.
+- The sum of the extent lengths is over `live.maxCoreSize`.
+- The stream has more than 1,048,576 (2^20) extents. The Job refuses to upload more.
+  The last stage measures the real count on the Go target of criterion 22.
+- The stream does not end exactly after the end record: bytes follow it, or a read
+  stops early.
+
+The server writes the core into the temporary folder of the fetch. It renames the folder
+only after all checks pass, as it does for a crash today. If a check fails, the fetch
+fails, and the temporary folder is deleted.
 
 With d, the length of the core costs no upload, no bucket space, and no cache space. So
 the last stage changes `live.maxCoreSize` to limit the resident size plus swap, not
-VmSize. A Go service with a large address range then needs no higher limit. The last
-stage must also check that the kubelet counts the scratch `emptyDir` by its data, not
-by the file length.
+VmSize. A Go service with a large address range then needs no higher limit. These
+change in the same PR:
 
-Decided: open.
+- `deploy/helm/corectx/values.yaml`: the comment of `live.maxCoreSize`.
+- `deploy/terraform/variables.tf`: the description of `live_max_core_size`.
+- `docs/configuration.md`: the rows of `live.maxCoreSize` and
+  `CORECTX_LIVE_MAX_CORE_SIZE`.
+- `coreLimits`: the size test and its error text name the resident size plus swap.
+- The scratch size of a core Job, from `coreScratch`, after the kubelet check below.
+- The chart passes `CORECTX_LIVE_MAX_CORE_SIZE` to the MCP server too, for the limit on
+  the extent data.
+- This design: the stage B notes, "The core file on the node", and criterion 3.
+
+The first step of the last stage is a check of the scratch folder, before any other
+code. If the kubelet counts the `emptyDir` by the file length, not by its data, a Go
+core evicts its own Job.
+
+Also in the last stage:
+
+- The measurement test keeps only options a and d. `klauspost/compress` goes back to
+  `// indirect` in `go.mod`.
+- Criterion 22 gets a test that runs in `make e2e-kind`, with a real store.
+
+Decided: d, data extents (issue #91).
 
 #### Unfinished uploads
 
@@ -1844,7 +1889,7 @@ The PR of this design has the commands that repeat the measurement.
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
 
 | 22 | From issue #91: for a Go target with a file length over 1 GiB and 64 MiB of heap, the object and the MCP cache file each hold at most the disk size plus 1 MiB. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main` | `TestLiveUploadSparseCore`, and `make e2e-kind` |
-| 23 | From issue #91: the MCP server refuses an extent stream with offsets out of order, an extent past the length, or a length that differs from `meta.json`, and leaves no file | `TestFetchExtentsRefused` |
+| 23 | From issue #91: the MCP server refuses an extent stream, and leaves no file, for each case of "The upload of a sparse core": a bad header, another format in `meta.json`, offsets out of order or overlapping, an extent past the length, a length that differs from `meta.json` or is over 1 TiB, extent data over `live.maxCoreSize`, more than 2^20 extents, and bytes after the end record or a short read | `TestFetchExtentsRefused` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
