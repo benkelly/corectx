@@ -359,33 +359,38 @@ func TestSnapshotNoStacksShowsStderr(t *testing.T) {
 
 // TestSettleLateStop: dlv can leave a SIGSTOP that arrives after the debugger ended, and
 // after a first look at the target (issue #64). The Job watches the target for a moment,
-// and resumes it when it stops.
+// and resumes it when it stops. Each case runs again with a pause before settle, as on a slow runner.
 func TestSettleLateStop(t *testing.T) {
-	for _, tt := range []struct {
-		name, first, later, want string
-		resumes                  int
-	}{
-		{"runs, then the late SIGSTOP", "S", "T", "the Job resumed it", 1},
-		{"traced, then the late SIGSTOP", "t", "T", "the Job resumed it", 1},
-		{"runs on", "S", "S", "", 0},
-		{"two late SIGSTOPs", "S", "T", "the Job resumed it", 2},
-	} {
-		p := newFakeProc(t)
-		p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
-		before, _ := ReadProc(p.fs(), 7)
-		setState(p, tt.first)
-		time.AfterFunc(50*time.Millisecond, func() { setState(p, tt.later) })
-		if tt.resumes == 2 {
-			time.AfterFunc(120*time.Millisecond, func() { setState(p, "T") }) // the SIGSTOP of a second thread
-		}
-		resumes := 0
-		began := time.Now()
-		note := settle(p.fs(), 7, before, func(int) error { resumes++; setState(p, "S"); return nil })
-		if !strings.Contains(note, tt.want) || (tt.want == "" && note != "") || resumes != tt.resumes {
-			t.Errorf("%s: note %q, %d resumes; want %q and %d", tt.name, note, resumes, tt.want, tt.resumes)
-		}
-		if d := time.Since(began); d > 2*time.Second {
-			t.Errorf("%s: settle took %s", tt.name, d)
+	for _, slow := range []bool{false, true} {
+		for _, tt := range []struct {
+			name, first, later, want string
+			resumes                  int
+		}{
+			{"runs, then the late SIGSTOP", "S", "T", "the Job resumed it", 1},
+			{"traced, then the late SIGSTOP", "t", "T", "the Job resumed it", 1},
+			{"runs on", "S", "S", "", 0},
+			{"two late SIGSTOPs", "S", "T", "the Job resumed it", 2},
+		} {
+			p := newFakeProc(t)
+			p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
+			before, _ := ReadProc(p.fs(), 7)
+			setState(p, tt.first)
+			time.AfterFunc(50*time.Millisecond, func() { setState(p, tt.later) })
+			if tt.resumes == 2 {
+				time.AfterFunc(120*time.Millisecond, func() { setState(p, "T") }) // the SIGSTOP of a second thread
+			}
+			if slow {
+				time.Sleep(200 * time.Millisecond) // a slow runner, before the first look of settle
+			}
+			resumes := 0
+			began := time.Now()
+			note := settle(p.fs(), 7, before, func(int) error { resumes++; setState(p, "S"); return nil })
+			if !strings.Contains(note, tt.want) || (tt.want == "" && note != "") || resumes != tt.resumes {
+				t.Errorf("%s (slow %v): note %q, %d resumes; want %q and %d", tt.name, slow, note, resumes, tt.want, tt.resumes)
+			}
+			if d := time.Since(began); d > 2*time.Second {
+				t.Errorf("%s (slow %v): settle took %s", tt.name, slow, d)
+			}
 		}
 	}
 }
