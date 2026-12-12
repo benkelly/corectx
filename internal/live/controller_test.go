@@ -935,9 +935,6 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 
 	// The controller has no hostPID, so it does not apply live.maxPause to core. A 1s
 	// budget refuses stacks. The same budget lets core run, and the Job gets the rate.
-	old := available
-	available = append(slices.Clone(available), "core")
-	t.Cleanup(func() { available = old })
 	exec := corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}
 	probe := &corev1.Probe{ProbeHandler: exec, FailureThreshold: 1, TimeoutSeconds: 1, PeriodSeconds: 10}
 	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", probe)), req("r1", "web-0", "core", approvedBy("bob", "u1")))
@@ -1110,6 +1107,18 @@ func TestCoreJobCleanUp(t *testing.T) {
 			t.Errorf("%s: ttlSecondsAfterFinished %d; want %d", kind, *cmp.Or(ttl, new(int32)), want)
 		}
 	}
+	// A delete that the API refuses still leaves the message of the Job in the request.
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", "core", approvedBy("bob", "u1")))
+	e.c.Live, e.c.AllowCore = &fakeLive{}, true
+	e.reconcile(t)
+	e.finishJob(t, "r1", "gdb: the time limit", false)
+	e.kube.PrependReactor("delete", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "batch", Resource: "jobs"}, "x", errors.New("no delete"))
+	})
+	if _, err := e.c.Reconcile(t.Context()); err != nil {
+		t.Errorf("reconcile with a refused delete: %v; want no error, the TTL is the backstop", err)
+	}
+	wantPhase(t, e.get(t, "r1"), Failed, "time limit")
 	for kind, deleted := range map[string]bool{"core": true, "stacks": false} {
 		e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", kind, approvedBy("bob", "u1")))
 		e.c.Live, e.c.AllowCore = &fakeLive{}, true

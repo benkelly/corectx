@@ -255,6 +255,10 @@ pruned() {
 	return 1
 }
 expect allow "the controller deletes a result older than live.keepCores, with the delete key" pruned
+expect allow "the controller can delete a Job, for a failed core Job" \
+	k auth can-i delete jobs.batch -n corectx --as system:serviceaccount:corectx:corectx-controller
+expect deny "the controller cannot delete a pod" \
+	k auth can-i delete pods -n corectx --as system:serviceaccount:corectx:corectx-controller
 
 # phase <name>: wait up to 90 s for a final phase, then print the phase and the message.
 phase() {
