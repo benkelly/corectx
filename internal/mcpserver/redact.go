@@ -48,6 +48,7 @@ type Redactor struct {
 	nameValue  *regexp.Regexp // NAME=value in a string: environ, argv, URL queries
 	jsonValue  *regexp.Regexp // \"name\":\"value\" in a string: a JSON body
 	jsonScalar *regexp.Regexp // \"name\": number, true, false, or null in a string
+	jsonOpen   *regexp.Regexp // \"name\": { or [ in a string
 	patterns   []*regexp.Regexp
 }
 
@@ -72,6 +73,7 @@ func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
 		nameValue:  regexp.MustCompile(`(?i)\b(` + name + `)=('[^']*'|` + quoted + `|[^\s&"',;\\]+)`),
 		jsonValue:  regexp.MustCompile(`(?i)(\\"` + name + `\\"\s*:\s*)` + quoted),
 		jsonScalar: regexp.MustCompile(`(?i)(\\"` + name + `\\"\s*:\s*)` + scalar + `\b`),
+		jsonOpen:   regexp.MustCompile(`(?i)(\\"` + name + `\\"\s*:\s*)[{\[]`),
 	}
 	patterns, err := ruleList("CORECTX_REDACT_PATTERNS", patternsJSON)
 	if err != nil {
@@ -138,6 +140,8 @@ func (r *Redactor) redactCount(s string, strict bool) (string, map[string]int) {
 		add(rule, len(re.FindAllStringIndex(s, -1)))
 		s = re.ReplaceAllString(s, repl)
 	}
+	s, n = r.jsonContainers(s)
+	add("json", n)
 	replace("json", r.jsonValue, `${1}\"`+redacted+`\"`)
 	replace("json", r.jsonScalar, `${1}`+redacted)
 	replace("name-value", r.nameValue, "${1}="+redacted)
@@ -294,6 +298,57 @@ func valueEnd(s string, i int) int {
 			return j
 		}
 		j++
+	}
+	return len(s)
+}
+
+// jsonContainers replaces each JSON object or array under a secret name in a string.
+func (r *Redactor) jsonContainers(s string) (string, int) {
+	var b strings.Builder
+	n, i := 0, 0
+	for {
+		m := r.jsonOpen.FindStringSubmatchIndex(s[i:])
+		if m == nil {
+			break
+		}
+		b.WriteString(s[i : i+m[3]])
+		b.WriteString(redacted)
+		i = jsonEnd(s, i+m[3])
+		n++
+	}
+	b.WriteString(s[i:])
+	return b.String(), n
+}
+
+// jsonEnd returns the end of the JSON object or array at i, in a string where a quote
+// is \" and a backslash is \\. A cut value ends where the outer string or the text ends.
+func jsonEnd(s string, i int) int {
+	depth, inStr, esc := 0, false, false
+	for j := i; j < len(s); j++ {
+		c := s[j]
+		if c == '"' {
+			return j
+		}
+		if c == '\\' {
+			if j++; j == len(s) {
+				return j
+			}
+			c = s[j]
+		}
+		switch {
+		case esc:
+			esc = false
+		case inStr:
+			esc, inStr = c == '\\', c != '"'
+		case c == '"':
+			inStr = true
+		case c == '{' || c == '[':
+			depth++
+		case c == '}' || c == ']':
+			if depth--; depth == 0 {
+				return j + 1
+			}
+		}
 	}
 	return len(s)
 }
