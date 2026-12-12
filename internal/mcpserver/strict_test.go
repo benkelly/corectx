@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -189,5 +190,26 @@ func TestValuesReadEventOnError(t *testing.T) {
 	call(t, cs, "get_locals", map[string]any{"id": "1796653023-10255", "thread": "1", "frame": 0})
 	if !strings.Contains(logs.String(), `"msg":"values read"`) || !strings.Contains(logs.String(), `"error":true`) || strings.Contains(logs.String(), "hunter2") {
 		t.Errorf("want one values read event with error true and no value:\n%s", logs.String())
+	}
+}
+
+// TestStrictPaths: strict mode keeps the old rule for long runs. Its output shows only the
+// size of a path, and its errors redact the path, as before.
+func TestStrictPaths(t *testing.T) {
+	const path = "/var/lib/myapp/data/cache/segments/000123"
+	if out := strictOut(t, `path = 0x1 "`+path+`"`); out != `path = 0x1 <string, 41 bytes>` {
+		t.Errorf("Strict: %s", out)
+	}
+	for _, strict := range []bool{false, true} {
+		root := t.TempDir()
+		writeCrash(t, root, "1796653023-10255", "demo", uafCrash("apply_fill"))
+		o := Options{Strict: strict, frameVars: func(context.Context, string, string, string, string, int, string) (string, error) {
+			return "", errors.New(`gdb: exit status 1: path = 0x1 "` + path + `"`)
+		}}
+		cs := connect(t, NewServer(okStore{dirStore(root)}, t.TempDir(), o))
+		got, isErr := call(t, cs, "get_locals", map[string]any{"id": "1796653023-10255", "thread": "1", "frame": 0})
+		if !isErr || strings.Contains(got, path) != !strict {
+			t.Errorf("strict %t: isError %t, %q; want the path shown only in normal mode", strict, isErr, got)
+		}
 	}
 }
