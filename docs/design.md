@@ -1220,7 +1220,8 @@ Docs: a quickstart section "Inspect a running service", and the README tool list
 ### L2: live stack snapshot
 
 `snapshot_stacks(namespace, pod, container, process)` reads the stacks of all threads.
-For C, the Job runs gdb with `thread apply all bt`, then detaches. For Go, it runs
+For C, the Job runs gdb with the lock commands of D2 and `thread apply all bt`, then
+detaches. For Go, it runs
 `dlv attach` with `goroutines -t 50`, then `exit` and `n` (see L2-3a below).
 
 The card starts with `SNAPSHOT  stacks of <process> (<runtime>)`, then WHEN, POD, NODE,
@@ -1243,6 +1244,7 @@ shows the pause time.
 | 12 | `get_thread` works with a snapshot ID | `TestGetThreadLive` |
 | 13 | A stripped binary, such as busybox, gives addresses and the module name, and no error | `TestSnapshotStripped` |
 | 14 | The copy skips a file whose device and inode differ from `/proc/<pid>/maps`, a file that is not regular, and a `(deleted)` mapping, and the card names each one. This holds on overlayfs in kind | `TestCopyMappedFileChecksInode` |
+| 15 | For a C target, the card has the LOCKS line of D2, with the owners and the cycles (issue #49) | `TestSnapshotLocksC`, `TestLiveSnapshotLocks` |
 
 Docs: the quickstart section, and the tool table in section 5.
 
@@ -1256,6 +1258,20 @@ L2 is three PRs:
 
 L2-3 is two PRs: L2-3a has criteria 1 to 4, 10, and 12, and L2-3b has the robustness
 checks 5, 6, 11, and 13 with real targets in `make e2e-live`.
+
+Issue #49 decided these points:
+
+- The C snapshot sends the lock commands of D2 (`LockCommands` in `internal/analyse`)
+  before `thread apply all bt 64`, and the card gets the LOCKS line of the crash card.
+  The Go snapshot does not change.
+- The lock commands add no pause that a measurement can see. `TestLiveSnapshotLocks`
+  takes 7 snapshots with them and 7 without, on a C target with 11 threads in lock
+  waits. On an Apple M4 in Docker Desktop 28.3.2 (arm64, 10 CPUs), with gdb 16.3, the
+  medians of four runs were 104, 108, 106, and 95 ms without, and 104, 115, 100, and
+  100 ms with. The range was 82 to 228 ms. The one value over 146 ms was the first
+  snapshot of a run.
+- An owner LWP that is not in the process gets the text of the crash card,
+  `not in the core`.
 
 L2-3b decided these points, from `make e2e-live`:
 
@@ -2367,8 +2383,8 @@ LOCKS    cycle: thread 2 → thread 3 → thread 4 → thread 2
 - gdb numbers the threads in a different order in each run, so the e2e checks match any
   thread number.
 - Limits: D2 reads mutexes only, not `pthread_rwlock_t`. A statically linked glibc
-  program has no `libc.so.6`, so its owner is not read. `snapshot_stacks` does not read
-  owners yet.
+  program has no `libc.so.6`, so its owner is not read. `snapshot_stacks` reads owners
+  since issue #49 (see L2).
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |

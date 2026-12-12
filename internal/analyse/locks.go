@@ -8,16 +8,20 @@ import (
 	"strings"
 )
 
-// crashCommands are the gdb commands for a C core. In a futex wait, the first argument
-// register holds the address of the mutex. __owner, the third int of a glibc
-// pthread_mutex_t on amd64 and arm64, is the LWP of the owner.
-func crashCommands() []string {
+// LockCommands are the gdb commands that read the lock owners of a C process. In a futex
+// wait, the first argument register holds the address of the mutex. __owner, the third
+// int of a glibc pthread_mutex_t on amd64 and arm64, is the LWP of the owner.
+func LockCommands() []string {
 	return []string{
 		"info sharedlibrary",
 		`thread apply all -q -s printf "corectx-lock amd64 %d %d %d\n", $_thread, $orig_rax, $orig_rax == 202 ? ((int*)$rdi)[2] : 0`,
 		`thread apply all -q -s printf "corectx-lock arm64 %d %d %d\n", $_thread, $x8, $x8 == 98 ? ((int*)$x0)[2] : 0`,
-		"thread apply all bt",
 	}
+}
+
+// crashCommands are the gdb commands for a C core.
+func crashCommands() []string {
+	return append(LockCommands(), "thread apply all bt")
 }
 
 var (

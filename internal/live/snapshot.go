@@ -147,7 +147,11 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	d, err := debugTarget(ctx, proc, pid, start, o, o.Dir, func(exe string) (string, []string, string) {
 		args, stdin := []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none",
 			"-iex", "set sysroot " + o.Dir, "-iex", "set solib-search-path " + analyse.LibDirs(o.Dir),
-			"-ex", "set pagination off", "-ex", "set width 0", "-ex", "thread apply all bt 64", exe, "-p", strconv.Itoa(pid)}, ""
+			"-ex", "set pagination off", "-ex", "set width 0"}, ""
+		for _, c := range analyse.LockCommands() {
+			args = append(args, "-ex", c)
+		}
+		args = append(args, "-ex", "thread apply all bt 64", exe, "-p", strconv.Itoa(pid))
 		if _, err := buildinfo.ReadFile(exe); err == nil {
 			// exit asks "Would you like to kill the process? [Y/n]", and the default is yes, so
 			// the answer n must follow. quit -c works only with an --accept-multiclient server.
