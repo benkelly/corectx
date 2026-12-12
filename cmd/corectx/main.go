@@ -347,7 +347,7 @@ func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mc
 	if err := os.MkdirAll(cache, 0o700); err != nil {
 		log.Fatal(err)
 	}
-	store := mcpserver.S3Store{Client: client, Bucket: bucket}
+	store := mcpserver.S3Store{Client: client, Bucket: bucket, MaxCoreData: envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi")}
 	if b := os.Getenv("CORECTX_LIVE_BUCKET"); b != "" {
 		key, secret := os.Getenv("CORECTX_LIVE_S3_ACCESS_KEY"), os.Getenv("CORECTX_LIVE_S3_SECRET_KEY")
 		if key == "" || secret == "" {

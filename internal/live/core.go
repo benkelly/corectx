@@ -84,6 +84,7 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 	}
 	b.WriteString("```\n")
 	m.Summary = fmt.Sprintf("core of %s (pid %d): %s, pause %d ms", d.before.Comm, pid, size, d.pause.Milliseconds())
+	m.CoreFormat, m.CoreLength = CoreFormat, st.Size() // UploadCore sends this format
 	meta, _ := json.Marshal(m)
 	return map[string][]byte{"card.md": []byte(b.String()), "meta.json": meta}, m.Summary, nil
 }

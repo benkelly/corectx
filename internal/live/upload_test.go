@@ -85,16 +85,21 @@ func bodySize(r *http.Request) int64 {
 }
 
 // TestUploadFileStreams: a core is larger than the memory limit of the Job, so the upload
-// reads the file in parts. 512 MiB must upload with less than 128 MiB more heap.
+// reads the file in parts. 192 MiB of data must upload with less than 128 MiB more heap.
+// The upload sends the extent stream: the header, one record, the data, the end record.
 func TestUploadFileStreams(t *testing.T) {
-	const size = 512 << 20
+	const data = 192 << 20
 	path := filepath.Join(t.TempDir(), "core")
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.Truncate(size) // sparse: no disk space
+	if _, err := io.CopyN(f, zeroless{}, data); err != nil {
+		t.Fatal(err)
+	}
+	f.Truncate(2 * data) // a hole after the data
 	f.Close()
+	const size = 16 + 16 + data + 16
 
 	fake := &fakeS3{objects: map[string]int64{}, parts: map[string]int64{}, nparts: map[string]int{}}
 	srv := httptest.NewServer(fake)
@@ -124,7 +129,7 @@ func TestUploadFileStreams(t *testing.T) {
 		}
 	}()
 	id := "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
-	err = UploadFile(t.Context(), c, "corectx", id, "core", path)
+	err = UploadCore(t.Context(), c, "corectx", id, path)
 	close(stop)
 	peak := <-peaks
 	if err != nil {
@@ -132,17 +137,28 @@ func TestUploadFileStreams(t *testing.T) {
 	}
 	key := "corectx/live/" + id + "/core"
 	got := fake.parts[key] + fake.objects[key]
-	if got != size || fake.nparts[key] < 2 {
-		t.Errorf("%s: %d bytes in %d parts, want %d bytes in parts", key, got, fake.nparts[key], size)
+	// ext4 reports the data exactly. APFS can add a little, never the hole of 192 MiB.
+	if got < size || got > size+32<<20 || fake.nparts[key] < 2 {
+		t.Errorf("%s: %d bytes in %d parts, want about %d bytes in parts", key, got, fake.nparts[key], size)
 	}
 	grew := (peak - min(peak, base.HeapInuse)) >> 20
 	t.Logf("the heap grew by %d MiB", grew)
 	if grew >= 128 {
 		t.Errorf("the heap grew by %d MiB for a file of %d MiB, want less than 128 MiB", grew, size>>20)
 	}
-	if err := UploadFile(t.Context(), c, "corectx", "../x", "core", path); err == nil || !strings.Contains(err.Error(), "bad live ID") {
-		t.Errorf("UploadFile with a bad ID: %v, want bad live ID", err)
+	if err := UploadCore(t.Context(), c, "corectx", "../x", path); err == nil || !strings.Contains(err.Error(), "bad live ID") {
+		t.Errorf("UploadCore with a bad ID: %v, want bad live ID", err)
 	}
+}
+
+// zeroless is an endless reader of the byte 0x5a, so the file has real data blocks.
+type zeroless struct{}
+
+func (zeroless) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 0x5a
+	}
+	return len(p), nil
 }
 
 func fakeClient(t *testing.T, f *fakeS3) *minio.Client {
