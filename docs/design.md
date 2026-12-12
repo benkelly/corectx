@@ -1421,6 +1421,11 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   the mapped files to `<dir>/root`, the layout of a crash. It has the guards of a stack
   snapshot, in one shared function. The Job command `corectx inspect core` comes with the
   upload in the last stage, where `make e2e-kind` runs a real Job.
+- Step 4 of the last stage adds `corectx inspect core`. It reads the limits from the
+  Job environment, dumps the core, uploads it as data extents, and deletes it, also after
+  a failed upload. The core goes up before `card.md` and `meta.json`, so a result with
+  `meta.json` always has its whole core. A liveness budget that is not a duration
+  refuses the dump.
 - Stage B checks the size before the dump. `live.maxCoreSize` (default 2 GiB) limits
   the data of the core: the resident size plus swap, not VmSize. The Job refuses when
   that size is over the limit, and the error names both numbers. A Go process reserves a
@@ -1442,9 +1447,9 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   that size, not VmSize. The Job refuses when the estimate is more than half the
   liveness budget. The error names both numbers.
 - With no liveness probe, the estimate refuses nothing. The Job still kills gdb at
-  twice the estimate, and never later than 300 seconds. 300 seconds is the core Job
-  deadline. `CoreDumpLimit` returns that limit. The last stage must pass it to
-  `RunDebugger`.
+  twice the estimate, and never later than 270 seconds. That is 30 s under the core Job
+  deadline of 300 seconds, so the Job can still delete the core and report.
+  `CoreDumpLimit` returns that limit, and `CorePID` passes it to `RunDebugger`.
 - The controller has no hostPID, so it cannot read the target size. It does not apply
   `live.maxPause` to core. It passes the rate and the budget to the Job. A failed
   container choice is not a budget of 0. The controller refuses that Job. The last
@@ -1874,7 +1879,7 @@ The PR of this design has the commands that repeat the measurement.
 | 4 | A pause estimate over the liveness rule fails before the dump. Done in stage C: the estimate uses the resident size plus swap. 80 MiB at 128 MiB each second is over a 1 s budget, and gdb does not start | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
 | 6 | The card shows the dump time. Done in stage A, with the size | `TestSnapshotCorePause` |
-| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms. The core limit is twice the estimate, and never later than 300 seconds | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live`, `TestCoreDumpLimit` |
+| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms. The core limit is twice the estimate, and never later than 270 seconds, 30 s under the Job deadline | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live`, `TestCoreDumpLimit`, `TestCoreRunLimit` |
 | 8 | If the Job pod is killed during the dump, the target runs on. Done in stage A | `TestLiveSnapshotCoreJobKilled` in `make e2e-live` |
 | 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Until the `core` PR, a `core` request with a live bucket gets "kind core is not available in this version" | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadCore` sends the extent stream in parts of 16 MiB. For 192 MiB of data, the heap grows by less than 128 MiB | `TestUploadFileStreams` |
