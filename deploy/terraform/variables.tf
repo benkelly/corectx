@@ -110,7 +110,7 @@ variable "live_max_core_size" {
 }
 
 variable "live_dump_rate" {
-  description = "Bytes each second for the core pause estimate. The estimate uses the resident size plus swap."
+  description = "Bytes each second for the core pause estimate, from the resident size plus swap. The Job refuses a dump when twice the estimate plus 1 s is over the liveness budget."
   type        = string
   default     = "128Mi"
 }
