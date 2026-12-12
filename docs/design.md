@@ -1904,7 +1904,7 @@ The PR of this design has the commands that repeat the measurement.
 | 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it. Done for the Jobs and the MCP server: `live.bucket` and `live.s3.existingSecret`. On the demo store, a user key with no statement in the policy of a bucket has no rights there: the crash bucket checks of `TestLiveBucketKeys`. In the demo, the node agent still uses the root key, so its part of the criterion is open | `TestControllerLiveBucketKeys`, `TestS3StoreLiveBucket`, `make e2e-kind` |
 | 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time. Done for the controller: the age comes from the creation time in the ID, and it prunes every `live.keepCores` divided by two, at most every hour. Done for the cache in stage D: the drop runs at start and on a timer, with no fetch | `TestPruneLive`, `TestS3LivePrune`, `TestPruneLiveCache`, `TestPruneLiveCacheIdle`, and the prune check in `make e2e-kind` |
 | 14 | From decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core (done in 0.13.1, #57) | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
-| 15 | The dump rate holds on a real node, for 1 GiB | manual |
+| 15 | The dump rate holds on a real node, for 1 GiB. Not proven on a real cluster node: the rate is measured in Docker on one machine, and the core flow runs in kind only. See issue #50 | manual |
 | 16 | From decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores`. Done | `TestPruneLive`, `TestS3LivePrune` |
 | 17 | The Job deletes the core file after the upload, also after a failed one. It refuses before the dump when `/tmp` has less free space than twice the memory size. Done in stage B. A failed dump deletes a partial core too. The Job command that calls the delete comes in the last stage | `TestSnapshotCoreFile` |
 | 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/`. Done | `TestLiveBucketKeys` in `make e2e-kind` |
@@ -1941,7 +1941,7 @@ flame graph tools such as speedscope read.
 | 4 | `profile.folded` is in S3, in the folded stack format | `TestProfileFolded` |
 | 5 | For a C target without frame pointers, and for a Go binary built with `-ldflags="-s -w"`, the card says why the stacks are short or unnamed | `TestProfileNoFramePointers` |
 | 6 | The target runs during and after the profile | `TestProfileNoPause` |
-| 7 | The profile works on a real node, where the kernel and the `linux-perf` version can differ | manual |
+| 7 | The profile works on a real node, where the kernel and the `linux-perf` version can differ. Not proven on a real cluster node, only on kind. See issue #50 | manual |
 
 Docs: the quickstart section, and a troubleshooting entry "the profile shows short
 stacks".
@@ -2031,6 +2031,11 @@ owns. These risks remain after the fixes:
   so a broken or hostile Job can write under an ID from the future, and the controller
   never deletes it. A Job is as strong as root on its node already, and the lifecycle
   rule on the live bucket is the backstop.
+
+Two criteria are proven on kind only, not on a real cluster node. L4 criterion 7, the
+profile, ran in kind on a GitHub runner. L3 criterion 15, the dump rate for 1 GiB, is
+measured in Docker on one machine, and the core flow runs in kind. Issue #50 stays open
+until there is a throwaway cluster to run both.
 
 ## Next: redaction, deadlocks, and output size (M4)
 
