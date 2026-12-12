@@ -475,6 +475,42 @@ expect allow "uid 0, no capabilities, reads the environment of a root target wit
 expect deny "uid 65534, no capabilities (ping, stats), cannot read it" probe env-nobody '[]' "$environ" 65534
 expect allow "the targets still run, with no restart" running spin serve hardened spinuser
 
+# scratch <name> <shell>: a pod with the scratch folder of a core Job, at 64 MiB: an
+# emptyDir on disk with a sizeLimit, and the same ephemeral-storage limit.
+scratch() {
+	k -n corectx delete pod "$1" --ignore-not-found --wait >/dev/null
+	k apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: $1, namespace: corectx}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: scratch
+      image: corectx:e2e
+      imagePullPolicy: Never
+      command: [sh, -c, '$2 && sleep 600']
+      resources: {requests: {ephemeral-storage: 1Mi}, limits: {ephemeral-storage: 64Mi}}
+      volumeMounts: [{name: tmp, mountPath: /tmp}]
+  volumes: [{name: tmp, emptyDir: {sizeLimit: 64Mi}}]
+EOF
+}
+evicted() { [ "$(k -n corectx get pod "$1" -o jsonpath='{.status.reason}')" = Evicted ]; }
+kept() {
+	[ "$(k -n corectx get pod "$1" -o jsonpath='{.status.phase}')" = Running ] &&
+		k -n corectx exec "$1" -- stat -c 'length %s, %b blocks of %B bytes' /tmp/core
+}
+# The kubelet must count the scratch folder by its data, not by the file length, or a
+# Go core evicts its own Job. 96 MiB of data must evict, a sparse 2 GiB file must not.
+scratch scratch-dense 'dd if=/dev/urandom of=/tmp/core bs=1M count=96 status=none'
+scratch scratch-sparse 'truncate -s 2G /tmp/core && dd if=/dev/urandom of=/tmp/core bs=1M count=8 conv=notrunc status=none'
+for _ in $(seq 60); do evicted scratch-dense && break; sleep 3; done
+sleep 30 # at least two more passes of the eviction manager, which runs every 10 s
+expect allow "the kubelet evicts a scratch folder with 96 MiB of data over 64 MiB" evicted scratch-dense
+expect allow "the kubelet keeps a sparse core of 2 GiB with 8 MiB of data in 64 MiB" kept scratch-sparse
+k -n corectx delete pod scratch-dense scratch-sparse --ignore-not-found --wait=false >/dev/null
+
 [ "$fails" = 0 ] || {
 	echo "$fails checks failed" >&2
 	exit 1

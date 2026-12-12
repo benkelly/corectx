@@ -1737,7 +1737,9 @@ change in the same PR:
 
 The first step of the last stage is a check of the scratch folder, before any other
 code. If the kubelet counts the `emptyDir` by the file length, not by its data, a Go
-core evicts its own Job.
+core evicts its own Job. Done: in kind with Kubernetes 1.37.0, the kubelet counts the
+data. A file with a length of 2 GiB and 8 MiB of data stays in a scratch folder of
+64 MiB, and 96 MiB of data in the same folder is evicted. `make e2e-kind` checks both.
 
 Also in the last stage:
 
