@@ -465,7 +465,7 @@ The `release` workflow publishes the image and the chart to GitHub Packages for 
 
 ## Next: agent access (M3.5)
 
-This section is a proposal for review. No code exists for it yet.
+M3.5 is done (see "Milestones").
 
 M3 gives an agent one way to reach the crashes: HTTP through `kubectl port-forward`,
 with no authentication. M3.5 adds a second way that needs no port-forward for the MCP
@@ -653,7 +653,7 @@ Docs: quickstart table in "Ask Claude Code", and the table in section 5.
 
 ## Next: live inspection (M5)
 
-This section is a proposal for review. No code exists for it yet.
+M5 is done in 0.14.0 (see "Milestones").
 
 M1 to M3 start from a crash. M5 inspects a service that still runs. An agent asks for
 the stacks, a core, a CPU profile, or the process statistics of one container, and gets
@@ -1370,8 +1370,8 @@ L2-2 decided these points:
   passes, so the budget does not show how close a restart is.
 - A request that waited for a stopping Job on the same pod gets `Refused` by the
   cooldown when that Job ends. The message says when to try again, so it stays so.
-- `core` gets the rule of `live.maxPause` today, because it stops the process. L3
-  replaces it with the estimate from the memory size, as "Pause limits" says.
+- `core` got the rule of `live.maxPause` until L3, because it stops the process. L3
+  replaced it with the estimate from the memory size, as "Pause limits" says.
 - The controller rule helps only if the Job keeps the limit. L2-3 passes `live.maxPause`
   to the Job, and the Job stops the debugger at that time.
 
@@ -1479,9 +1479,9 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   when that size is over `live.maxCoreSize` (default 2 GiB), when the free space is
   less than twice that size, or when the pause estimate is over the liveness rule above.
 - L3 needs M4 redaction (R1 and R2), because `get_locals` on a live core shows current
-  values of a healthy service. Redaction protects only what the MCP server returns. L3
-  must also settle the storage of live cores: who can read `live/` cores, how long they
-  stay, and whether they are encrypted.
+  values of a healthy service. Redaction protects only what the MCP server returns. The
+  decisions below settle the storage of live cores: who can read `live/` cores, how long
+  they stay, and whether they are encrypted.
 - gdb opens `/proc/<pid>/mem` for read and write. Without `DAC_OVERRIDE`, it cannot open
   it for a target with another user ID. The measurement below shows that gdb 16 then
   reads no memory, so the core is empty. It does not fall back to slower ptrace reads.
@@ -1762,7 +1762,7 @@ core evicts its own Job. Done: in kind with Kubernetes 1.37.0, the kubelet count
 data. A file with a length of 2 GiB and 8 MiB of data stays in a scratch folder of
 64 MiB, and 96 MiB of data in the same folder is evicted. `make e2e-kind` checks both.
 
-Also in the last stage:
+Also done in the last stage:
 
 - The measurement test keeps only options a and d. `klauspost/compress` goes back to
   `// indirect` in `go.mod`.
@@ -2054,7 +2054,7 @@ milestone:
 | B1 | one size budget for each tool result, with a note when the result is cut | small | nothing |
 
 R1 comes first, because M5 L3 (the core snapshot) waits for it. R2 is needed for L3 too,
-and L3 must also settle the storage of live cores (see L3).
+and the decisions of L3 settle the storage of live cores (see L3).
 
 What redaction is, and what it is not: it protects the text that the MCP server gives to
 an agent, in tool results, resources, errors, and logs. It does not protect the core. The
