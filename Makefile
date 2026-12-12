@@ -39,6 +39,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_PAUSE | grep -q '"5s"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_CORE_SIZE | grep -q '"2Gi"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.maxCoreSize=1Gi --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_MAX_CORE_SIZE | grep -q '"1Gi"'
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.maxCoreSize=1Gi --show-only templates/mcp.yaml | grep -A1 CORECTX_LIVE_MAX_CORE_SIZE | grep -q '"1Gi"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_DUMP_RATE | grep -q '"128Mi"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set live.dumpRate=64Mi --show-only templates/controller.yaml | grep -A1 CORECTX_LIVE_DUMP_RATE | grep -q '"64Mi"'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -c '^kind: RoleBinding$$')" = 2
