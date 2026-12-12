@@ -1,12 +1,15 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
 
+	"github.com/benkelly/corectx/internal/live"
 	"github.com/minio/minio-go/v7"
 )
 
@@ -25,6 +28,9 @@ type S3Store struct {
 	Bucket     string
 	Live       *minio.Client
 	LiveBucket string
+	// MaxCoreData is live.maxCoreSize: the most data in a live core. 0 means 2 GiB.
+	MaxCoreData int64
+	MaxExtents  int // tests. 0 means live.MaxExtents
 }
 
 // at returns the client and the bucket for a crash ID or a live/<id> folder.
@@ -60,6 +66,22 @@ func (s S3Store) Get(ctx context.Context, id, name string) ([]byte, error) {
 
 func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 	c, bucket := s.at(id)
+	var lim *live.ExtentLimits
+	if strings.HasPrefix(id, "live/") {
+		// A live core is an extent stream that a Job wrote, so meta.json sets its checks.
+		raw, err := s.Get(ctx, id, "meta.json")
+		if err != nil {
+			return err
+		}
+		var m live.ResultMeta
+		if err := json.Unmarshal(raw, &m); err != nil {
+			return fmt.Errorf("meta.json: %w", err)
+		}
+		if m.CoreFormat != live.CoreFormat {
+			return fmt.Errorf("core format %q; this server reads %q", m.CoreFormat, live.CoreFormat)
+		}
+		lim = &live.ExtentLimits{Length: m.CoreLength, MaxData: cmp.Or(s.MaxCoreData, 2<<30), MaxExtents: cmp.Or(s.MaxExtents, live.MaxExtents)}
+	}
 	for o := range c.ListObjects(ctx, bucket, minio.ListObjectsOptions{Prefix: id + "/", Recursive: true}) {
 		if o.Err != nil {
 			return o.Err
@@ -67,6 +89,18 @@ func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 		rel := strings.TrimPrefix(o.Key, id+"/")
 		if !filepath.IsLocal(rel) {
 			return fmt.Errorf("object key %q leaves the crash folder", o.Key)
+		}
+		if lim != nil && rel == "core" {
+			obj, err := c.GetObject(ctx, bucket, o.Key, minio.GetObjectOptions{})
+			if err != nil {
+				return err
+			}
+			err = live.ReadExtents(obj, filepath.Join(dir, rel), *lim)
+			obj.Close()
+			if err != nil {
+				return fmt.Errorf("live core: %w", err)
+			}
+			continue
 		}
 		if err := c.FGetObject(ctx, bucket, o.Key, filepath.Join(dir, rel), minio.GetObjectOptions{}); err != nil {
 			return err

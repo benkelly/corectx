@@ -354,7 +354,11 @@ func (h *handlers) fetch(ctx context.Context, id string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	if err := h.store.Fetch(ctx, id, tmp); err != nil {
+	key := id
+	if live.IDPattern.MatchString(id) {
+		key = "live/" + id // a live result is in live/<id>/
+	}
+	if err := h.store.Fetch(ctx, key, tmp); err != nil {
 		return "", err
 	}
 	if _, err := os.Stat(filepath.Join(tmp, "core")); err != nil {

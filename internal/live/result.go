@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"io"
 	"regexp"
 	"strconv"
 	"time"
@@ -46,6 +46,9 @@ type ResultMeta struct {
 	Kind      string `json:"kind"`
 	Node      string `json:"node"`
 	Summary   string `json:"summary"`
+	// A core result names the format of its core object, and the length of the file.
+	CoreFormat string `json:"coreFormat,omitempty"`
+	CoreLength int64  `json:"coreLength,omitempty"`
 }
 
 // PingResult returns the files of a ping result: card.md and meta.json.
@@ -82,22 +85,16 @@ func Upload(ctx context.Context, c *minio.Client, bucket, id string, files map[s
 	return nil
 }
 
-// UploadFile streams one file, such as a core, to live/<id>/<name> in the bucket, in
-// parts of 16 MiB. The bucket must exist.
-func UploadFile(ctx context.Context, c *minio.Client, bucket, id, name, path string) error {
+// UploadCore streams the extent stream of the core at path to live/<id>/core in the
+// bucket, in parts of 16 MiB, so the Job holds one part in memory. The bucket must exist.
+func UploadCore(ctx context.Context, c *minio.Client, bucket, id, path string) error {
 	if !IDPattern.MatchString(id) {
 		return fmt.Errorf("bad live ID %q", id)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	_, err = c.PutObject(ctx, bucket, "live/"+id+"/"+name, f, st.Size(), minio.PutObjectOptions{})
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(WriteExtents(path, pw)) }()
+	_, err := c.PutObject(ctx, bucket, "live/"+id+"/core", pr, -1, minio.PutObjectOptions{PartSize: 16 << 20})
+	pr.CloseWithError(err) // stops the writer when the upload fails
 	return err
 }
 

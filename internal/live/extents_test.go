@@ -86,13 +86,13 @@ func TestWriteExtentsEmpty(t *testing.T) {
 }
 
 // TestWriteExtentsTooMany: the Job refuses a core with more extents than the server
-// reads.
+// reads. The extents are 64 MiB apart: APFS joins data regions with smaller gaps.
 func TestWriteExtentsTooMany(t *testing.T) {
 	data := map[int64][]byte{}
 	for i := int64(0); i < 4; i++ {
-		data[i<<20] = []byte("x")
+		data[i<<26] = []byte("x")
 	}
-	err := writeExtents(sparseCore(t, 8<<20, data), &bytes.Buffer{}, 2)
+	err := writeExtents(sparseCore(t, 5<<26, data), &bytes.Buffer{}, 2)
 	if err == nil || !strings.Contains(err.Error(), "extents") {
 		t.Errorf("err %v; want too many extents", err)
 	}

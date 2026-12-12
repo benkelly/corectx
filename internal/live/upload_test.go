@@ -137,8 +137,9 @@ func TestUploadFileStreams(t *testing.T) {
 	}
 	key := "corectx/live/" + id + "/core"
 	got := fake.parts[key] + fake.objects[key]
-	if got != size || fake.nparts[key] < 2 {
-		t.Errorf("%s: %d bytes in %d parts, want %d bytes in parts", key, got, fake.nparts[key], size)
+	// ext4 reports the data exactly. APFS can add a little, never the hole of 192 MiB.
+	if got < size || got > size+32<<20 || fake.nparts[key] < 2 {
+		t.Errorf("%s: %d bytes in %d parts, want about %d bytes in parts", key, got, fake.nparts[key], size)
 	}
 	grew := (peak - min(peak, base.HeapInuse)) >> 20
 	t.Logf("the heap grew by %d MiB", grew)

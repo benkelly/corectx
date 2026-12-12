@@ -32,6 +32,10 @@ func (l *keyLog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Last-Modified", "Mon, 07 Dec 2026 14:17:03 GMT")
+	if strings.HasSuffix(r.URL.Path, "/meta.json") {
+		w.Write([]byte(`{"kind":"core","coreFormat":"extents/1","coreLength":1}`))
+		return
+	}
 	w.Write([]byte("x"))
 }
 

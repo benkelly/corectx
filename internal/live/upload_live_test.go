@@ -1,16 +1,12 @@
 //go:build live && linux
 
-// TestLiveUploadSparseCore measures issue #91: four ways to send a sparse Go core to S3
-// and back, for a heap of ones and a heap of random bytes. Set CORECTX_TEST_S3,
+// TestLiveUploadSparseCore measures issue #91: a sparse Go core sent to S3 and back as it
+// is, and as an extent stream, for a heap of ones and a heap of random bytes. Set CORECTX_TEST_S3,
 // CORECTX_TEST_ROOT_KEY, and CORECTX_TEST_ROOT_SECRET.
 package live
 
 import (
-	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
-	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,157 +15,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
-	"golang.org/x/sys/unix"
 )
 
 // codec turns the core into an object, and an object back into a file at dst.
 type codec struct {
 	name string
-	up   func(core string, w io.Writer) error // nil: upload the file as it is
-	down func(r io.Reader, dst string) error  // nil: FGetObject, as the MCP server does today
+	up   func(core string, w io.Writer) error              // nil: upload the file as it is
+	down func(r io.Reader, dst string, length int64) error // nil: FGetObject
 }
 
+// The design measured gzip and zstd too (issue #91). Option d, decided, is the code of
+// UploadCore and the MCP server.
 var codecs = []codec{
 	{name: "raw"},
-	{name: "gzip", up: func(core string, w io.Writer) error {
-		gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
-		return copyClose(core, gz)
-	}, down: func(r io.Reader, dst string) error {
-		gz, err := gzip.NewReader(r)
-		if err != nil {
-			return err
-		}
-		return writeSparse(gz, dst)
+	{name: "extents", up: WriteExtents, down: func(r io.Reader, dst string, length int64) error {
+		return ReadExtents(r, dst, ExtentLimits{Length: length, MaxData: length, MaxExtents: MaxExtents})
 	}},
-	{name: "zstd", up: func(core string, w io.Writer) error {
-		z, _ := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.SpeedFastest))
-		return copyClose(core, z)
-	}, down: func(r io.Reader, dst string) error {
-		z, err := zstd.NewReader(r)
-		if err != nil {
-			return err
-		}
-		defer z.Close()
-		return writeSparse(z, dst)
-	}},
-	{name: "extents", up: writeExtents, down: readExtents},
-}
-
-func copyClose(core string, w io.WriteCloser) error {
-	f, err := os.Open(core)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := io.Copy(w, f); err != nil {
-		return err
-	}
-	return w.Close()
-}
-
-// writeSparse writes r to dst, and skips each block of zeros, so the file stays sparse.
-func writeSparse(r io.Reader, dst string) error {
-	f, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	buf, zero := make([]byte, 64<<10), make([]byte, 64<<10)
-	var n int64
-	for {
-		k, err := io.ReadFull(r, buf)
-		if k > 0 {
-			if bytes.Equal(buf[:k], zero[:k]) {
-				_, serr := f.Seek(int64(k), io.SeekCurrent)
-				err = cmpErr(err, serr)
-			} else if _, werr := f.Write(buf[:k]); werr != nil {
-				return werr
-			}
-			n += int64(k)
-		}
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return f.Truncate(n)
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
-func cmpErr(a, b error) error {
-	if b != nil {
-		return b
-	}
-	return a
-}
-
-// writeExtents sends each data extent as offset, length, and bytes. A last record with
-// the file length and 0 ends the stream.
-func writeExtents(core string, w io.Writer) error {
-	f, err := os.Open(core)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	head := func(off, n int64) error {
-		var h [16]byte
-		binary.LittleEndian.PutUint64(h[:], uint64(off))
-		binary.LittleEndian.PutUint64(h[8:], uint64(n))
-		_, err := w.Write(h[:])
-		return err
-	}
-	for off := int64(0); off < st.Size(); {
-		data, err := unix.Seek(int(f.Fd()), off, unix.SEEK_DATA)
-		if errors.Is(err, syscall.ENXIO) {
-			break // only a hole is left
-		}
-		if err != nil {
-			return err
-		}
-		hole, err := unix.Seek(int(f.Fd()), data, unix.SEEK_HOLE)
-		if err != nil {
-			return err
-		}
-		if err := head(data, hole-data); err != nil {
-			return err
-		}
-		if _, err := io.Copy(w, io.NewSectionReader(f, data, hole-data)); err != nil {
-			return err
-		}
-		off = hole
-	}
-	return head(st.Size(), 0)
-}
-
-func readExtents(r io.Reader, dst string) error {
-	f, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	for {
-		var h [16]byte
-		if _, err := io.ReadFull(r, h[:]); err != nil {
-			return err
-		}
-		off, n := int64(binary.LittleEndian.Uint64(h[:])), int64(binary.LittleEndian.Uint64(h[8:]))
-		if n == 0 {
-			return f.Truncate(off)
-		}
-		if _, err := f.Seek(off, io.SeekStart); err != nil {
-			return err
-		}
-		if _, err := io.CopyN(f, r, n); err != nil {
-			return err
-		}
-	}
 }
 
 func fileSum(t *testing.T, path string) (sum [32]byte, length, disk int64) {
@@ -272,7 +135,7 @@ func measureUpload(t *testing.T, c *minio.Client, bucket, heap, code string) {
 			} else {
 				var o *minio.Object
 				if o, err = c.GetObject(t.Context(), bucket, key, minio.GetObjectOptions{}); err == nil {
-					err = cd.down(o, got)
+					err = cd.down(o, got, length)
 					o.Close()
 				}
 			}
