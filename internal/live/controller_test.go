@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -897,23 +898,26 @@ func pauseRunSizes(t *testing.T, fileKB, rssKB, swapKB, rate int64, budget time.
 // before the dump. The estimate uses live.dumpRate, and the error names both numbers.
 // A different rate changes the result (L3 criteria 4, 11, and 19).
 func TestSnapshotCoreProbeBudget(t *testing.T) {
-	const rate = int64(128 << 20) // 128 MiB each second
-	budget := time.Second
-	name, err := pauseRun(t, (64<<20)>>10, rate, budget)
+	// The Job refuses when the kill limit of gdb, twice the estimate plus 1 s, is over the
+	// budget. At 128 MiB/s and a budget of 4 s, that allows 192 MiB.
+	const rate = int64(128 << 20)
+	budget := 4 * time.Second
+	name, err := pauseRun(t, (192<<20)>>10, rate, budget)
 	if err != nil || name != "gdb" {
-		t.Errorf("64 MiB: debugger %q, err %v; want the dump. Half of 1s allows about 64 MiB", name, err)
+		t.Errorf("192 MiB: debugger %q, err %v; want the dump. 2 x 1.5 s + 1 s is the budget of 4 s", name, err)
 	}
-	name, err = pauseRun(t, (80<<20)>>10, rate, budget)
-	est := time.Duration(float64(80<<20) / float64(rate) * float64(time.Second))
+	name, err = pauseRun(t, (200<<20)>>10, rate, budget)
+	est := time.Duration(float64(200<<20) / float64(rate) * float64(time.Second))
 	if err == nil || name != "" || !strings.Contains(err.Error(), est.String()) || !strings.Contains(err.Error(), budget.String()) ||
-		!strings.Contains(err.Error(), "live.dumpRate") || !strings.Contains(err.Error(), "83886080") || !strings.Contains(err.Error(), "134217728") {
-		t.Errorf("80 MiB: debugger %q, err %v; want %s and %s, and no dump", name, err, est, budget)
+		!strings.Contains(err.Error(), "4.125s") || !strings.Contains(err.Error(), "live.dumpRate") ||
+		!strings.Contains(err.Error(), "209715200") || !strings.Contains(err.Error(), "134217728") {
+		t.Errorf("200 MiB: debugger %q, err %v; want %s, the kill limit 4.125s, and %s, and no dump", name, err, est, budget)
 	}
-	name, err = pauseRun(t, (80<<20)>>10, rate*4, budget)
+	name, err = pauseRun(t, (200<<20)>>10, rate*4, budget)
 	if err != nil || name != "gdb" {
-		t.Errorf("80 MiB at 4x rate: debugger %q, err %v; want the dump", name, err)
+		t.Errorf("200 MiB at 4x rate: debugger %q, err %v; want the dump", name, err)
 	}
-	name, err = pauseRun(t, (80<<20)>>10, rate, 0)
+	name, err = pauseRun(t, (200<<20)>>10, rate, 0)
 	if err != nil || name != "gdb" {
 		t.Errorf("no budget: debugger %q, err %v; want the dump", name, err)
 	}
@@ -921,22 +925,29 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 	if err == nil || name != "" || !strings.Contains(err.Error(), "resident size") {
 		t.Errorf("no size: debugger %q, err %v; want a missing resident size, and no dump", name, err)
 	}
-	// The estimate uses the resident size, not VmSize. 80 MiB resident is over half of 1 s.
-	// 400 MiB of VmSize must not be the number in the error.
-	name, err = pauseRunSizes(t, (400<<20)>>10, (80<<20)>>10, 0, rate, budget)
-	if err == nil || name != "" || !strings.Contains(err.Error(), "83886080") || strings.Contains(err.Error(), "419430400") {
-		t.Errorf("resident 80 MiB, VmSize 400 MiB: debugger %q, err %v; want 83886080, not the virtual size", name, err)
+	// An estimate just under half the default budget of 21 s: the old rule allowed it, but
+	// gdb could hold the target for 2 x 10.4 s + 1 s, over the budget.
+	name, err = pauseRun(t, (1331<<20)>>10, rate, 21*time.Second)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "21s") {
+		t.Errorf("1331 MiB, budget 21s: debugger %q, err %v; want a refusal, the kill limit is over the budget", name, err)
 	}
-	name, err = pauseRunSizes(t, (1<<20)>>10, (40<<20)>>10, (40<<20)>>10, rate, budget)
-	if err == nil || name != "" || !strings.Contains(err.Error(), "83886080") {
-		t.Errorf("40 MiB resident plus 40 MiB swap: debugger %q, err %v; want 83886080", name, err)
+	name, err = pauseRun(t, (1279<<20)>>10, rate, 21*time.Second)
+	if err != nil || name != "gdb" {
+		t.Errorf("1279 MiB, budget 21s: debugger %q, err %v; want the dump, 2 x 9.99 s + 1 s is under 21 s", name, err)
+	}
+	// The estimate uses the resident size, not VmSize. 2000 MiB of VmSize must not be the
+	// number in the error.
+	name, err = pauseRunSizes(t, (2000<<20)>>10, (200<<20)>>10, 0, rate, budget)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "209715200") || strings.Contains(err.Error(), "2097152000") {
+		t.Errorf("resident 200 MiB, VmSize 2000 MiB: debugger %q, err %v; want 209715200, not the virtual size", name, err)
+	}
+	name, err = pauseRunSizes(t, (1<<20)>>10, (100<<20)>>10, (100<<20)>>10, rate, budget)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "209715200") {
+		t.Errorf("100 MiB resident plus 100 MiB swap: debugger %q, err %v; want 209715200", name, err)
 	}
 
 	// The controller has no hostPID, so it does not apply live.maxPause to core. A 1s
 	// budget refuses stacks. The same budget lets core run, and the Job gets the rate.
-	old := available
-	available = append(slices.Clone(available), "core")
-	t.Cleanup(func() { available = old })
 	exec := corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}}
 	probe := &corev1.Probe{ProbeHandler: exec, FailureThreshold: 1, TimeoutSeconds: 1, PeriodSeconds: 10}
 	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", probe)), req("r1", "web-0", "core", approvedBy("bob", "u1")))
@@ -1071,12 +1082,67 @@ func TestControllerCoreNeedsLiveBucket(t *testing.T) {
 }
 
 // TestControllerUnavailableKindBeforeApproval: a kind that this version cannot run is
-// refused before the approval step, so nobody approves a request that cannot run.
+// refused before the approval step, so nobody approves a request that cannot run. Every
+// kind runs now, so the test takes one away.
 func TestControllerUnavailableKindBeforeApproval(t *testing.T) {
+	old := available
+	available = slices.DeleteFunc(slices.Clone(available), func(k string) bool { return k == "profile" })
+	t.Cleanup(func() { available = old })
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "profile"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "kind profile is not available in this version")
+}
+
+// TestCoreAvailable: with a live bucket and live.allowCore, the controller accepts a
+// core request, and waits for a person to approve it (L3 last stage, step 5b).
+func TestCoreAvailable(t *testing.T) {
+	if !slices.Contains(available, "core") {
+		t.Fatalf("available %v; want core", available)
+	}
 	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
 	e.c.Live, e.c.AllowCore = &fakeLive{}, true
 	e.reconcile(t)
-	wantPhase(t, e.get(t, "r1"), Refused, "kind core is not available in this version")
+	if r := e.get(t, "r1"); r.Status.Phase == Refused || len(e.jobs(t)) != 0 {
+		t.Errorf("core: %s %q, %d Jobs; want a wait for approval, and no Job yet", r.Status.Phase, r.Status.Message, len(e.jobs(t)))
+	}
+}
+
+// TestCoreJobCleanUp: a core Job leaves the node 60 s after it ends, not 3600 s. The
+// controller deletes a failed core Job at once, because its scratch folder can still
+// hold the core (L3 "The core file on the node").
+func TestCoreJobCleanUp(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-0", UID: "u1"},
+		Spec: corev1.PodSpec{NodeName: "n1", Containers: []corev1.Container{{Name: "app"}}}}
+	for kind, want := range map[string]int32{"core": 60, "stacks": 3600} {
+		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
+			Spec: Spec{Kind: kind, Pod: "web-0", Requester: "alice", Container: "app"}}
+		if ttl := (&Controller{Namespace: "corectx", Image: "img"}).job(r, pod).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
+			t.Errorf("%s: ttlSecondsAfterFinished %d; want %d", kind, *cmp.Or(ttl, new(int32)), want)
+		}
+	}
+	// A delete that the API refuses still leaves the message of the Job in the request.
+	e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", "core", approvedBy("bob", "u1")))
+	e.c.Live, e.c.AllowCore = &fakeLive{}, true
+	e.reconcile(t)
+	e.finishJob(t, "r1", "gdb: the time limit", false)
+	e.kube.PrependReactor("delete", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "batch", Resource: "jobs"}, "x", errors.New("no delete"))
+	})
+	if _, err := e.c.Reconcile(t.Context()); err != nil {
+		t.Errorf("reconcile with a refused delete: %v; want no error, the TTL is the backstop", err)
+	}
+	wantPhase(t, e.get(t, "r1"), Failed, "time limit")
+	for kind, deleted := range map[string]bool{"core": true, "stacks": false} {
+		e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", kind, approvedBy("bob", "u1")))
+		e.c.Live, e.c.AllowCore = &fakeLive{}, true
+		e.reconcile(t)
+		e.finishJob(t, "r1", "gdb: the time limit", false)
+		e.reconcile(t)
+		wantPhase(t, e.get(t, "r1"), Failed, "time limit")
+		if gone := e.jobFor(t, "r1") == nil; gone != deleted {
+			t.Errorf("%s: the failed Job is gone %v; want %v", kind, gone, deleted)
+		}
+	}
 }
 
 // TestControllerCoreNeedsAllowCore: live.allowCore false means no cores in this cluster,
@@ -1091,7 +1157,6 @@ func TestControllerCoreNeedsAllowCore(t *testing.T) {
 	}{
 		{"no live bucket, no allowCore", nil, false, "the core kind needs live.bucket"},
 		{"a live bucket, no allowCore", &fakeLive{}, false, "the core kind needs live.allowCore"},
-		{"a live bucket and allowCore", &fakeLive{}, true, "kind core is not available in this version"},
 	} {
 		e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
 		e.c.Live, e.c.AllowCore = tc.live, tc.allow

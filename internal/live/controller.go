@@ -1,6 +1,7 @@
 package live
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,8 +35,8 @@ const (
 	component    = "app.kubernetes.io/component=inspect"
 )
 
-// available lists the kinds that this version can run. Later stages add the others.
-var available = []string{"ping", "stats", "stacks", "profile"}
+// available lists the kinds that this version can run.
+var available = []string{"ping", "stats", "stacks", "profile", "core"}
 
 // Controller turns approved InspectRequest objects into Jobs, and writes their status.
 type Controller struct {
@@ -281,7 +282,16 @@ func (c *Controller) sync(ctx context.Context, r *Request, j *batchv1.Job) error
 	if msg == "" {
 		msg = "the Job failed"
 	}
-	return c.finish(ctx, r, Failed, msg)
+	if err := c.finish(ctx, r, Failed, msg); err != nil || r.Spec.Kind != "core" {
+		return err
+	}
+	// The scratch folder of a killed Job can still hold the core: delete the Job now. The
+	// result is already in the request. If the delete fails, the 60 s TTL is the backstop.
+	bg := metav1.DeletePropagationBackground
+	if err := c.Kube.BatchV1().Jobs(c.Namespace).Delete(ctx, j.Name, metav1.DeleteOptions{PropagationPolicy: &bg}); err != nil && !apierrors.IsNotFound(err) {
+		cmp.Or(c.Events, slog.Default()).Error("live controller: delete a failed core Job", "job", j.Name, "error", err)
+	}
+	return nil
 }
 
 // terminationMessage returns the message and the exit code of the Job's container.

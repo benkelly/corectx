@@ -166,8 +166,8 @@ func freeSpace(dir string) (int64, error) {
 	return int64(st.Bavail) * int64(st.Bsize), nil
 }
 
-// corePause refuses a dump whose estimate is more than half the liveness budget.
-// The estimate uses the resident size plus swap. That size tracks the dump time.
+// corePause refuses a dump when gdb could hold the target past the liveness budget: when
+// CoreDumpLimit of the estimate is over it. The estimate uses the resident size plus swap.
 // The controller has no hostPID, so the Job applies this before gdb starts.
 func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
 	if o.DumpRate <= 0 || o.Budget <= 0 {
@@ -181,29 +181,32 @@ func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
 	if err != nil || disk <= 0 {
 		return fmt.Errorf("cannot read the resident size of pid %d", pid)
 	}
+	// One formula for the refusal and the kill: gdb can hold the target until CoreDumpLimit.
 	est := dumpEstimate(disk, o.DumpRate)
-	if est <= o.Budget/2 {
-		return nil
+	if limit := CoreDumpLimit(est); limit > o.Budget {
+		return fmt.Errorf("a dump of %d bytes at live.dumpRate of %d bytes/s takes %s, and gdb can hold the target for up to %s, twice that plus %s, over the liveness budget of %s",
+			disk, o.DumpRate, est, limit, gdbOverhead, o.Budget)
 	}
-	return fmt.Errorf("a dump of %d bytes at live.dumpRate of %d bytes/s takes %s, more than half the liveness budget of %s",
-		disk, o.DumpRate, est, o.Budget)
+	return nil
 }
 
 // coreDeadlineSeconds is the core Job deadline. gdb stops coreDumpMargin before it, so the
-// Job can still delete the core and report.
+// Job can still delete the core and report. gdbOverhead covers the start and the detach
+// of gdb, measured at 70 to 170 ms.
 const (
 	coreDeadlineSeconds = 300
 	coreDumpMargin      = 30 * time.Second
+	gdbOverhead         = time.Second
 )
 
-// CoreDumpLimit is the time limit of gdb for one core: twice the estimate, and never
-// later than coreDumpMargin before the core Job deadline.
+// CoreDumpLimit is the time limit of gdb for one core: twice the estimate plus
+// gdbOverhead, and never later than coreDumpMargin before the core Job deadline.
 func CoreDumpLimit(est time.Duration) time.Duration {
 	cap := time.Duration(coreDeadlineSeconds)*time.Second - coreDumpMargin
 	if est <= 0 {
 		return cap
 	}
-	return min(2*est, cap)
+	return min(2*est+gdbOverhead, cap)
 }
 
 // coreRunLimit is CoreDumpLimit of the estimate for pid: its resident size plus swap at

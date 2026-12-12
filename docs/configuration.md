@@ -38,9 +38,9 @@ from chart values. The Terraform module sets the chart values.
 | `live.maxOpenRequests` | `20` | the MCP server refuses a new request when this many are open in the namespace |
 | `live.bucket` | empty | a separate bucket for live results. Set it with `live.s3.existingSecret`, or leave both empty. Empty: live results go to `live/` in `s3.bucket`, with the keys of `s3.existingSecret` |
 | `live.s3.existingSecret` | empty | Secret with the keys of `live.bucket`: `write-access-key` and `write-secret-key` for the inspection Jobs, `read-access-key` and `read-secret-key` for the MCP server, `delete-access-key` and `delete-secret-key` for the controller. See "The live bucket" |
-| `live.allowCore` | `false` | allow cores of running processes. With it, the MCP server lists `snapshot_core`, and the controller accepts a `core` request. Without it, the controller refuses every `core` request, also one made with `kubectl`. It needs `live.bucket`, and the chart fails without it. The `core` kind is not available yet in this version |
+| `live.allowCore` | `false` | allow cores of running processes. With it, the MCP server lists `snapshot_core`, and the controller accepts a `core` request. Without it, the controller refuses every `core` request, also one made with `kubectl`. It needs `live.bucket`, and the chart fails without it. |
 | `live.maxCoreSize` | `2Gi` | the data of a core: the resident size plus swap of the target, not VmSize. The Job refuses a larger target before the dump, and the MCP server refuses a core with more data. The upload, the bucket, and the MCP cache hold only this data. The scratch folder of a core Job is this size plus 1 GiB plus 512 MiB |
-| `live.dumpRate` | `128Mi` | bytes each second for the core pause estimate. The estimate uses the resident size plus swap. The Job refuses a dump whose estimate is more than half the liveness budget. With no probe, gdb stops at twice the estimate, and never later than 270 seconds, 30 s under the core Job deadline |
+| `live.dumpRate` | `128Mi` | bytes each second for the core pause estimate. The estimate uses the resident size plus swap. gdb can hold the target for twice the estimate plus 1 s, and never later than 270 seconds, 30 s under the core Job deadline. The Job refuses a dump when that time is over the liveness budget |
 | `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The MCP server drops a cached live core after the same time. The chart and the controller refuse a shorter value than the longest Job deadline plus the shortest prune gap |
 | `live.controller.resources` | `{}` | controller resources |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
@@ -132,6 +132,10 @@ policy has no validations, or if the binding does not deny or has `matchResource
 request then gets `Refused`, with the reason. Jobs of `ping` and `stats` run as user
 65534. Jobs of the other kinds run as root with only the capabilities of their kind.
 
+The controller can delete Jobs in the `corectx` namespace, so that it removes a failed
+`core` Job at once. RBAC cannot limit a right to some Jobs, so this right covers every Job
+in that namespace.
+
 With `live.enabled`, the MCP server gets its own service account with the role
 `corectx-requester`, in the namespaces of `live.namespaces`, or in every namespace if the
 list is empty. It can create requests, but each pod still needs
@@ -222,7 +226,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_MAX_JOBS_PER_CLUSTER` | controller | `10` | `live.maxJobsPerCluster` |
 | `CORECTX_LIVE_MAX_PAUSE` | controller | `5s` | `live.maxPause` |
 | `CORECTX_LIVE_MAX_CORE_SIZE` | controller, mcp | `2Gi` | `live.maxCoreSize`, the limit on the data of a core. The controller sets the scratch folder of a core Job from it, and passes the value to the Job. The MCP server refuses a live core with more data |
-| `CORECTX_LIVE_DUMP_RATE` | controller | `128Mi` | `live.dumpRate`. The estimate uses the resident size plus swap. The controller passes it to a core Job |
+| `CORECTX_LIVE_DUMP_RATE` | controller | `128Mi` | `live.dumpRate`. The estimate uses the resident size plus swap. The controller passes it to a core Job, which refuses when twice the estimate plus 1 s is over the liveness budget |
 | `CORECTX_LIVE_LIVENESS_BUDGET` | core Job | `0` | the liveness budget of the chosen container. The controller sets it on the Job. `0` means no probe. A value that is not a duration is a refusal |
 | `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `live.s3.existingSecret` with a live bucket, and `s3.existingSecret` without |
 | `CORECTX_LIVE_BUCKET` | controller, mcp | not set | `live.bucket`. The controller gives the Jobs this bucket and the keys `write-access-key` and `write-secret-key` of `CORECTX_LIVE_S3_SECRET`. The MCP server reads `live/` from it |

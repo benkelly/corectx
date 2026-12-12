@@ -102,7 +102,8 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 	zero, ttl, dl := int32(0), int32(3600), deadline(r.Spec)
 	disk := scratchSize
 	if r.Spec.Kind == "core" {
-		disk = coreScratch(c.maxCore())
+		// The pod and its scratch folder go 60 s after the Job ends, not after an hour.
+		disk, ttl = coreScratch(c.maxCore()), 60
 	}
 	podSec := &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 	if len(capabilities(r.Spec)) == 0 {

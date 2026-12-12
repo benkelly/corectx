@@ -133,6 +133,10 @@ kubectl -n <namespace> get inspectrequest <name> -o jsonpath='{.status.phase}: {
 - `live.maxPause ... is more than half the liveness budget`: a stop of that length could
   fail the liveness probe, and the kubelet would restart the container. Lower
   `live.maxPause`, or ask the owner of the workload for a longer liveness budget.
+- `gdb can hold the target for up to ... over the liveness budget`: a core of this process
+  could take longer than the liveness probe allows. gdb alone needs about 1 s, so a
+  budget of 1 s refuses every core. Ask the owner of the workload for a longer liveness
+  budget. If a measurement on the node shows a faster dump, raise `live.dumpRate`.
 - `the Job ended before it could check the target`: the Job died, for example by
   `SIGKILL`, while the debugger was attached. On the node of the pod, find the process,
   read its state in `/proc/<pid>/stat`, and if it is `T`, run `kill -CONT <pid>`.
