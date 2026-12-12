@@ -91,7 +91,8 @@ With `live.enabled` (a preview), the server also has live tools: `ping_pod` asks
 short Job on the node of a pod, `process_stats` samples the CPU, memory, and threads of a
 running process, `snapshot_stacks` reads its stacks and `profile_cpu` samples where it
 spends CPU time, each after a person approves, and `get_live` and `list_live` read the
-results. Each
+results. With `live.allowCore` and `live.bucket`, `snapshot_core` writes a core of the
+running process, and `get_frame` and `get_locals` work on it. Each
 request is a Kubernetes object that a person can approve. Read
 [Approve an inspection](docs/quickstart.md#approve-an-inspection).
 

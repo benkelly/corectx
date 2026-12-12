@@ -1420,8 +1420,8 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   a request that cannot run.
 - Stage A has `live.CorePID`: it writes the core with `gdb gcore` to `<dir>/core`, and
   the mapped files to `<dir>/root`, the layout of a crash. It has the guards of a stack
-  snapshot, in one shared function. The Job command `corectx inspect core` comes with the
-  upload in the last stage, where `make e2e-kind` runs a real Job.
+  snapshot, in one shared function. The Job command `corectx inspect core` calls it, and
+  `make e2e-kind` runs a real Job.
 - Step 4 of the last stage adds `corectx inspect core`. It reads the limits from the
   Job environment, dumps the core, uploads it as data extents, and deletes it, also after
   a failed upload. The core goes up before `card.md` and `meta.json`, so a result with
@@ -1451,8 +1451,7 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
 - The scratch folder of a core Job is `live.maxCoreSize` plus the per-file copy limit
   (1 GiB) plus 512 MiB. With the defaults, that is 3.5 GiB. The core file is deleted
   after the upload, also after a failed upload, and after a failed dump. The Job
-  command still comes in the last stage. That command must pass `live.maxCoreSize`
-  into the size test.
+  command passes `live.maxCoreSize` into the size test.
 - Stage C estimates the pause before the dump. The estimate is the resident size plus
   swap, divided by `live.dumpRate` (default 128 MiB each second). The dump time tracks
   that size, not VmSize. The Job refuses when twice the estimate plus 1 s, the time at
@@ -1466,8 +1465,8 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   `CoreDumpLimit` returns that limit, and `CorePID` passes it to `RunDebugger`.
 - The controller has no hostPID, so it cannot read the target size. It does not apply
   `live.maxPause` to core. It passes the rate and the budget to the Job. A failed
-  container choice is not a budget of 0. The controller refuses that Job. The last
-  stage must pass the rate, the budget, and the kill limit into the dump.
+  container choice is not a budget of 0. The controller refuses that Job. The Job
+  command passes the rate, the budget, and the kill limit into the dump.
 - Stage D drops a cached live core after `live.keepCores`. The drop runs at start and
   on a timer, and also on fetch. The age is the creation time in the ID, the same rule
   as the controller. A crash folder stays, and an old live ID is not downloaded again.
@@ -2450,16 +2449,18 @@ rest".
    - **D1 (done, 0.13.0):** Go deadlocks.
    - **D2 (done, 0.13.0):** C lock cycles.
    - **B1 (done, 0.13.0):** one size budget for each tool result.
-6. **M5 (in progress):** live inspection of a running service. Each stage is built test
-   first.
+6. **M5 (done, 0.14.0):** live inspection of a running service. Each stage is built test
+   first. Two criteria are proven on kind only, not on a real cluster node: L3 criterion
+   15 and L4 criterion 7 (issue #50).
    - **L1a (done, 0.8.0):** `InspectRequest`, the approval policy, the controller, and a
      `ping` Job.
    - **L1b (done, 0.9.0):** process statistics, and the choice of container and process.
    - **L2 (done, 0.10.0):** live stack snapshot.
-   - **L3:** core snapshot. The design and its five decisions are done (10 December
-     2026). The redaction of M4 is in 0.12.0, and decision 5 is in 0.13.1.
-   - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is not
-     checked yet. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
+   - **L3 (done, 0.14.0):** core snapshot. The Job uploads the core as data extents to
+     the live bucket, with three keys: write for the Job, read for the MCP server, and
+     delete for the controller.
+   - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
+     on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 
 ## Findings from M2
 
