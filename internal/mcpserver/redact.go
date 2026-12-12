@@ -67,8 +67,9 @@ func NewRedactor(namesJSON, patternsJSON string) (*Redactor, error) {
 	}
 	name := `[\w.-]*(?:` + words + `)[\w.-]*`
 	// \"...\" in a string. Like jsonEnd, it reads each gdb escape \x as one character. A JSON
-	// escape is \\ and the next character, so \\\" is a quote and \\\\ is a backslash.
-	quoted := `\\"(?:[^"\\]|\\[^"\\]|\\\\(?:[^"\\]|\\.))*\\"`
+	// escape is \\ and the next character, so \\\" is a quote and \\\\ is a backslash. A cut
+	// value has no closing \", so it ends where the outer string or the text ends.
+	quoted := `\\"(?:[^"\\]|\\[^"\\]|\\\\(?:[^"\\]|\\.))*(?:(?P<end>\\")|\\*)`
 	scalar := `(?:true|false|null|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)`
 	r := &Redactor{
 		names:      regexp.MustCompile(`(?i)` + words),
@@ -144,7 +145,7 @@ func (r *Redactor) redactCount(s string, strict bool) (string, map[string]int) {
 	}
 	s, n = r.jsonContainers(s)
 	add("json", n)
-	replace("json", r.jsonValue, `${1}\"`+redacted+`\"`)
+	replace("json", r.jsonValue, `${1}\"`+redacted+`${end}`)
 	replace("json", r.jsonScalar, `${1}`+redacted)
 	replace("name-value", r.nameValue, "${1}="+redacted)
 	for _, sh := range shapes {

@@ -2188,6 +2188,11 @@ R1 decided these points:
   rule. So a JSON value that ends with an escaped backslash (`\\\\` in a gdb string) ends at
   its own quote, and the comma and the quote of the next key stay. Strict mode does not
   change. Test: `TestRedactJSONStrings`.
+- Issue #111: gdb cuts a long string and prints `...` after it. A quoted value that the cut
+  leaves with no closing quote is redacted to the end of the outer string or of the text,
+  like a cut object or array. This applies to `\"name\":\"value` and `NAME=\"value`.
+  Before, the start of the secret showed in normal mode (0.14.0). Strict mode does not
+  change. Test: `TestRedactJSONStrings`.
 - Known limits, on purpose:
   - `NAME=value` without quotes ends at a space, so `DB_PASSWORD=two words` keeps
     `words`.
