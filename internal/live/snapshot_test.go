@@ -140,7 +140,9 @@ func TestRunDebuggerTimeout(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	start := time.Now()
 	_, err := RunDebugger(300*time.Millisecond)(t.Context(), "sh", []string{"-c", "sleep 30 & echo $! > " + pidFile + "; wait"}, "")
-	if err == nil || !strings.Contains(err.Error(), "live.maxPause") || time.Since(start) > 5*time.Second {
+	// The limit is live.maxPause for stacks and the core dump limit for core, so the error
+	// names the limit, not one setting.
+	if err == nil || !strings.Contains(err.Error(), "time limit of 300ms") || strings.Contains(err.Error(), "live.maxPause") || time.Since(start) > 5*time.Second {
 		t.Fatalf("err %v after %v; want a time limit error soon", err, time.Since(start))
 	}
 	b, _ := os.ReadFile(pidFile)

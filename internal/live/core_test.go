@@ -329,8 +329,13 @@ func TestSnapshotCoreFile(t *testing.T) {
 func TestCoreDumpLimit(t *testing.T) {
 	// The cap is 30 s under the Job deadline, so the Job can still delete the core and
 	// report after gdb is killed (review of #87).
-	if CoreDumpLimit(10*time.Second) != 20*time.Second {
-		t.Errorf("10s estimate: %s; want 20s", CoreDumpLimit(10*time.Second))
+	// gdb needs 70 to 170 ms to start and detach, so the limit is twice the estimate plus
+	// 1 s. A tiny target gets 1 s, not twice a few milliseconds.
+	if CoreDumpLimit(10*time.Second) != 21*time.Second {
+		t.Errorf("10s estimate: %s; want 21s", CoreDumpLimit(10*time.Second))
+	}
+	if got := CoreDumpLimit(12 * time.Millisecond); got != time.Second+24*time.Millisecond {
+		t.Errorf("12ms estimate: %s; want 1.024s", got)
 	}
 	if CoreDumpLimit(200*time.Second) != 270*time.Second {
 		t.Errorf("200s estimate: %s; want the 270s cap", CoreDumpLimit(200*time.Second))
@@ -349,8 +354,8 @@ func TestCoreRunLimit(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, (64<<20)>>10)
 	o := SnapshotOptions{DumpRate: 128 << 20}
-	if got := coreRunLimit(p.fs(), 7, o); got != time.Second {
-		t.Errorf("64 MiB at 128 MiB/s: %s; want twice 0.5 s", got)
+	if got := coreRunLimit(p.fs(), 7, o); got != 2*time.Second {
+		t.Errorf("64 MiB at 128 MiB/s: %s; want twice 0.5 s plus 1 s", got)
 	}
 	if got := coreRunLimit(p.fs(), 7, SnapshotOptions{}); got != 270*time.Second {
 		t.Errorf("no rate: %s; want the 270s cap", got)
