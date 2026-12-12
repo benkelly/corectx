@@ -1426,6 +1426,16 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   a failed upload. The core goes up before `card.md` and `meta.json`, so a result with
   `meta.json` always has its whole core. A liveness budget that is not a duration
   refuses the dump.
+- Step 5a gives a core result the files of a crash: `core`, `binary`, `root/`,
+  `crash.json`, `card.md`, and `meta.json`. `binary` is a link to the copy of the
+  executable in `root/`, the copy that passed the device and inode check. The Job
+  analyses the core with gdb or dlv for `crash.json`, as the node agent does. If the
+  analysis fails, the core still goes up, with no `crash.json`. Then the Job deletes
+  `core`, `binary`, and `root/`, also after a failed upload or dump.
+- The dump, the analysis, and the upload share the Job deadline of 300 s. With the
+  defaults, the data is at most 2 GiB, so the estimate is at most 16 s, and gdb stops by
+  32 s. A much lower `live.dumpRate` moves the gdb limit toward its cap of 270 s, and
+  leaves less time for the analysis and the upload.
 - Stage B checks the size before the dump. `live.maxCoreSize` (default 2 GiB) limits
   the data of the core: the resident size plus swap, not VmSize. The Job refuses when
   that size is over the limit, and the error names both numbers. A Go process reserves a
@@ -1873,7 +1883,7 @@ The PR of this design has the commands that repeat the measurement.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
-| 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID | `TestSnapshotCore` |
+| 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID. Done in step 5a: the Job uploads the files of a crash, and the MCP server reads a core result like a stacks result | `TestSnapshotCore`, `TestCoreResult`, `TestUploadCoreDir`, `TestLiveCoreExtents` in `make e2e-live` |
 | 2 | The target runs after the dump. Done in stage A: a core of 64 MiB, and its stack reaches `main` | `TestLiveSnapshotCoreTargetSurvives` in `make e2e-live` |
 | 3 | Too much memory, or too little free disk, fails before the dump and names both numbers. Done in stage B. Since step 3 of the last stage, both checks use the resident size plus swap, and a target with 1 GiB of VmSize and 1 MiB resident gets its dump | `TestSnapshotCoreLimits` |
 | 4 | A pause estimate over the liveness rule fails before the dump. Done in stage C: the estimate uses the resident size plus swap. 80 MiB at 128 MiB each second is over a 1 s budget, and gdb does not start | `TestSnapshotCoreProbeBudget` |
