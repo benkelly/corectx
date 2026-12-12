@@ -2496,6 +2496,16 @@ each build. corectx records it in one of three forms:
   with `-B`.
 - `sha256:<hex>`: the hash of the whole file, when the file has neither note.
 
+The hash has two limits: 512 MiB of file, and 10 s of time. 512 MiB is the copy limit
+of the crash helper for one mapped file (`maxMappedFile`). SHA-256 reads at least 100 MiB
+each second on one core of a current server, so 512 MiB takes at most about 5 s, and
+10 s leaves a margin for a busy node. A file over a limit gets no build ID, and
+`meta.json` names the reason, for example `none: file over 512 MiB`. Then the image
+digest stands in for the build ID in the comparison. The node agent hashes after the
+helper ends. A live Job hashes after the debugger ends, so the hash never adds to the
+pause. It also stops the hash when the Job deadline is less than 30 s away, so the Job
+can still upload and report.
+
 The items, where each one comes from today, and what M6 adds:
 
 | Item | Source today | What a stage adds |
@@ -2505,6 +2515,7 @@ The items, where each one comes from today, and what M6 adds:
 | Image digest | `image_id` in `meta.json` of a crash. `ResultMeta` has none | BL3 adds `imageID` to `ResultMeta`, from the pod status that the controller reads |
 | Owner workload and container | `container` in `meta.json` of a crash. No owner anywhere | BL3 records the owner of the pod, for example the Deployment |
 | Mapped files, with the build ID of each library | The helper reads `/proc/<pid>/maps` and copies the executable mappings to `root/`, but writes no list. The live copy (`CopyMapped`) has the same files | BL3 writes the list of executable mappings and their build IDs to `meta.json` |
+| Executable memory with no file, of a deleted file, or of a memfd | `maps` shows it, but no code counts it | BL3 writes a count of each kind to `meta.json` |
 | Ranges: threads, resident memory, open files | Live: `threads` and `rssKB` for each second in `stats.json`. Open files only on the card, with `full`. Crash: nothing | BL5 adds `files` to `stats.json`, and the helper reads `Threads`, `VmRSS`, and the count of `/proc/<pid>/fd` at a crash |
 | Names of environment variables and arguments | Nothing. The Job never reads `cmdline` or `environ` (L1b criterion 8) | BL7, off by default. See "Names of environment variables and arguments" |
 | Hot functions | `profile.folded` and the card of L4 | BL8 |
@@ -2517,8 +2528,20 @@ tool names each item that a result cannot give, as "not compared".
 Every name, path, and version string in this list is text from the target. The
 recorder, the node agent, and the Job pass each one through `CleanName`, and cut it to
 300 characters. They keep at most 512 mapped files, the limit of `CopyMapped`. The ELF notes
-come from files that the target controls. corectx reads only the `PT_NOTE` program
-headers, with `debug/elf`, and at most 4 KiB of notes for each file.
+come from files that the target controls, and the node agent that reads them is
+privileged. So corectx reads with fixed limits. It reads the ELF header itself first, and
+refuses a file with more than 256 program headers or more than 4,096 section headers.
+Only then do `debug/elf` and `buildinfo.ReadFile` see the file. It reads only the
+`PT_NOTE` program headers, and at most 4 KiB of notes for each file.
+
+Executable memory with no file behind it is the strongest sign of code that the image
+did not bring. BL3 counts three kinds of executable mappings in `maps`: no path (an
+anonymous mapping, also `[heap]` or `[stack]`, but not `[vdso]` or `[vsyscall]`), a path
+that ends with ` (deleted)`, and a path that starts with `/memfd:`. A memfd mapping
+counts as memfd only, also when it is deleted. A JIT runtime, such as the JVM, Node.js,
+or a regular expression engine with a JIT, has such memory in normal use. So the
+baseline records the count range from its sources, and a difference is a count above
+that range.
 
 ### Names of environment variables and arguments
 
@@ -2551,6 +2574,13 @@ The helper of a crash already runs as root and reads `/proc/<pid>`, so it can re
 these two files. A live Job needs `SYS_PTRACE` for them, so only the kinds that need an
 approval read them. This changes the L1b rule "never `cmdline` or `environ`" for the
 chosen process only, and only with `baselines.names: true`.
+
+AGENTS.md says that the helper reads files of the crashed process only through
+`/proc/<pid>/exe` and `/proc/<pid>/map_files`. BL5 reads `status` and `fd`, and BL7
+reads `cmdline` and `environ`. These are views of the kernel, not files of the target.
+The PR of BL5 and the PR of BL7 each change that rule text in AGENTS.md, in the same PR.
+The count of `/proc/<pid>/fd` only lists the names in the folder. It never follows,
+opens, or reads a link.
 
 ### The InspectBaseline object
 
@@ -2682,17 +2712,32 @@ change. A baseline that a person approves after a crash also applies to that cra
 flowchart TD
     m[meta.json of the result] --> b{approved baseline for<br/>the owner and the container?}
     b -- no --> n[no BASELINE section]
-    b -- yes --> i[compare each item in the effective list]
+    b -- yes --> o{build ID as in<br/>the baseline?}
+    o -- yes --> i[compare each item in the effective list]
+    o -- no --> ob["compare build and mapped files only.<br/>Other items: not compared, other build"]
+    ob --> d
     i --> d{item differs?}
     d -- no --> s[count it as the same]
-    d -- yes --> img{image digest and<br/>build ID as in the baseline?}
-    img -- "image differs, item is build or mapped" --> v[hint: version]
-    img -- "both the same, item is a name or a range" --> c[hint: config]
-    img -- "any other case" --> u[hint: unknown]
+    d -- yes --> f{"path under /tmp, /dev/shm, /proc,<br/>or executable memory with no file?"}
+    f -- yes --> u[hint: unknown]
+    f -- no --> img{image digest as<br/>in the baseline?}
+    img -- "differs, item is build or mapped" --> v[hint: version]
+    img -- "same, item is a name or a range" --> c[hint: config]
+    img -- "any other case" --> u
 ```
 
-The hint classes:
+A result of another build: when the build ID differs from the baseline, the MCP server
+compares the build and the mapped files only. It shows one `build` line, and marks the
+ranges, the names, the hot functions, and the thread roles as "not compared: other
+build". A new version changes them all, so after a rollout each of them only adds
+noise. If one of the two has no build ID, the image digest stands in for it.
 
+The hint classes, in this order:
+
+- `unknown` for a path outside the image: a new mapped file under `/tmp`, `/dev/shm`, or
+  `/proc`, also when the image digest changed. A rollout does not explain a file there.
+- `unknown` for executable memory with no file, of a deleted file, or of a memfd, when
+  its count is above the range of the baseline.
 - `version`: the image digest differs from the baseline, and the item is the build ID or
   a mapped file. A rollout explains it.
 - `config`: the image digest and the build ID are the same, and the item is a name or a
@@ -2720,6 +2765,15 @@ BASELINE shop/checkout-v1-8, approved by bob. 3 of 7 items differ. Each line is 
 THREADS  58 total → 8 unique stacks
 ```
 
+The `env names` line appears only with `baselines.names: true` (BL7).
+
+A result of another build, after a rollout:
+
+```text
+BASELINE shop/checkout-v1-8, approved by bob. 1 of 3 items differ, 4 not compared: other build. Each line is a hint, not a verdict.
+  build      expected v1.8.2 go:Xk3f9...   seen v1.9.0 go:Pq7a2...   version
+```
+
 Size limits, inside the B1 budget:
 
 - The card section has the head line and at most 10 lines of differences. Each line
@@ -2735,7 +2789,7 @@ Size limits, inside the B1 budget:
 ### A new version
 
 A new release has a new build ID, and often new libraries. The options are in decision
-4. The recommendation: the recorder records a new baseline for the new version, with
+4. Decision 4b: the recorder records a new baseline for the new version, with
 `spec.replaces` set to the old one. A person approves it. The old baseline stays active
 for `keepReplaced` (default 7 days) after that approval, so both versions match during a
 slow rollout. The MCP server ignores the old one after that time. No controller writes a
@@ -2781,6 +2835,10 @@ M3.5.
 BL1 is useful alone: the card names the build that crashed. BL3 is useful with a
 baseline that a person writes and approves with `kubectl`, before the recorder exists.
 
+Stop point after BL4. We build BL1 to BL4 first, and use them on the demo. Then Ben
+decides on BL5 to BL8, from what the demo shows. BL8 is the stage most likely to give
+false differences, because hot functions and thread roles move with load and traffic.
+
 ### BL1: the build ID
 
 The node agent reads the build ID and the Go build information from `binary`, after the
@@ -2793,10 +2851,11 @@ after 12 characters. `meta.json` has the full value.
 | 1 | A C binary with `NT_GNU_BUILD_ID` gives `gnu:<hex>`, equal to `readelf -n` | `TestBuildIDGNU` |
 | 2 | A Go binary gives `go:<id>`, the module, the version, the VCS revision, and the modified flag | `TestBuildInfoGo` |
 | 3 | A binary with no note gives `sha256:<hex>` of the file | `TestBuildIDHash` |
-| 4 | A note over 4 KiB, a bad ELF file, and control characters in a version string give no error and no raw text on the card | `TestBuildIDHostileELF` |
+| 4 | A note over 4 KiB, a bad ELF file, an ELF file with 65,535 program headers, and control characters in a version string give no error and no raw text on the card. The agent refuses the large header count before `debug/elf` reads the file | `TestBuildIDHostileELF` |
 | 5 | The crash card has a `BUILD` line, and `meta.json` has `build` | golden cards, `TestMetaBuild` |
 | 6 | The stacks, core, and profile cards have a `BUILD` line. `stats` without `full` has none, and says why in `meta.json` | `TestLiveMetaBuild` |
 | 7 | The crashers in `make e2e` print a `BUILD` line for C and for Go | `make e2e` |
+| 8 | A file over 512 MiB, or a hash that runs over 10 s, gives no build ID, and `meta.json` names the reason. A live Job stops the hash 30 s before its deadline | `TestBuildIDHashLimits` |
 
 ### BL2: the InspectBaseline object
 
@@ -2815,7 +2874,8 @@ only with `baselines.enabled`. The MCP server does not read the object yet.
 
 The node agent records the owner of the pod: the controller owner reference, and for a
 ReplicaSet, the owner of the ReplicaSet. That needs `get` on ReplicaSets. It writes the
-list of executable mappings, each with its build ID, to `meta.json`. The controller
+list of executable mappings, each with its build ID, to `meta.json`, and the count of
+executable memory with no file, of a deleted file, and of a memfd. The controller
 passes the owner and the image digest to the live Job for `ResultMeta`.
 
 | # | Acceptance criterion | Test |
@@ -2829,6 +2889,9 @@ passes the owner and the image digest to the live Job for `ResultMeta`.
 | 7 | `compare_baseline` shows each item as the same, different, or not compared, within the B1 budget | `TestCompareBaseline` in `server_test.go` |
 | 8 | A path with control characters, from a fixture, shows cleaned on the card and in the tool | `TestBaselineCleansNames` |
 | 9 | Of two matching baselines, the newest approval wins. A replaced one counts until `keepReplaced` ends | `TestBaselineChoice` |
+| 10 | `meta.json` counts executable memory with no file, of a deleted file, and of a memfd. `[vdso]` and `[vsyscall]` do not count, and a deleted memfd counts as memfd only | `TestMetaExecNoFile` |
+| 11 | A count above the range of the baseline gives `unknown` with its fact line. A JIT fixture within its range gives no line | `TestBaselineExecNoFile` |
+| 12 | A new mapped file under `/tmp`, `/dev/shm`, or `/proc` gives `unknown`, also when the image digest changed | `TestBaselinePathOutsideImage` |
 
 ### BL4: record and approve
 
@@ -2845,6 +2908,9 @@ passes the owner and the image digest to the live Job for `ResultMeta`.
 The helper reads `Threads` and `VmRSS` from `/proc/<pid>/status`, and counts
 `/proc/<pid>/fd`, before it reads the core. `stats` with `full` writes `files` to
 `stats.json`. A range compares the value at a crash, or each sample of a stats result.
+The count of `fd` lists the names in the folder, and never follows a link. The PR
+changes the helper rule in AGENTS.md, as "Names of environment variables and arguments"
+says.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
@@ -2852,6 +2918,9 @@ The helper reads `Threads` and `VmRSS` from `/proc/<pid>/status`, and counts
 | 2 | `stats.json` with `full` has `files` in each sample | `TestStatsFiles` |
 | 3 | The range is the recorded range widened by the tolerance, and a baseline can only narrow the org tolerance | `TestBaselineTolerance` |
 | 4 | A value out of range, with the same build, gives `config` | `TestBaselineRangeHint` |
+| 5 | A result with another build ID shows one `build` line, and marks the ranges as "not compared: other build" | `TestBaselineOtherBuild` |
+| 6 | The count of `/proc/<pid>/fd` lists the folder only. A fixture with a link to a FIFO and to a missing file gives the right count, and opens neither | `TestCollectFDCountNoFollow` |
+| 7 | The PR changes the helper rule in AGENTS.md: `status` and `fd` are views of the kernel, not files of the target | manual: the AGENTS.md diff in the PR |
 
 ### BL6: live results
 
@@ -2870,6 +2939,8 @@ The helper reads `Threads` and `VmRSS` from `/proc/<pid>/status`, and counts
 | 3 | No value reaches `meta.json`, the card, the tool, or a log. The fixture has `AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE` | `TestNamesHoldNoValues` |
 | 4 | Without `baselines.names`, no helper and no Job reads `cmdline` or `environ` | `TestNamesOff` |
 | 5 | A live Job reads the two files of the chosen process only, and only for a kind that needs an approval | `TestLiveNamesOnlyApproved` |
+| 6 | A result with another build ID marks the names as "not compared: other build" | a case in `TestBaselineOtherBuild` |
+| 7 | The PR changes the helper rule in AGENTS.md: `cmdline` and `environ` are views of the kernel, not files of the target | manual: the AGENTS.md diff in the PR |
 
 ### BL8: hot functions and thread roles
 
@@ -2883,10 +2954,12 @@ difference is a new stack with application code, or a count out of range.
 | 1 | A profile with a new top function gives one difference, with the function name cleaned | `TestBaselineHotFunctions` |
 | 2 | A stack card with a new group of application code, or a count out of range, gives one difference | `TestBaselineThreadRoles` |
 | 3 | A profile of the C target in kind compares with its own recorded baseline, with no difference | `make e2e-kind`: `baseline-profile` |
+| 4 | A result with another build ID marks the hot functions and the thread roles as "not compared: other build" | a case in `TestBaselineOtherBuild` |
 
 ### Open decisions
 
-Ben decides these. Each one has options, a recommendation, and its state.
+Ben decided these on 12 December 2026: 1a, 2a, 3a, 4b, 5b, 6a, 7c, and 8a. The options and
+the reasons stay below, for the record.
 
 1. The selector: how a baseline matches a pod.
 
@@ -2898,7 +2971,7 @@ Ben decides these. Each one has options, a recommendation, and its state.
 
    Recommendation: a. It names one app, and it stays the same across versions.
 
-   Decided: open.
+   Decided: a. Owner workload and container.
 
 2. Whether a baseline can loosen an org default.
 
@@ -2910,7 +2983,7 @@ Ben decides these. Each one has options, a recommendation, and its state.
 
    Recommendation: a. It is the smallest rule, and c can come later if a team asks.
 
-   Decided: open.
+   Decided: a. Tighten only.
 
 3. Where baselines live.
 
@@ -2922,7 +2995,7 @@ Ben decides these. Each one has options, a recommendation, and its state.
    Recommendation: a. `meta.json` already keeps the facts of each crash, so a comparison
    works later while the object exists.
 
-   Decided: open.
+   Decided: a. Kubernetes objects only.
 
 4. How a new version is accepted.
 
@@ -2934,7 +3007,7 @@ Ben decides these. Each one has options, a recommendation, and its state.
 
    Recommendation: b, and the hint rule of c always applies.
 
-   Decided: open.
+   Decided: b. A new baseline for each version, with `spec.replaces`. The hint rule of c always applies.
 
 5. How many recordings make a proposal, and the default tolerance of each range.
 
@@ -2948,7 +3021,7 @@ Ben decides these. Each one has options, a recommendation, and its state.
    results are better than ranges from crashes. The recorder says so when all its
    sources are crashes.
 
-   Decided: open.
+   Decided: b. 5 sources. Threads 50%, resident memory 100%, open files 50%.
 
 6. When the names of environment variables and arguments come.
 
@@ -2961,7 +3034,7 @@ Ben decides these. Each one has options, a recommendation, and its state.
    Recommendation: a. A name can still tell much, for example `PAYMENT_PROVIDER_ACME_KEY`,
    and the reads change a rule of L1b.
 
-   Decided: open.
+   Decided: a. BL7, off by default with `baselines.names: false`.
 
 7. The hint classes, and whether a card ever says "possible exploit".
 
@@ -2974,7 +3047,21 @@ Ben decides these. Each one has options, a recommendation, and its state.
    Recommendation: c. A false "exploit" on a card costs an incident. The fact lets the
    agent and the person decide.
 
-   Decided: open.
+   Decided: c. The classes of a, and each `unknown` line names its fact.
+
+   The fact lines of an `unknown` difference:
+
+   | Fact | Example line |
+   | --- | --- |
+   | a path outside the image | `mapped  new /tmp/.cache/libhook.so, a path outside the image  unknown` |
+   | a new file, same image digest | `mapped  new /usr/lib/libx.so.1, no build ID, same image digest  unknown` |
+   | a new build ID, same image digest | `build  seen gnu:77b01e..., same image digest  unknown` |
+   | executable memory with no file | `exec memory  expected 0 to 2 regions with no file, seen 5  unknown` |
+   | executable memory of a deleted file or a memfd | `exec memory  expected 0 memfd regions, seen 1  unknown` |
+
+   A JIT runtime, such as the JVM or Node.js, has executable memory with no file in
+   normal use. Its baseline then has a range above 0, and only a count above that range
+   gives a line.
 
 8. Where the comparison runs.
 
@@ -2985,7 +3072,7 @@ Ben decides these. Each one has options, a recommendation, and its state.
 
    Recommendation: a. It gives no new rights to the privileged components.
 
-   Decided: open.
+   Decided: a. The MCP server, when it reads a result.
 
 ### Not in M6
 
@@ -2993,6 +3080,8 @@ Ben decides these. Each one has options, a recommendation, and its state.
 - Continuous checks, alerts, or a controller that compares on a timer.
 - Values of any kind, and hashes of values.
 - JVM and Python apps, which follow M4.
+- A comparison between two results without a baseline. `compare_crashes` compares
+  stacks only.
 
 ### Risks
 
@@ -3039,7 +3128,8 @@ Ben decides these. Each one has options, a recommendation, and its state.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 7. **M6 (design):** baselines. corectx compares a crash or a live result with the
-   approved, expected state of its app, and gives each difference a hint.
+   approved, expected state of its app, and gives each difference a hint. BL1 to BL4
+   come first. Then a decision on BL5 to BL8, after use on the demo.
 
 ## Findings from M2
 
