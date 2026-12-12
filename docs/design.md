@@ -2184,6 +2184,15 @@ R1 decided these points:
   string does not count, also after an escaped quote. The keys after the value stay. A
   cut value is redacted to the end of the outer string or of the text. Strict mode
   hides the whole string, so it does not change. Test: `TestRedactJSONContainers`.
+- Issue #103: a quoted value reads each gdb escape as one character, like the container
+  rule. So a JSON value that ends with an escaped backslash (`\\\\` in a gdb string) ends at
+  its own quote, and the comma and the quote of the next key stay. Strict mode does not
+  change. Test: `TestRedactJSONStrings`.
+- Issue #111: gdb cuts a long string and prints `...` after it. A quoted value that the cut
+  leaves with no closing quote is redacted to the end of the outer string or of the text,
+  like a cut object or array. This applies to `\"name\":\"value` and `NAME=\"value`.
+  Before, the start of the secret showed in normal mode (0.14.0). Strict mode does not
+  change. Test: `TestRedactJSONStrings`.
 - Known limits, on purpose:
   - `NAME=value` without quotes ends at a space, so `DB_PASSWORD=two words` keeps
     `words`.
@@ -2195,8 +2204,6 @@ R1 decided these points:
     (the M3 rule). Issue #47 keeps a run that starts with `/` when every part between
     slashes has fewer than 32 characters. A base64 value that starts with `/`, or a URL path
     such as `//host/a/b`, passes the same way when its parts are short.
-  - A JSON string value that ends with a backslash, before another key, also loses the
-    comma and the quote of the next key. Nothing leaks (issue #103).
 
 ### R2: strict mode and a record of reads
 
