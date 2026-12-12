@@ -190,20 +190,22 @@ func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
 }
 
 // coreDeadlineSeconds is the core Job deadline. gdb stops coreDumpMargin before it, so the
-// Job can still delete the core and report.
+// Job can still delete the core and report. gdbOverhead covers the start and the detach
+// of gdb, measured at 70 to 170 ms.
 const (
 	coreDeadlineSeconds = 300
 	coreDumpMargin      = 30 * time.Second
+	gdbOverhead         = time.Second
 )
 
-// CoreDumpLimit is the time limit of gdb for one core: twice the estimate, and never
-// later than coreDumpMargin before the core Job deadline.
+// CoreDumpLimit is the time limit of gdb for one core: twice the estimate plus
+// gdbOverhead, and never later than coreDumpMargin before the core Job deadline.
 func CoreDumpLimit(est time.Duration) time.Duration {
 	cap := time.Duration(coreDeadlineSeconds)*time.Second - coreDumpMargin
 	if est <= 0 {
 		return cap
 	}
-	return min(2*est, cap)
+	return min(2*est+gdbOverhead, cap)
 }
 
 // coreRunLimit is CoreDumpLimit of the estimate for pid: its resident size plus swap at

@@ -417,6 +417,7 @@ core_thread() { mcp_call get_thread "{\"id\":\"$core_id\",\"thread\":\"1\"}" | g
 expect allow "get_thread on the core reads goroutine 1 down to main.main" core_thread
 # get_frame fetches the core into the cache first. This machine may have no dlv, so the
 # check reads the cache, not the values. TestLiveCoreExtents runs dlv on such a core.
+# ext4 keeps the holes exactly. APFS fills gaps under about 64 MiB, hence the margin.
 core_cache() {
 	mcp_call get_frame "{\"id\":\"$core_id\",\"thread\":\"1\",\"frame\":0}" >/dev/null
 	f=$tmp/cache/$core_id/core
@@ -424,9 +425,9 @@ core_cache() {
 	length=$(wc -c <"$f" | tr -d ' ')
 	disk=$(($(du -k "$f" | cut -f1) * 1024))
 	echo "cache: length $length, $disk bytes on disk"
-	[ "$length" -gt $((1 << 30)) ] && [ "$disk" -le $(($(store_size core) + (1 << 20))) ]
+	[ "$length" -gt $((1 << 30)) ] && [ "$disk" -le $(($(store_size core) + (64 << 20))) ] && [ "$disk" -lt $((length / 8)) ]
 }
-expect allow "the MCP cache rebuilds the sparse core: the full length, and at most the object plus 1 MiB on disk" core_cache
+expect allow "the MCP cache rebuilds the sparse core: the full length, and at most the object plus 64 MiB on disk" core_cache
 expect allow "serve still runs after the core, with no restart" running serve
 # shellcheck disable=SC2016
 live_ok() { mcp_call list_live '{}' | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}  [^\\]*ping[^\\]*' | head -2; }

@@ -242,7 +242,7 @@ func RunDebugger(maxPause time.Duration) Debugger {
 		defer runtime.UnlockOSThread()
 		err = cmd.Run()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return "", fmt.Errorf("the debugger did not finish within live.maxPause of %s, so the Job stopped it: %w", maxPause, ErrTimeLimit)
+			return "", fmt.Errorf("the debugger did not finish within its time limit of %s, so the Job stopped it: %w", maxPause, ErrTimeLimit)
 		}
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("the Job was stopped while the debugger ran, so it stopped the debugger: %w", ErrStopped)
