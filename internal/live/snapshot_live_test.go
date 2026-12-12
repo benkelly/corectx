@@ -613,9 +613,15 @@ func main() {
 
 func goHold(t *testing.T) (int, string) {
 	t.Helper()
+	return goRun(t, goHoldSrc)
+}
+
+// goRun builds a Go target from code, starts it, and waits until it holds 32 MiB.
+func goRun(t *testing.T, code string) (int, string) {
+	t.Helper()
 	dir := t.TempDir()
 	src, bin := filepath.Join(dir, "main.go"), filepath.Join(dir, "target")
-	if err := os.WriteFile(src, []byte(goHoldSrc), 0o644); err != nil {
+	if err := os.WriteFile(src, []byte(code), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command("go", "build", "-o", bin, src).CombinedOutput(); err != nil {

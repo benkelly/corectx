@@ -1629,6 +1629,124 @@ size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job sta
   failed `core` Job at once. Until then, the core holds the secrets of the target on the
   node disk, as a crash core does in the node folder before its upload.
 
+#### The upload of a sparse core (issue #91)
+
+`gcore` writes pages that the target never touched as holes, so the core is a sparse
+file (a file whose length is larger than its data on disk). A Go process reserves a
+large address range. Its core can have a length of 1.3 GiB and 65 MiB of data. S3 has
+no holes, so `UploadFile` sends the full length. The MCP server then downloads the full
+length and writes it to its cache.
+
+Options:
+
+| Option | Upload | MCP download |
+| --- | --- | --- |
+| a. As today | the whole file | `FGetObject`, the whole length on disk |
+| b. gzip, standard library, `BestSpeed` | the file through gzip | gunzip, and skip blocks of zeros |
+| c. zstd, `klauspost/compress`, `SpeedFastest` | the file through zstd | unzstd, and skip blocks of zeros |
+| d. Data extents | each data range from `SEEK_DATA` and `SEEK_HOLE`, as offset, length, and bytes, then the file length | seek to each offset, write, then set the length |
+
+`klauspost/compress` is in the module graph already, through `minio-go`. Option d needs
+only `golang.org/x/sys/unix`, which corectx uses already.
+
+Measurement: `TestLiveUploadSparseCore`, 3 runs of each option on each target. The
+target is a Go program that holds 64 MiB. Each core goes to a Versity Gateway 1.11.0
+store on the same Docker network, and comes back. After each round trip, the core is
+equal byte for byte. Docker Desktop 28.3.2, arm64 VM with 10 CPUs and 8 GiB, gdb 16.3,
+Go 1.27.5. The table gives the median, and the range in brackets.
+
+Heap of random bytes, the worst case for compression. The core has a length of
+1293.5 MiB and 65.0 MiB on disk:
+
+| Option | Object | Upload | Download | MCP cache on disk |
+| --- | --- | --- | --- | --- |
+| a | 1293.5 MiB | 3.66 s (3.32 to 5.02) | 2.00 s (1.68 to 2.41) | 1293.5 MiB |
+| b | 65.3 MiB | 1.31 s (1.13 to 1.64) | 0.35 s (0.35 to 0.38) | 67.1 MiB |
+| c | 64.3 MiB | 0.83 s (0.74 to 1.21) | 0.32 s (0.32 to 0.38) | 67.1 MiB |
+| d | 65.0 MiB | 0.28 s (0.25 to 0.38) | 0.05 s (0.04 to 0.05) | 65.0 MiB |
+
+Heap of ones, the best case for compression. The core has a length of 1261.8 MiB and
+65.0 MiB on disk. The objects are 1261.8 MiB (a), 1.3 MiB (b), 0.3 MiB (c), and
+65.0 MiB (d). The order of the times is the same as above.
+
+What the numbers show:
+
+- Option a moves 20 times the data. Each other option moves about the disk size, or
+  less when the heap compresses.
+- Options b and c read the whole length, holes included, so their CPU time grows with
+  the address range of the target. Option d reads only the data. It is the fastest in
+  each run, for both heaps.
+- Compression helps only when the memory compresses. Random bytes do not, and an
+  encrypted or compressed payload in a heap acts the same.
+- The store and the Job are on one machine, so the times are a lower bound. On a real
+  network, the object size counts more.
+
+Recommendation: d. It sends the data of the core and nothing else, and its time follows
+the data, not the length. It adds about 70 lines and no dependency. The cost: the object
+is not a plain core, so only corectx can read it. The MCP server already fetches every
+core through corectx.
+
+What d does not give: d does not compress. For a target with 1.5 GiB of data, d sends
+1.5 GiB. This measurement does not show how well a normal heap compresses. zstd over
+the data of each extent is a possible later step, and the format version leaves room
+for it.
+
+The format of the stream:
+
+- A header of 16 bytes: the ASCII text `CTXEXTNT`, then the format version as a
+  little-endian 32-bit number (1), then 4 bytes of zero.
+- For each data extent, in file order: the offset and the length, each a little-endian
+  64-bit number, then the bytes.
+- An end record: the file length, then a length of 0.
+- `meta.json` names the format, as `"coreFormat": "extents/1"`.
+
+With d, the MCP server reads an object that a Job wrote, so it checks the stream before
+it keeps a byte. It refuses the stream in each of these cases:
+
+- The header has another magic text, another version, or reserved bytes that are not
+  zero. An object without the header is not read as a plain core.
+- `meta.json` names another format.
+- An offset is lower than the end of the extent before it, so the offsets do not go
+  up, or two extents overlap.
+- An extent ends after the file length.
+- The file length differs from `coreLength` in `meta.json`, or is over 1 TiB.
+- The sum of the extent lengths is over `live.maxCoreSize`.
+- The stream has more than 1,048,576 (2^20) extents. The Job refuses to upload more.
+  The last stage measures the real count on the Go target of criterion 22.
+- The stream does not end exactly after the end record: bytes follow it, or a read
+  stops early.
+
+The server writes the core into the temporary folder of the fetch. It renames the folder
+only after all checks pass, as it does for a crash today. If a check fails, the fetch
+fails, and the temporary folder is deleted.
+
+With d, the length of the core costs no upload, no bucket space, and no cache space. So
+the last stage changes `live.maxCoreSize` to limit the resident size plus swap, not
+VmSize. A Go service with a large address range then needs no higher limit. These
+change in the same PR:
+
+- `deploy/helm/corectx/values.yaml`: the comment of `live.maxCoreSize`.
+- `deploy/terraform/variables.tf`: the description of `live_max_core_size`.
+- `docs/configuration.md`: the rows of `live.maxCoreSize` and
+  `CORECTX_LIVE_MAX_CORE_SIZE`.
+- `coreLimits`: the size test and its error text name the resident size plus swap.
+- The scratch size of a core Job, from `coreScratch`, after the kubelet check below.
+- The chart passes `CORECTX_LIVE_MAX_CORE_SIZE` to the MCP server too, for the limit on
+  the extent data.
+- This design: the stage B notes, "The core file on the node", and criterion 3.
+
+The first step of the last stage is a check of the scratch folder, before any other
+code. If the kubelet counts the `emptyDir` by the file length, not by its data, a Go
+core evicts its own Job.
+
+Also in the last stage:
+
+- The measurement test keeps only options a and d. `klauspost/compress` goes back to
+  `// indirect` in `go.mod`.
+- Criterion 22 gets a test that runs in `make e2e-kind`, with a real store.
+
+Decided: d, data extents (issue #91).
+
 #### Unfinished uploads
 
 Criterion 9 streams the core to S3, so the Job uses a multipart upload (an upload in
@@ -1769,6 +1887,9 @@ The PR of this design has the commands that repeat the measurement.
 | 18 | From decision 1: against the demo store, the write key of a Job can upload a core in parts, and cannot read or list `live/`. Done | `TestLiveBucketKeys` in `make e2e-kind` |
 | 19 | From decision 4: `live.dumpRate` changes the estimate. Done in stage C: the same target is allowed at four times the rate | `TestSnapshotCoreProbeBudget` |
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
+
+| 22 | From issue #91: for a Go target with a file length over 1 GiB and 64 MiB of heap, the object and the MCP cache file each hold at most the disk size plus 1 MiB. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main` | `TestLiveUploadSparseCore`, and `make e2e-kind` |
+| 23 | From issue #91: the MCP server refuses an extent stream, and leaves no file, for each case of "The upload of a sparse core": a bad header, another format in `meta.json`, offsets out of order or overlapping, an extent past the length, a length that differs from `meta.json` or is over 1 TiB, extent data over `live.maxCoreSize`, more than 2^20 extents, and bytes after the end record or a short read | `TestFetchExtentsRefused` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
