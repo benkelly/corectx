@@ -42,6 +42,7 @@ const usage = `usage:
   corectx inspect stats                    inspection Job: sample one process of a container
   corectx inspect copy <pid> <dir>         copy the files that a process maps, for a debugger
   corectx inspect stacks                   inspection Job: the stacks of one process of a container
+  corectx inspect core                     inspection Job: a core of one process of a container, to S3
   corectx inspect profile                  inspection Job: a CPU profile of one process of a container`
 
 func main() {
@@ -140,6 +141,33 @@ func main() {
 			files, _, err := live.Snapshot(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
 				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot"}, m)
 			return files, err
+		})
+	case cmd == "inspect" && len(args) == 1 && args[0] == "core":
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
+			// 0 means a container with no liveness probe. Anything that is not a duration refuses.
+			budget, err := time.ParseDuration(os.Getenv("CORECTX_LIVE_LIVENESS_BUDGET"))
+			if err != nil || budget < 0 {
+				return nil, fmt.Errorf("CORECTX_LIVE_LIVENESS_BUDGET %q is not a liveness budget", os.Getenv("CORECTX_LIVE_LIVENESS_BUDGET"))
+			}
+			o := live.SnapshotOptions{Copy: live.CopyFiles, Dir: "/tmp/core", Budget: budget,
+				MaxCore: envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi"), DumpRate: envQuantity("CORECTX_LIVE_DUMP_RATE", "128Mi")}
+			if err := os.MkdirAll(o.Dir, 0o700); err != nil {
+				return nil, err
+			}
+			upload := func(string) error { return nil } // with no S3, the core is only deleted
+			if os.Getenv("S3_ENDPOINT") != "" {
+				client, bucket, err := capture.S3FromEnv()
+				if err != nil {
+					return nil, err
+				}
+				upload = func(path string) error {
+					return live.UploadCore(ctx, client, bucket, os.Getenv("CORECTX_LIVE_ID"), path)
+				}
+			}
+			// The core goes up first, so a result with meta.json always has its whole core.
+			return live.CoreResult(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"), o, m, upload)
 		})
 	case cmd == "inspect" && len(args) == 1 && args[0] == "profile":
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
