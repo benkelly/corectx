@@ -2449,6 +2449,562 @@ rest".
 - A pattern from an operator can redact too much. The "values read" event shows the
   counts for each rule, so an operator can see which rule fires.
 
+## Next: baselines (M6)
+
+This section is a proposal for review. No code exists for it yet.
+
+A baseline is the approved, expected state of one app: its build, the files that it
+maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
+a live inspection, corectx compares what it saw with the baseline. Each difference gets
+a hint: a wrong configuration, a new version, or a cause that corectx does not know, for
+example a possible exploit.
+
+```mermaid
+sequenceDiagram
+    participant R as recorder
+    participant S as S3
+    participant K as Kubernetes API
+    participant H as approver
+    participant M as corectx mcp
+
+    R->>S: read meta.json and stats.json of N results
+    R->>K: create InspectBaseline, with no approval
+    H->>K: approve (the admission policy checks who)
+    Note over K: the baseline is active only after the approval
+    M->>S: read meta.json of a crash or a live result
+    M->>K: get the approved baselines of the namespace
+    M->>M: compare, and give each difference a hint class
+```
+
+### Limits
+
+- No continuous monitoring. corectx compares only at a crash, or at a live inspection
+  that a person or an agent asks for. An idle cluster makes no comparison.
+- No process values in a baseline: no environment values, no argument values, no memory
+  contents, and no file contents. A baseline holds names, counts, ranges, paths, and
+  build IDs.
+- Every difference is a hint, not a verdict. The card and the tool say so in one short
+  line. corectx never blocks, kills, or changes a workload because of a difference.
+
+### What a baseline holds
+
+A build ID is a number that the linker writes into an executable, and that changes with
+each build. corectx records it in one of three forms:
+
+- `gnu:<hex>`: the ELF note `NT_GNU_BUILD_ID`. Most C, C++, and Rust builds have it.
+- `go:<id>`: the Go build ID note. A Go binary has a GNU build ID only when it is linked
+  with `-B`.
+- `sha256:<hex>`: the hash of the whole file, when the file has neither note.
+
+The items, where each one comes from today, and what M6 adds:
+
+| Item | Source today | What a stage adds |
+| --- | --- | --- |
+| Build ID of the executable | Nothing. `analyse.isGo` and `live.SnapshotPID` call `buildinfo.ReadFile` only to choose dlv, and drop the result. No code reads `NT_GNU_BUILD_ID` | BL1 reads the note from `binary` (crash) and from the copy of the executable (live) |
+| Go build information: module, version, VCS revision, and the modified flag | The same call, with the result dropped | BL1 keeps `Main.Path`, `Main.Version`, `vcs.revision`, and `vcs.modified` |
+| Image digest | `image_id` in `meta.json` of a crash. `ResultMeta` has none | BL3 adds `imageID` to `ResultMeta`, from the pod status that the controller reads |
+| Owner workload and container | `container` in `meta.json` of a crash. No owner anywhere | BL3 records the owner of the pod, for example the Deployment |
+| Mapped files, with the build ID of each library | The helper reads `/proc/<pid>/maps` and copies the executable mappings to `root/`, but writes no list. The live copy (`CopyMapped`) has the same files | BL3 writes the list of executable mappings and their build IDs to `meta.json` |
+| Ranges: threads, resident memory, open files | Live: `threads` and `rssKB` for each second in `stats.json`. Open files only on the card, with `full`. Crash: nothing | BL5 adds `files` to `stats.json`, and the helper reads `Threads`, `VmRSS`, and the count of `/proc/<pid>/fd` at a crash |
+| Names of environment variables and arguments | Nothing. The Job never reads `cmdline` or `environ` (L1b criterion 8) | BL7, off by default. See "Names of environment variables and arguments" |
+| Hot functions | `profile.folded` and the card of L4 | BL8 |
+| Thread roles | The groups of the card (`Group.Role`, `Group.Stack`) and `crash.json` | BL8 |
+
+Not every result has every item. A live Job reads `/proc/<pid>/exe` and `maps` only
+with `SYS_PTRACE`, so `stats` without `full` gives threads and resident memory only. The
+tool names each item that a result cannot give, as "not compared".
+
+Every name, path, and version string in this list is text from the target. The
+recorder, the node agent, and the Job pass each one through `CleanName`, and cut it to
+300 characters. They keep at most 512 mapped files, the limit of `CopyMapped`. The ELF notes
+come from files that the target controls. corectx reads only the `PT_NOTE` program
+headers, with `debug/elf`, and at most 4 KiB of notes for each file.
+
+### Names of environment variables and arguments
+
+A name says which settings an app got, without the values. corectx keeps names only,
+and never writes a value to disk, to S3, or to a log.
+
+Environment: each entry of `environ` is cut at the first `=`. The part before it is the
+name.
+
+Arguments, from `cmdline`:
+
+- `argv[0]` is skipped. The executable path comes from the mapped files.
+- A token that starts with `--` keeps the part before the first `=`. So
+  `--db-url=postgres://...` gives `--db-url`.
+- A token that starts with one `-` keeps the dash and its first letter, or the part
+  before the first `=`. So `-Xmx2g` gives `-X`, and `-Dconfig.file=/etc/a` gives
+  `-Dconfig.file`. A short flag can hold its value, as `-p8080` does.
+- A bare token, such as `serve` or the `8080` of `--port 8080`, is a positional argument.
+  corectx counts positional arguments, and never keeps them. It cannot know if a flag
+  takes the next token as its value.
+- `--` ends the flags. Each token after it counts as positional. A lone `-` is
+  positional.
+
+Each name must match `^-{0,2}[A-Za-z_][A-Za-z0-9_.-]{0,63}$` after the cut, and must not
+hold a run of 32 or more token characters (the R1 rule). A name that fails is counted as
+"other", and not shown. Then `CleanName` runs as a second line. A result keeps at most
+256 names of each kind, and counts the rest.
+
+The helper of a crash already runs as root and reads `/proc/<pid>`, so it can read
+these two files. A live Job needs `SYS_PTRACE` for them, so only the kinds that need an
+approval read them. This changes the L1b rule "never `cmdline` or `environ`" for the
+chosen process only, and only with `baselines.names: true`.
+
+### The InspectBaseline object
+
+A baseline is a namespaced custom resource, `InspectBaseline` in the API group
+`corectx.dev`, in the namespace of the app:
+
+| Field | Set by | Meaning |
+| --- | --- | --- |
+| `spec.selector.kind`, `spec.selector.name`, `spec.selector.container` | recorder | the owner workload, such as `Deployment` `checkout`, and the container name |
+| `spec.recorder` | recorder | the user name of the recorder. The policy checks it |
+| `spec.sources` | recorder | the crash IDs and live IDs that the proposal came from, 20 at most |
+| `spec.expected` | recorder | the items: `image`, `build`, `mapped`, `ranges`, `names`, `hotFunctions`, `threadRoles` |
+| `spec.compare`, `spec.tolerance` | recorder | a stricter list of items, or smaller tolerances, than the org default |
+| `spec.replaces`, `spec.keepReplaced` | recorder | the name of the baseline of the old version, and how long it stays active |
+| `spec.approval.by`, `spec.approval.at` | approver | who approved, and when |
+
+An example:
+
+```yaml
+apiVersion: corectx.dev/v1alpha1
+kind: InspectBaseline
+metadata:
+  name: checkout-v1-8
+  namespace: shop
+spec:
+  selector: {kind: Deployment, name: checkout, container: app}
+  recorder: alice
+  sources: [1796653023-10255-node-a, 1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8]
+  expected:
+    image: sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559
+    build: {id: "go:Xk3...", module: example.com/checkout, version: v1.8.2, revision: a1b2c3d}
+    mapped:
+      - {path: /usr/lib/x86_64-linux-gnu/libc.so.6, buildID: "gnu:3f2a9c0e..."}
+    ranges:
+      threads: {min: 12, max: 40}
+      rssMiB: {min: 60, max: 180}
+  approval: {by: bob, at: "2026-12-14T09:00:00Z"}
+```
+
+The schema checks each field, as for `InspectRequest`. Each string has a pattern and a
+maximum length, and each list has a maximum count. A build ID has a pattern for each
+form. A new baseline has no approval, only `spec.approval` can change, and an approval
+cannot change.
+
+The chart values `baselines.*` hold the org defaults:
+
+```yaml
+baselines:
+  enabled: false
+  # Items to compare. names is off, because of its privacy risk (decision 6).
+  compare: [build, mapped, threads, rss, files]
+  names: false
+  # The recorded range is widened by this part on each side.
+  tolerance: {threads: 50%, rss: 100%, files: 50%}
+  # Hint classes that a card shows. The tool always shows all of them.
+  show: [config, version, unknown]
+  # A proposal needs at least this many sources.
+  recordings: 5
+  # How long a replaced baseline stays active after its successor is approved.
+  keepReplaced: 168h
+```
+
+A baseline can tighten the org default: compare more items, or use a smaller
+tolerance. It cannot loosen it in the first stages (decision 2). The MCP server applies
+the stricter value of the two. The chart passes the values to the MCP server, which does
+the comparison (decision 8).
+
+`baselines.enabled` needs Kubernetes access for the MCP server, but not `live.enabled`.
+The chart then gives the MCP server the role `corectx-baseline-reader`, in
+`live.namespaces` or in every namespace.
+
+### Record, then approve
+
+A recording builds a proposed baseline from N crashes or live results of one app. It is
+a CLI command, not an MCP tool:
+
+```sh
+corectx baseline record --namespace shop --name checkout-v1-8 \
+    --from 1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8 --from ...
+```
+
+- It reads `meta.json` and `stats.json` of each source from S3, with the user's own
+  keys, as in stdio mode. It creates the object with the user's own kubeconfig.
+- All sources must have the same owner, the same container, and the same build ID.
+  Else it stops and names the difference, so that each version gets its own baseline.
+- It needs at least `baselines.recordings` sources, and takes 20 at most.
+- `build` and `image` come from the sources. `mapped` is the union of the files of all
+  sources. A range is the lowest and the highest value of all sources, and of all
+  samples of a `stats` result.
+- The command prints the proposal for the approver. Each mapped file and each name that
+  is not in every source carries a mark, for example "in 2 of 5 sources".
+
+The approval follows the rules of `InspectRequest`, in a second admission policy:
+
+- On create, `spec.recorder` must be the user name of the caller, and the baseline must
+  have no approval.
+- `spec.approval.by` must be the user name of the caller, and must not be the recorder.
+  No break-glass: no baseline is urgent.
+- The MCP server ignores a baseline with no approval. A baseline is never active before
+  the approval.
+
+Four roles:
+
+| Role | Verbs | Who |
+| --- | --- | --- |
+| `corectx-baseline-reader` | get, list, watch | the MCP server, and people who read baselines |
+| `corectx-baseline-recorder` | the reader verbs, and create | app owners and agents |
+| `corectx-baseline-approver` | the recorder verbs, and update and patch | people who know the app. No identity that an agent session uses |
+| `corectx-baseline-admin` | the reader verbs, and delete | a small group. A delete turns a comparison off, so it hides differences |
+
+### Comparison and output
+
+The MCP server compares, when it reads a result (decision 8). The files in S3 do not
+change. A baseline that a person approves after a crash also applies to that crash.
+
+- `get_card`, `get_live`, and the resource `corectx://crash/{id}/card` add a `BASELINE`
+  section to a crash card and to the stats, stacks, and core cards.
+- The new tool `compare_baseline(namespace, id)` takes a crash ID or a live ID. It shows
+  each item: the same, different, or not compared, and why. It is read-only, idempotent,
+  and closed world, like `get_card`.
+- The ID must match the crash ID pattern or `live.IDPattern`. `namespace` must equal the
+  namespace in `meta.json`, so a model cannot compare a result with the baseline of
+  another namespace.
+- A baseline matches when its selector equals the owner and the container in
+  `meta.json`. If two approved baselines match, the newest approval wins, and a replaced
+  baseline still counts until its `keepReplaced` ends.
+
+```mermaid
+flowchart TD
+    m[meta.json of the result] --> b{approved baseline for<br/>the owner and the container?}
+    b -- no --> n[no BASELINE section]
+    b -- yes --> i[compare each item in the effective list]
+    i --> d{item differs?}
+    d -- no --> s[count it as the same]
+    d -- yes --> img{image digest and<br/>build ID as in the baseline?}
+    img -- "image differs, item is build or mapped" --> v[hint: version]
+    img -- "both the same, item is a name or a range" --> c[hint: config]
+    img -- "any other case" --> u[hint: unknown]
+```
+
+The hint classes:
+
+- `version`: the image digest differs from the baseline, and the item is the build ID or
+  a mapped file. A rollout explains it.
+- `config`: the image digest and the build ID are the same, and the item is a name or a
+  range. The cause is outside the binary: configuration, environment, or load.
+- `unknown`: every other case. For example, a new build ID or a new mapped file with the
+  same image digest. That is a binary that changed inside the same image, which a manual
+  fix, `LD_PRELOAD`, or an exploit can cause.
+
+The card names no exploit (decision 7). Each line gives a fact, not a verdict.
+
+A crash card with the section:
+
+```text
+CRASH    SIGSEGV in checkout (go)
+WHEN     2026-12-14 09:12:40 UTC
+POD      shop/checkout-7d9f8b6c4-x2xkq (container app)
+NODE     ip-10-0-3-17
+IMAGE    sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559
+BUILD    go example.com/checkout v1.8.2, vcs a1b2c3d, go:Xk3f9...
+WHERE    handler.go:88 main.applyFill()
+BASELINE shop/checkout-v1-8, approved by bob. 3 of 7 items differ. Each line is a hint, not a verdict.
+  mapped     expected 14 files     seen 15, new /tmp/.cache/libhook.so, no build ID   unknown
+  threads    expected 6 to 60      seen 212                                           config
+  env names  expected 23 names     seen 24, new FEATURE_CHECKOUT_V2                   config
+THREADS  58 total → 8 unique stacks
+```
+
+Size limits, inside the B1 budget:
+
+- The card section has the head line and at most 10 lines of differences. Each line
+  shows at most 3 new or missing names or files, then "and n more". Each line stops at
+  200 characters. The whole section stops at 2,000 characters.
+- Differences of a class that `baselines.show` leaves out are counted in the head line,
+  not shown.
+- `compare_baseline` shows every item. Its result keeps the B1 budget, and a cut result
+  ends with the B1 note.
+- No line holds a value of the process. A line holds names, counts, ranges, paths, and
+  build IDs only.
+
+### A new version
+
+A new release has a new build ID, and often new libraries. The options are in decision
+4. The recommendation: the recorder records a new baseline for the new version, with
+`spec.replaces` set to the old one. A person approves it. The old baseline stays active
+for `keepReplaced` (default 7 days) after that approval, so both versions match during a
+slow rollout. The MCP server ignores the old one after that time. No controller writes a
+status for this. The time comes from the two approval times.
+
+Until a person approves the new baseline, each crash of the new version shows its build
+ID with the hint `version`. The image digest changed too.
+
+### Security and trust
+
+- A baseline is data that the target influenced. Names, paths, and versions in it are
+  model input for the agent that reads the card. They pass through `CleanName` and the
+  length limits when corectx records them, and again when the MCP server shows them.
+- An attacker who controls the app at recording time can shape the proposal, for example
+  with an extra library. So a recording is only a proposal, and a person approves it. The
+  marks for items that are not in every source help the approver to see an outlier.
+- A baseline shows the software of an app: library paths and versions. Only the reader
+  role can see it. The MCP server shows it to each agent that can call the tool, the
+  same as crash cards today. The chart value `live.namespaces` limits the namespaces.
+- A false difference is a hint. A missed difference is possible too: an attacker who
+  runs inside a mapped library with the right build ID gives no difference. The docs say
+  that a baseline is not an intrusion detection system.
+- The "values read" event of R2 does not apply, because a comparison reads no values. The
+  MCP server logs one "baseline compared" event with the result ID, the baseline name,
+  and the count for each hint class.
+
+### How we build M6
+
+Each stage is one PR, built test first, with the rules in "How we build each stage" of
+M3.5.
+
+| Stage | Result | Size | Needs |
+| --- | --- | --- | --- |
+| BL1 | the build ID and Go build information on the cards and in `meta.json` | small | nothing |
+| BL2 | the `InspectBaseline` object, its schema, policy, roles, and chart values. No comparison | medium | nothing |
+| BL3 | the owner, the image, and the mapped files in `meta.json`. Compare build ID and mapped files at a crash, and `compare_baseline` for crash IDs | medium | BL1, BL2 |
+| BL4 | `corectx baseline record`, and the approval flow end to end | medium | BL3 |
+| BL5 | ranges for threads, resident memory, and open files | small | BL3 |
+| BL6 | compare at live results: `compare_baseline` for live IDs, and the section on live cards | small | BL5 |
+| BL7 | names of environment variables and arguments, off by default | medium | BL6 |
+| BL8 | hot functions from L4, and thread roles from the stack cards | medium | BL6 |
+
+BL1 is useful alone: the card names the build that crashed. BL3 is useful with a
+baseline that a person writes and approves with `kubectl`, before the recorder exists.
+
+### BL1: the build ID
+
+The node agent reads the build ID and the Go build information from `binary`, after the
+helper wrote it. The helper stays short. A live Job reads them from its copy of the
+executable. The card gets one `BUILD` line after `IMAGE`. The build ID on the card stops
+after 12 characters. `meta.json` has the full value.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | A C binary with `NT_GNU_BUILD_ID` gives `gnu:<hex>`, equal to `readelf -n` | `TestBuildIDGNU` |
+| 2 | A Go binary gives `go:<id>`, the module, the version, the VCS revision, and the modified flag | `TestBuildInfoGo` |
+| 3 | A binary with no note gives `sha256:<hex>` of the file | `TestBuildIDHash` |
+| 4 | A note over 4 KiB, a bad ELF file, and control characters in a version string give no error and no raw text on the card | `TestBuildIDHostileELF` |
+| 5 | The crash card has a `BUILD` line, and `meta.json` has `build` | golden cards, `TestMetaBuild` |
+| 6 | The stacks, core, and profile cards have a `BUILD` line. `stats` without `full` has none, and says why in `meta.json` | `TestLiveMetaBuild` |
+| 7 | The crashers in `make e2e` print a `BUILD` line for C and for Go | `make e2e` |
+
+### BL2: the InspectBaseline object
+
+The chart installs the custom resource, the second admission policy, and the four roles
+only with `baselines.enabled`. The MCP server does not read the object yet.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | The policy refuses: a recorder that is not the caller, a new baseline with an approval, an approver that is the recorder, an approver that is not the caller, a change to an approval, an owner reference, and a new finalizer | `make e2e-kind`: `baseline-policy` |
+| 2 | The API server refuses a bad build ID, a path over 300 characters, more than 512 mapped files, more than 20 sources, and a range with `min` over `max` | `make e2e-kind`: `baseline-schema` |
+| 3 | Only `spec.approval` can change after create, also when the policy is missing | `make e2e-kind`: `baseline-schema` |
+| 4 | The four roles have the verbs in the table above, and no role but the admin can delete | `make e2e-kind`: `baseline-rbac` |
+| 5 | The chart installs nothing of M6 without `baselines.enabled`, and refuses a bad `baselines.*` value | `helm template` check in `make lint` |
+
+### BL3: compare build ID and mapped files at a crash
+
+The node agent records the owner of the pod: the controller owner reference, and for a
+ReplicaSet, the owner of the ReplicaSet. That needs `get` on ReplicaSets. It writes the
+list of executable mappings, each with its build ID, to `meta.json`. The controller
+passes the owner and the image digest to the live Job for `ResultMeta`.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | `meta.json` of a crash names the owner Deployment, through the ReplicaSet | `TestMetaOwner` |
+| 2 | `meta.json` lists each executable mapping once, with its build ID, and at most 512 | `TestMetaMapped` |
+| 3 | A baseline with no approval gives no section and no comparison | `TestBaselineNeedsApproval` |
+| 4 | A new build ID with a new image digest gives `version`. A new build ID or a new mapped file with the same image digest gives `unknown` | `TestBaselineHints` |
+| 5 | The card section has the head line with "a hint, not a verdict", at most 10 lines, and at most 2,000 characters | `TestBaselineSection` |
+| 6 | `compare_baseline` refuses a bad ID, and a namespace that differs from `meta.json` | `TestCompareBaselineInputs` |
+| 7 | `compare_baseline` shows each item as the same, different, or not compared, within the B1 budget | `TestCompareBaseline` in `server_test.go` |
+| 8 | A path with control characters, from a fixture, shows cleaned on the card and in the tool | `TestBaselineCleansNames` |
+| 9 | Of two matching baselines, the newest approval wins. A replaced one counts until `keepReplaced` ends | `TestBaselineChoice` |
+
+### BL4: record and approve
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | `corectx baseline record` builds the proposal from the sources, with the union of mapped files and the ranges | `TestRecordProposal` |
+| 2 | Sources with two build IDs, two owners, or fewer than `baselines.recordings` give an error that names the difference | `TestRecordRefusesMixed` |
+| 3 | An item that is not in every source has a mark in the printed proposal | `TestRecordMarksOutliers` |
+| 4 | The created object has no approval, and the recorder of the kubeconfig | `TestRecordCreates` |
+| 5 | Record, approve as a second user with `kubectl --as`, then `compare_baseline` on a crash of the demo | `make e2e-kind`: `baseline-flow` |
+
+### BL5: ranges
+
+The helper reads `Threads` and `VmRSS` from `/proc/<pid>/status`, and counts
+`/proc/<pid>/fd`, before it reads the core. `stats` with `full` writes `files` to
+`stats.json`. A range compares the value at a crash, or each sample of a stats result.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | `meta.json` of a crash has the thread count, the resident memory, and the open files | `TestCollectCounts` |
+| 2 | `stats.json` with `full` has `files` in each sample | `TestStatsFiles` |
+| 3 | The range is the recorded range widened by the tolerance, and a baseline can only narrow the org tolerance | `TestBaselineTolerance` |
+| 4 | A value out of range, with the same build, gives `config` | `TestBaselineRangeHint` |
+
+### BL6: live results
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | `compare_baseline` takes a live ID | `TestCompareBaselineLive` |
+| 2 | The stats, stacks, and core cards from `get_live` have the section | `TestLiveCardsBaseline` |
+| 3 | A `stats` result without `full` names build and mapped files as "not compared", with the reason | `TestBaselineNotCompared` |
+
+### BL7: names of environment variables and arguments
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | The split of arguments follows the rules above, also for `--`, a lone `-`, `-Xmx2g`, and `--port 8080` | `TestArgNames` |
+| 2 | A name that fails the pattern, or that holds a long token run, is counted, not shown | `TestNameRules` |
+| 3 | No value reaches `meta.json`, the card, the tool, or a log. The fixture has `AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE` | `TestNamesHoldNoValues` |
+| 4 | Without `baselines.names`, no helper and no Job reads `cmdline` or `environ` | `TestNamesOff` |
+| 5 | A live Job reads the two files of the chosen process only, and only for a kind that needs an approval | `TestLiveNamesOnlyApproved` |
+
+### BL8: hot functions and thread roles
+
+Hot functions are the 10 functions with the most samples of their own in a profile. A
+difference is a function in the top 5 of a result that is not in the baseline. Thread
+roles are the groups of a stack card: the role, the stack summary, and a count range. A
+difference is a new stack with application code, or a count out of range.
+
+| # | Acceptance criterion | Test |
+| --- | --- | --- |
+| 1 | A profile with a new top function gives one difference, with the function name cleaned | `TestBaselineHotFunctions` |
+| 2 | A stack card with a new group of application code, or a count out of range, gives one difference | `TestBaselineThreadRoles` |
+| 3 | A profile of the C target in kind compares with its own recorded baseline, with no difference | `make e2e-kind`: `baseline-profile` |
+
+### Open decisions
+
+Ben decides these. Each one has options, a recommendation, and its state.
+
+1. The selector: how a baseline matches a pod.
+
+   | Option | What it means | Cost |
+   | --- | --- | --- |
+   | a. Owner workload and container | `Deployment` `checkout`, container `app` | the node agent gets `get` on ReplicaSets. A bare pod has no owner, so it matches by pod name |
+   | b. Labels and container | a label selector, as a Service uses | `meta.json` must hold the labels of the pod. Two apps with the same labels share a baseline |
+   | c. Image repository and container | `ghcr.io/shop/checkout`, without a tag | no Kubernetes lookup. Two workloads of one image with different settings share a baseline |
+
+   Recommendation: a. It names one app, and it stays the same across versions.
+
+   Decided: open.
+
+2. Whether a baseline can loosen an org default.
+
+   | Option | What it means |
+   | --- | --- |
+   | a. Tighten only | a baseline can add items and narrow tolerances, never remove or widen |
+   | b. Loosen too | a baseline can remove an item or widen a tolerance |
+   | c. Loosen when the org allows it | a chart value `baselines.allowLoosen`, default `false` |
+
+   Recommendation: a. It is the smallest rule, and c can come later if a team asks.
+
+   Decided: open.
+
+3. Where baselines live.
+
+   | Option | What it means | Cost |
+   | --- | --- | --- |
+   | a. Kubernetes objects only | RBAC and the admission policy protect them | a stdio user with no cluster access gets no comparison |
+   | b. Also a copy in S3, next to the crashes | `baselines/<namespace>/<name>.json` after each approval | a second copy to keep in step, and a writer with an S3 key |
+
+   Recommendation: a. `meta.json` already keeps the facts of each crash, so a comparison
+   works later while the object exists.
+
+   Decided: open.
+
+4. How a new version is accepted.
+
+   | Option | What it means | Cost |
+   | --- | --- | --- |
+   | a. A person adds the new build ID to the baseline | one object for all versions | the rule "an approval cannot change" breaks. The policy needs a second approval path |
+   | b. A new baseline for each version, with `spec.replaces` | the old one stays for `keepReplaced` | one more recording for each release |
+   | c. Accept a new build ID when the image digest changed too | no object changes, and the hint is `version` | mapped files and ranges of the new version are not checked until a new baseline exists |
+
+   Recommendation: b, and the hint rule of c always applies.
+
+   Decided: open.
+
+5. How many recordings make a proposal, and the default tolerance of each range.
+
+   | Option | What it means |
+   | --- | --- |
+   | a. 3 sources, 50% for each range | quick to start, more false differences |
+   | b. 5 sources. Threads 50%, resident memory 100%, open files 50% | memory moves most with load |
+   | c. No ranges by default | the recorder sets each range by hand |
+
+   Recommendation: b. A crash shows the process in a bad state, so ranges from `stats`
+   results are better than ranges from crashes. The recorder says so when all its
+   sources are crashes.
+
+   Decided: open.
+
+6. When the names of environment variables and arguments come.
+
+   | Option | What it means |
+   | --- | --- |
+   | a. BL7, off by default with `baselines.names: false` | the other items ship first. An org turns names on |
+   | b. In BL3, on by default | more hints early. The live Jobs read `cmdline` and `environ` from the start |
+   | c. Never | no change to the L1b rule |
+
+   Recommendation: a. A name can still tell much, for example `PAYMENT_PROVIDER_ACME_KEY`,
+   and the reads change a rule of L1b.
+
+   Decided: open.
+
+7. The hint classes, and whether a card ever says "possible exploit".
+
+   | Option | What it means |
+   | --- | --- |
+   | a. `config`, `version`, `unknown`, and never "exploit" | the card states the class only |
+   | b. A fourth class, `possible exploit`, for some facts | for example a mapped file that is deleted, a memfd, or a new library with the same image digest |
+   | c. a, and each `unknown` line names its fact | for example "new file, no build ID, same image digest". No verdict |
+
+   Recommendation: c. A false "exploit" on a card costs an incident. The fact lets the
+   agent and the person decide.
+
+   Decided: open.
+
+8. Where the comparison runs.
+
+   | Option | What it means | Cost |
+   | --- | --- | --- |
+   | a. The MCP server, when it reads a result | one place for crashes and live results. A later baseline applies to old crashes | the section is not in `card.md` in S3 |
+   | b. The node agent and the Job, at capture | the section is in `card.md` | the privileged agent and each Job need Kubernetes reads of baselines. A Job has no token today |
+
+   Recommendation: a. It gives no new rights to the privileged components.
+
+   Decided: open.
+
+### Not in M6
+
+- An MCP tool to record a baseline. Recording is a CLI command first.
+- Continuous checks, alerts, or a controller that compares on a timer.
+- Values of any kind, and hashes of values.
+- JVM and Python apps, which follow M4.
+
+### Risks
+
+- An app that changes often gives many `version` hints until each new baseline is
+  approved.
+- A recording during an attack can approve the attack. The approval and the outlier
+  marks reduce this risk. They do not remove it.
+- Names of environment variables and arguments can still reveal private facts.
+  Decision 6 keeps them off by default.
+- The comparison is only as good as the facts that a result holds. A `stats` result
+  without `full` gives a small part of the items.
+
 ## Milestones
 
 1. **M1 (done):** CLI: `corectx analyse core binary` for C and Go, Markdown card, dedupe and ranking.
@@ -2482,6 +3038,8 @@ rest".
      delete for the controller.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
+7. **M6 (design):** baselines. corectx compares a crash or a live result with the
+   approved, expected state of its app, and gives each difference a hint.
 
 ## Findings from M2
 
