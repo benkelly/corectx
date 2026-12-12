@@ -2178,6 +2178,12 @@ R1 decided these points:
   in a string (a JSON body) and `NAME='value'` or `NAME=\"value\"` are redacted, also for
   operator names. `pwd` is a built-in name. An operator pattern that matches the empty
   text stops the server.
+- Issue #90: a JSON object or array after a secret name in a string, such as
+  `\"token\":{…}` or `\"token\":[1,2]`, shows `<redacted>` up to its matching closing
+  brace or bracket. Nested braces and brackets count. A brace or bracket inside a JSON
+  string does not count, also after an escaped quote. The keys after the value stay. A
+  cut value is redacted to the end of the outer string or of the text. Strict mode
+  hides the whole string, so it does not change. Test: `TestRedactJSONContainers`.
 - Known limits, on purpose:
   - `NAME=value` without quotes ends at a space, so `DB_PASSWORD=two words` keeps
     `words`.
@@ -2189,6 +2195,8 @@ R1 decided these points:
     (the M3 rule). Issue #47 keeps a run that starts with `/` when every part between
     slashes has fewer than 32 characters. A base64 value that starts with `/`, or a URL path
     such as `//host/a/b`, passes the same way when its parts are short.
+  - A JSON string value that ends with a backslash, before another key, also loses the
+    comma and the quote of the next key. Nothing leaks (issue #103).
 
 ### R2: strict mode and a record of reads
 

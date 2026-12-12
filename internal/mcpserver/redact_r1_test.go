@@ -128,6 +128,34 @@ func TestRedactMoreForms(t *testing.T) {
 	}
 }
 
+// jsonContainers: a JSON object or array under a name in a string (issue #90).
+// bPxRfiCYEXAMPLEKEY is a part of the documented AWS example secret key.
+var jsonContainers = []struct{ name, in, want, strict string }{
+	{"nested object", `body = "{\"token\":{\"a\":{\"b\":1},\"c\":\"bPxRfiCYEXAMPLEKEY\"},\"user\":\"bob\"}"`,
+		`body = "{\"token\":<redacted>,\"user\":\"bob\"}"`, `body = <string, 61 bytes>`},
+	{"array", `body = "{\"token\":[1,2],\"n\":1}"`, `body = "{\"token\":<redacted>,\"n\":1}"`, `body = <string, 21 bytes>`},
+	{"brace in a string", `body = "{\"secret\":{\"a\":\"x}]\\\"{\",\"b\":\"bPxRfiCYEXAMPLEKEY\"},\"n\":1}"`,
+		`body = "{\"secret\":<redacted>,\"n\":1}"`, `body = <string, 56 bytes>`},
+	{"bracket in a string", `body = "{\"token\":[\"]\",[\"bPxRfiCYEXAMPLEKEY\"]],\"n\":1}"`,
+		`body = "{\"token\":<redacted>,\"n\":1}"`, `body = <string, 44 bytes>`},
+	{"spaces", `body = "{\"token\": {\"a\":1}, \"password\": [2]}"`,
+		`body = "{\"token\": <redacted>, \"password\": <redacted>}"`, `body = <string, 35 bytes>`},
+	{"no secret name", `body = "{\"data\":{\"a\":\"bob\"},\"n\":1}"`, `body = "{\"data\":{\"a\":\"bob\"},\"n\":1}"`, `body = <string, 26 bytes>`},
+	{"cut string", `body = "{\"token\":{\"a\":[\"bPxRfiCYEXAMPLEKEY\","...`, `body = "{\"token\":<redacted>"...`, `body = <string, more than 36 bytes>`},
+	{"cut text", `body = "{\"api_key\":{\"a\":\"bPxRfiCYEXAMPLEKEY`, `body = "{\"api_key\":<redacted>`, `body = <value not shown>`},
+}
+
+func TestRedactJSONContainers(t *testing.T) {
+	for _, tt := range jsonContainers {
+		if out := redact(tt.in); out != tt.want {
+			t.Errorf("%s: redact(%s) = %s; want %s", tt.name, tt.in, out, tt.want)
+		}
+		if out := strictOut(t, tt.in); out != tt.strict {
+			t.Errorf("%s: Strict(%s) = %s; want %s", tt.name, tt.in, out, tt.strict)
+		}
+	}
+}
+
 func TestRedactEscapes(t *testing.T) {
 	in := `note = 0x1 "a\", password = \"x {", password = 0x2 "hunter2", port = 5432`
 	out := redact(in)
