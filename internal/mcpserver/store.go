@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -82,6 +83,7 @@ func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 		}
 		lim = &live.ExtentLimits{Length: m.CoreLength, MaxData: cmp.Or(s.MaxCoreData, 2<<30), MaxExtents: cmp.Or(s.MaxExtents, live.MaxExtents)}
 	}
+	var used int64 // bytes of the live files other than core
 	for o := range c.ListObjects(ctx, bucket, minio.ListObjectsOptions{Prefix: id + "/", Recursive: true}) {
 		if o.Err != nil {
 			return o.Err
@@ -102,11 +104,52 @@ func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 			}
 			continue
 		}
-		if err := c.FGetObject(ctx, bucket, o.Key, filepath.Join(dir, rel), minio.GetObjectOptions{}); err != nil {
+		if lim == nil {
+			if err := c.FGetObject(ctx, bucket, o.Key, filepath.Join(dir, rel), minio.GetObjectOptions{}); err != nil {
+				return err
+			}
+			continue
+		}
+		// The other files of a live result share one more budget of live.maxCoreSize.
+		if used+o.Size > lim.MaxData {
+			return fmt.Errorf("the files of %s other than core are over live.maxCoreSize", id)
+		}
+		n, err := getAtMost(ctx, c, bucket, o.Key, filepath.Join(dir, rel), lim.MaxData-used)
+		if err != nil {
 			return err
 		}
+		used += n
 	}
 	return nil
+}
+
+// getAtMost copies an object to path, and fails with no file left when it holds more
+// than limit bytes. It returns the number of bytes.
+func getAtMost(ctx context.Context, c *minio.Client, bucket, key, path string, limit int64) (int64, error) {
+	obj, err := c.GetObject(ctx, bucket, key, minio.GetObjectOptions{})
+	if err != nil {
+		return 0, err
+	}
+	defer obj.Close()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return 0, err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(f, io.LimitReader(obj, limit+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n > limit {
+		err = fmt.Errorf("%s is over live.maxCoreSize", key)
+	}
+	if err != nil {
+		os.Remove(path)
+		return 0, err
+	}
+	return n, nil
 }
 
 func (s S3Store) LiveIDs(ctx context.Context) ([]string, error) {

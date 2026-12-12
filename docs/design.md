@@ -1739,7 +1739,8 @@ it keeps a byte. It refuses the stream in each of these cases:
 
 The server writes the core into the temporary folder of the fetch. It renames the folder
 only after all checks pass, as it does for a crash today. If a check fails, the fetch
-fails, and the temporary folder is deleted.
+fails, and the temporary folder is deleted. The other files of a live result, such as
+`binary` and `root/*`, have one more limit of `live.maxCoreSize` together (issue #99).
 
 With d, the length of the core costs no upload, no bucket space, and no cache space. So
 the last stage changes `live.maxCoreSize` to limit the resident size plus swap, not
