@@ -312,8 +312,8 @@ func (h *handlers) liveKind(ctx context.Context, id string) (string, error) {
 	if err != nil || json.Unmarshal(raw, &m) != nil {
 		return "", fmt.Errorf("no live result %s", id)
 	}
-	if m.Kind == "stacks" {
-		return m.Kind, nil
+	if m.Kind == "stacks" || m.Kind == "core" {
+		return m.Kind, nil // a core result has the files of a crash
 	}
 	return m.Kind, fmt.Errorf("%s is a live result: a %s result has no stacks", id, clean(m.Kind, 16))
 }

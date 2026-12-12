@@ -568,15 +568,18 @@ func TestLiveCoreExtents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, stream := t.TempDir(), filepath.Join(t.TempDir(), "stream")
+	dir, stream, sent := t.TempDir(), filepath.Join(t.TempDir(), "stream"), filepath.Join(t.TempDir(), "binary")
 	// No Run: CorePID runs gdb with RunDebugger at the limit from the estimate. The test
-	// container has no container ID to pick by, so it dumps the PID, as Core does.
+	// container has no container ID to pick by, so it starts after the pick of CoreResult.
 	o := SnapshotOptions{Copy: CopyFiles, Dir: dir, MaxCore: 2 << 30, DumpRate: 128 << 20}
-	files, _, err := CorePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "core"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = FinishCore(filepath.Join(dir, "core"), func() error {
+	files, err := coreResultPID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "core"}, func(dir string) error {
+		b, err := os.ReadFile(filepath.Join(dir, "binary"))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(sent, b, 0o700); err != nil {
+			return err
+		}
 		f, err := os.Create(stream)
 		if err != nil {
 			return err
@@ -587,9 +590,15 @@ func TestLiveCoreExtents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "core")); !os.IsNotExist(err) {
-		t.Errorf("the core of the dump: %v; want it deleted after the upload", err)
+	for _, name := range []string{"core", "binary", "root"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s: %v; want it deleted after the upload", name, err)
+		}
 	}
+	if c := string(files["crash.json"]); !strings.Contains(c, `"Runtime":"go"`) || !strings.Contains(c, "main.main") {
+		t.Errorf("crash.json: %.300s; want the goroutines of a Go target, down to main.main", c)
+	}
+	bin = sent // dlv reads the binary that went up
 	var m ResultMeta
 	if err := json.Unmarshal(files["meta.json"], &m); err != nil || m.CoreFormat != CoreFormat || m.CoreLength <= 0 {
 		t.Fatalf("meta.json %s: %v; want coreFormat and coreLength", files["meta.json"], err)

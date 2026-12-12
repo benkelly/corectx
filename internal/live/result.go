@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"time"
@@ -83,6 +85,25 @@ func Upload(ctx context.Context, c *minio.Client, bucket, id string, files map[s
 		}
 	}
 	return nil
+}
+
+// UploadCoreDir uploads the folder of a core result to live/<id>/: core as an extent
+// stream first, then each other regular file, such as binary and root/. Links do not go.
+func UploadCoreDir(ctx context.Context, c *minio.Client, bucket, id, dir string) error {
+	if err := UploadCore(ctx, c, bucket, id, filepath.Join(dir, "core")); err != nil {
+		return err
+	}
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() || path == filepath.Join(dir, "core") {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		_, err = c.FPutObject(ctx, bucket, "live/"+id+"/"+filepath.ToSlash(rel), path, minio.PutObjectOptions{})
+		return err
+	})
 }
 
 // UploadCore streams the extent stream of the core at path to live/<id>/core in the

@@ -156,17 +156,17 @@ func main() {
 			if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 				return nil, err
 			}
-			upload := func(string) error { return nil } // with no S3, the core is only deleted
+			upload := func(string) error { return nil } // with no S3, the files are only deleted
 			if os.Getenv("S3_ENDPOINT") != "" {
 				client, bucket, err := capture.S3FromEnv()
 				if err != nil {
 					return nil, err
 				}
-				upload = func(path string) error {
-					return live.UploadCore(ctx, client, bucket, os.Getenv("CORECTX_LIVE_ID"), path)
+				upload = func(dir string) error {
+					return live.UploadCoreDir(ctx, client, bucket, os.Getenv("CORECTX_LIVE_ID"), dir)
 				}
 			}
-			// The core goes up first, so a result with meta.json always has its whole core.
+			// The core, binary, and root/ go up first, so a result with meta.json is whole.
 			return live.CoreResult(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"), o, m, upload)
 		})
 	case cmd == "inspect" && len(args) == 1 && args[0] == "profile":

@@ -58,6 +58,7 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 	if err := coreWhole(core, d.out); err != nil {
 		return nil, "", dropCore(core, err)
 	}
+	linkBinary(proc, pid, root, filepath.Join(o.Dir, "binary"))
 	size := fmt.Sprintf("%.1f MiB", float64(st.Size())/(1<<20))
 	var b strings.Builder
 	b.WriteString("# corectx core card\n\n```text\n")
@@ -215,15 +216,51 @@ func coreRunLimit(proc fs.FS, pid int, o SnapshotOptions) time.Duration {
 	return CoreDumpLimit(dumpEstimate((p.RSSKB+p.SwapKB)<<10, o.DumpRate))
 }
 
-// CoreResult is the work of a core Job: the dump, then upload of the core file, then its
-// delete, also after a failed upload. It returns the card and meta.json.
-func CoreResult(ctx context.Context, proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta, upload func(path string) error) (map[string][]byte, error) {
-	files, _, err := Core(ctx, proc, containerID, process, o, m)
+// linkBinary links dst to the copy of the executable of pid in root, the copy that the
+// device and inode check passed. With no such copy, there is no binary.
+func linkBinary(proc fs.FS, pid int, root, dst string) {
+	target, err := fs.ReadLink(proc, fmt.Sprintf("%d/exe", pid))
+	rel := strings.TrimPrefix(target, "/")
+	if err != nil || !filepath.IsLocal(rel) {
+		return
+	}
+	src := filepath.Join(root, rel)
+	if st, err := os.Lstat(src); err == nil && st.Mode().IsRegular() {
+		os.Link(src, dst)
+	}
+}
+
+// CoreResult is the work of a core Job. It dumps the core into o.Dir, in the layout of a
+// crash: core, binary, and root/. It analyses the core for crash.json, hands o.Dir to
+// upload, and then deletes the three, also after a failed upload or dump. It returns
+// card.md, meta.json, and crash.json when the analysis works.
+func CoreResult(ctx context.Context, proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta, upload func(dir string) error) (map[string][]byte, error) {
+	chosen, reason, err := pickIn(proc, containerID, process)
 	if err != nil {
 		return nil, err
 	}
-	core := filepath.Join(o.Dir, "core")
-	if err := FinishCore(core, func() error { return upload(core) }); err != nil {
+	return coreResultPID(ctx, proc, chosen.PID, chosen.Start, reason, o, m, upload)
+}
+
+func coreResultPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta, upload func(dir string) error) (files map[string][]byte, err error) {
+	core, binary, root := filepath.Join(o.Dir, "core"), filepath.Join(o.Dir, "binary"), filepath.Join(o.Dir, "root")
+	defer func() {
+		// The three hold memory and files of the target.
+		rmErr := errors.Join(dropCore(core, nil), os.RemoveAll(binary), os.RemoveAll(root))
+		if rmErr != nil {
+			files, err = nil, errors.Join(err, rmErr)
+		}
+	}()
+	if files, _, err = CorePID(ctx, proc, pid, start, reason, o, m); err != nil {
+		return nil, err
+	}
+	// As the node agent does: a core whose analysis fails still goes up, with no crash.json.
+	if c, aerr := analyse.Run(core, binary, root); aerr == nil {
+		if b, jerr := json.Marshal(c); jerr == nil {
+			files["crash.json"] = b
+		}
+	}
+	if err := upload(o.Dir); err != nil {
 		return nil, err
 	}
 	return files, nil
