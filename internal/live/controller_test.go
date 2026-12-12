@@ -2,6 +2,7 @@ package live
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -1071,12 +1072,55 @@ func TestControllerCoreNeedsLiveBucket(t *testing.T) {
 }
 
 // TestControllerUnavailableKindBeforeApproval: a kind that this version cannot run is
-// refused before the approval step, so nobody approves a request that cannot run.
+// refused before the approval step, so nobody approves a request that cannot run. Every
+// kind runs now, so the test takes one away.
 func TestControllerUnavailableKindBeforeApproval(t *testing.T) {
+	old := available
+	available = slices.DeleteFunc(slices.Clone(available), func(k string) bool { return k == "profile" })
+	t.Cleanup(func() { available = old })
+	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "profile"))
+	e.reconcile(t)
+	wantPhase(t, e.get(t, "r1"), Refused, "kind profile is not available in this version")
+}
+
+// TestCoreAvailable: with a live bucket and live.allowCore, the controller accepts a
+// core request, and waits for a person to approve it (L3 last stage, step 5b).
+func TestCoreAvailable(t *testing.T) {
+	if !slices.Contains(available, "core") {
+		t.Fatalf("available %v; want core", available)
+	}
 	e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
 	e.c.Live, e.c.AllowCore = &fakeLive{}, true
 	e.reconcile(t)
-	wantPhase(t, e.get(t, "r1"), Refused, "kind core is not available in this version")
+	if r := e.get(t, "r1"); r.Status.Phase == Refused || len(e.jobs(t)) != 0 {
+		t.Errorf("core: %s %q, %d Jobs; want a wait for approval, and no Job yet", r.Status.Phase, r.Status.Message, len(e.jobs(t)))
+	}
+}
+
+// TestCoreJobCleanUp: a core Job leaves the node 60 s after it ends, not 3600 s. The
+// controller deletes a failed core Job at once, because its scratch folder can still
+// hold the core (L3 "The core file on the node").
+func TestCoreJobCleanUp(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-0", UID: "u1"},
+		Spec: corev1.PodSpec{NodeName: "n1", Containers: []corev1.Container{{Name: "app"}}}}
+	for kind, want := range map[string]int32{"core": 60, "stacks": 3600} {
+		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
+			Spec: Spec{Kind: kind, Pod: "web-0", Requester: "alice", Container: "app"}}
+		if ttl := (&Controller{Namespace: "corectx", Image: "img"}).job(r, pod).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
+			t.Errorf("%s: ttlSecondsAfterFinished %d; want %d", kind, *cmp.Or(ttl, new(int32)), want)
+		}
+	}
+	for kind, deleted := range map[string]bool{"core": true, "stacks": false} {
+		e := newEnv(t, withPolicy(stackPod("web-0", "n1", "u1", nil)), req("r1", "web-0", kind, approvedBy("bob", "u1")))
+		e.c.Live, e.c.AllowCore = &fakeLive{}, true
+		e.reconcile(t)
+		e.finishJob(t, "r1", "gdb: the time limit", false)
+		e.reconcile(t)
+		wantPhase(t, e.get(t, "r1"), Failed, "time limit")
+		if gone := e.jobFor(t, "r1") == nil; gone != deleted {
+			t.Errorf("%s: the failed Job is gone %v; want %v", kind, gone, deleted)
+		}
+	}
 }
 
 // TestControllerCoreNeedsAllowCore: live.allowCore false means no cores in this cluster,
@@ -1091,7 +1135,6 @@ func TestControllerCoreNeedsAllowCore(t *testing.T) {
 	}{
 		{"no live bucket, no allowCore", nil, false, "the core kind needs live.bucket"},
 		{"a live bucket, no allowCore", &fakeLive{}, false, "the core kind needs live.allowCore"},
-		{"a live bucket and allowCore", &fakeLive{}, true, "kind core is not available in this version"},
 	} {
 		e := newEnv(t, withPolicy(pod("web-0", "n1", "u1", true)), req("r1", "web-0", "core"))
 		e.c.Live, e.c.AllowCore = tc.live, tc.allow
