@@ -1,0 +1,125 @@
+[New LWP 24]
+[New LWP 23]
+[New LWP 22]
+[New LWP 21]
+[New LWP 20]
+[New LWP 19]
+[New LWP 18]
+[New LWP 17]
+[New LWP 16]
+[New LWP 15]
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/aarch64-linux-gnu/libthread_db.so.1".
+__syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/aarch64/syscall_cancel.S:50
+From                To                  Syms Read   Shared Object Library
+0x0000ffff7fd119c0  0x0000ffff7fe37794  Yes         /tmp/sys/usr/lib/aarch64-linux-gnu/libc.so.6
+0x0000ffff7febbb80  0x0000ffff7fed98a8  Yes         /tmp/sys/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1
+corectx-lock arm64 11 98 7
+corectx-lock arm64 10 98 7
+corectx-lock arm64 9 98 7
+corectx-lock arm64 8 98 7
+corectx-lock arm64 7 98 7
+corectx-lock arm64 6 98 7
+corectx-lock arm64 5 98 7
+corectx-lock arm64 4 98 7
+corectx-lock arm64 3 98 24
+corectx-lock arm64 2 98 23
+corectx-lock arm64 1 73 0
+
+Thread 11 (Thread 0xffff7fc0f180 (LWP 15) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 10 (Thread 0xffff7f20f180 (LWP 16) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 9 (Thread 0xffff7e80f180 (LWP 17) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 8 (Thread 0xffff7de0f180 (LWP 18) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 7 (Thread 0xffff7d40f180 (LWP 19) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 6 (Thread 0xffff7ca0f180 (LWP 20) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 5 (Thread 0xffff7c00f180 (LWP 21) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 4 (Thread 0xffff7b60f180 (LWP 22) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90900 [PAC] in wait_m (arg=...) at /tmp/locks.c:7
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 3 (Thread 0xffff7ac0f180 (LWP 23) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90948 [PAC] in take (arg=...) at /tmp/locks.c:12
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 2 (Thread 0xffff7a20f180 (LWP 24) "target"):
+#0  futex_wait (futex_word=..., expected=..., private=...) at ../sysdeps/nptl/futex-internal.h:146
+#1  __GI___lll_lock_wait (futex=..., private=...) at ./nptl/lowlevellock.c:49
+#2  0x0000ffff7fd797d0 [PAC] in lll_mutex_lock_optimized (mutex=...) at ./nptl/pthread_mutex_lock.c:48
+#3  ___pthread_mutex_lock (mutex=...) at ./nptl/pthread_mutex_lock.c:93
+#4  0x0000aaaac4f90948 [PAC] in take (arg=...) at /tmp/locks.c:12
+#5  0x0000ffff7fd76258 in start_thread (arg=...) at ./nptl/pthread_create.c:448
+#6  0x0000ffff7fdde3dc [PAC] in thread_start () at ../sysdeps/unix/sysv/linux/aarch64/clone3.S:79
+
+Thread 1 (Thread 0xffff7feef020 (LWP 7) "target"):
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/aarch64/syscall_cancel.S:50
+#1  0x0000ffff7fd72938 in __internal_syscall_cancel (a1=..., a2=..., a3=..., a4=..., a5=..., a6=..., nr=...) at ./nptl/cancellation.c:49
+#2  0x0000ffff7fd7297c [PAC] in __syscall_cancel (a1=..., a2=..., a3=..., a4=..., a5=..., a6=..., nr=...) at ./nptl/cancellation.c:75
+#3  0x0000ffff7fdb94ec [PAC] in __libc_pause () at ../sysdeps/unix/sysv/linux/pause.c:31
+#4  0x0000aaaac4f909e8 [PAC] in main () at /tmp/locks.c:25
+[Inferior 1 (process 7) detached]
