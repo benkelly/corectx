@@ -84,7 +84,8 @@ live:
     existingSecret: ""
   # With live.bucket, the controller deletes a live result this long after its request,
   # with delete-access-key and delete-secret-key of live.s3.existingSecret, and stops an
-  # unfinished upload of the same age.
+  # unfinished upload of the same age. A value shorter than the longest Job deadline
+  # plus the shortest prune gap is refused.
   keepCores: 24h
   # Allow cores of running processes: the MCP server lists snapshot_core, and the
   # controller accepts a core request. False refuses every core request, also one made

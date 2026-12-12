@@ -41,7 +41,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.allowCore` | `false` | allow cores of running processes. With it, the MCP server lists `snapshot_core`, and the controller accepts a `core` request. Without it, the controller refuses every `core` request, also one made with `kubectl`. It needs `live.bucket`, and the chart fails without it. The `core` kind is not available yet in this version |
 | `live.maxCoreSize` | `2Gi` | the length of the core file. This is VmSize, not the resident size and not the bytes on disk. The Job refuses a longer file before the dump. The free-space check uses the resident size plus swap. The scratch folder of a core Job is this size plus 1 GiB plus 512 MiB |
 | `live.dumpRate` | `128Mi` | bytes each second for the core pause estimate. The estimate uses the resident size plus swap. The Job refuses a dump whose estimate is more than half the liveness budget. With no probe, gdb stops at twice the estimate, and never later than 300 seconds |
-| `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The MCP server drops a cached live core after the same time |
+| `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The MCP server drops a cached live core after the same time. The chart and the controller refuse a shorter value than the longest Job deadline plus the shortest prune gap |
 | `live.controller.resources` | `{}` | controller resources |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
 | `redaction.strict` | `false` | show no string, array, or map value of a crash core, only numbers, pointers, names, and types. Live cores always use it |
@@ -81,7 +81,7 @@ The Jobs get only the write key, and cannot read or list results. The MCP server
 `live/` from the live bucket, and crashes from `s3.bucket` as before. The controller
 deletes each result `live.keepCores` after its request, and stops each unfinished upload
 of the same age. The MCP server drops a cached live core after the same time. The age is
-the creation time in the ID. The controller does this at the start, then every `live.keepCores` divided by two,
+the creation time in the ID. The chart and the controller refuse a value shorter than the longest Job deadline plus the shortest prune gap. The controller does this at the start, then every `live.keepCores` divided by two,
 from once a minute to once an hour, so a result can stay up to one hour longer.
 `make e2e-kind` runs in this mode on the demo store.
 
@@ -228,7 +228,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_BUCKET` | controller, mcp | not set | `live.bucket`. The controller gives the Jobs this bucket and the keys `write-access-key` and `write-secret-key` of `CORECTX_LIVE_S3_SECRET`. The MCP server reads `live/` from it |
 | `CORECTX_LIVE_S3_ACCESS_KEY`, `CORECTX_LIVE_S3_SECRET_KEY` | mcp | not set | the read key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the server stops |
 | `CORECTX_LIVE_S3_DELETE_ACCESS_KEY`, `CORECTX_LIVE_S3_DELETE_SECRET_KEY` | controller | not set | the delete key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the controller stops |
-| `CORECTX_LIVE_KEEP_CORES` | controller, mcp | `24h` | `live.keepCores`. The MCP server drops a cached live core after this time |
+| `CORECTX_LIVE_KEEP_CORES` | controller, mcp | `24h` | `live.keepCores`. The MCP server drops a cached live core after this time. A shorter value than the floor stops the process |
 | `CORECTX_LIVE_ALLOW_CORE` | controller, mcp | not set | `live.allowCore`. `true` lets the controller accept a `core` request, and the MCP server list `snapshot_core`, only with `CORECTX_LIVE_BUCKET`. Without a live bucket, the MCP server warns and lists no `snapshot_core` |
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |

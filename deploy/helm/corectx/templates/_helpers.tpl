@@ -18,6 +18,12 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version }}
 {{- if and .Values.live.allowCore (not .Values.live.bucket) -}}
 {{- fail "live.allowCore needs live.bucket, so that the controller deletes each core after live.keepCores" -}}
 {{- end -}}
+{{- $floor := 360 -}}
+{{- $base := mustToDate "2006-01-02T15:04:05Z" "2000-01-01T00:00:00Z" -}}
+{{- $secs := sub (unixEpoch (dateModify (toString .Values.live.keepCores) $base)) (unixEpoch $base) -}}
+{{- if lt $secs $floor -}}
+{{- fail (printf "live.keepCores %v is shorter than %ds, the longest Job deadline plus the shortest prune gap" .Values.live.keepCores $floor) -}}
+{{- end -}}
 {{- .Values.live.bucket -}}
 {{- end -}}
 

@@ -232,7 +232,7 @@ func runController(ctx context.Context, events *slog.Logger) {
 		MaxCoreSize:       envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi"),
 		DumpRate:          envQuantity("CORECTX_LIVE_DUMP_RATE", "128Mi"),
 		S3:                liveS3Config(),
-		KeepCores:         envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour),
+		KeepCores:         liveKeepCores(),
 		AllowCore:         os.Getenv("CORECTX_LIVE_ALLOW_CORE") == "true",
 	}
 	pruner, err := livePruner()
@@ -291,6 +291,14 @@ func envOr(name, def string) string {
 		return v
 	}
 	return def
+}
+
+func liveKeepCores() time.Duration {
+	d := envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour)
+	if err := live.CheckKeepCores(d); err != nil {
+		log.Fatal(err)
+	}
+	return d
 }
 
 func envDuration(name string, def time.Duration) time.Duration {
@@ -364,7 +372,7 @@ func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mc
 		log.Fatalf("CORECTX_MCP_MAX_RESULT is %d; it must be at least 1000", maxResult)
 	}
 	o := mcpserver.Options{Redact: red, Strict: strict == "true", MaxResult: maxResult,
-		KeepCores: envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour), PruneCtx: pruneCtx}
+		KeepCores: liveKeepCores(), PruneCtx: pruneCtx}
 	if !liveEnabled(stdio) {
 		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
 			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")
