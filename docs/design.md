@@ -1449,6 +1449,11 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   `live.maxPause` to core. It passes the rate and the budget to the Job. A failed
   container choice is not a budget of 0. The controller refuses that Job. The last
   stage must pass the rate, the budget, and the kill limit into the dump.
+- Stage D drops a cached live core after `live.keepCores`. The drop runs at start and
+  on a timer, and also on fetch. The age is the creation time in the ID, the same rule
+  as the controller. A crash folder stays, and an old live ID is not downloaded again.
+  A `keepCores` of 0 drops nothing. The chart passes the same value to the MCP server,
+  and a delete error is logged with the ID.
 - Before the dump, the Job reads the file length and the disk estimate. It refuses
   when VmSize is over `live.maxCoreSize` (default 2 GiB). It also refuses when the
   free space is less than twice the resident size plus swap, or when the pause
@@ -1533,9 +1538,9 @@ policy. `docs/configuration.md` tells the operator to add a lifecycle rule on `l
    Recommendation: c, with `live.keepCores` at 24 hours by default, the same as
    `live.keepRequests`. A live core holds current secrets, so hours matter, and only b
    works on every store, also in the demo. The rule of a catches the cores that a
-   controller outage leaves. The MCP download cache keeps the same limit: today it is
-   never pruned. Over HTTP it is an `emptyDir` until the pod restarts. In stdio mode it
-   is the user's cache folder on the laptop.
+   controller outage leaves. The MCP download cache keeps the same limit. Stage D drops a live core after that
+   time. Over HTTP it is an `emptyDir` until the pod restarts. In stdio mode it is the
+   user's cache folder on the laptop.
 
    Decided: c, with `live.keepCores` at 24 hours by default.
 
@@ -1753,7 +1758,7 @@ The PR of this design has the commands that repeat the measurement.
 | 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros. Done in stage A: a Job with only the capabilities of `core` writes a core whose stack reaches `main` | `TestLiveSnapshotCoreOtherUser` in `make e2e-live` |
 | 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers. Done in stage C. The error names the estimate and the budget | `TestSnapshotCoreProbeBudget` |
 | 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it. Done for the Jobs and the MCP server: `live.bucket` and `live.s3.existingSecret`. On the demo store, a user key with no statement in the policy of a bucket has no rights there: the crash bucket checks of `TestLiveBucketKeys`. In the demo, the node agent still uses the root key, so its part of the criterion is open | `TestControllerLiveBucketKeys`, `TestS3StoreLiveBucket`, `make e2e-kind` |
-| 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time. Done for the controller: the age comes from the creation time in the ID, and it prunes every `live.keepCores` divided by two, at most every hour. The cache of the MCP server is open | `TestPruneLive`, `TestS3LivePrune` and the prune check in `make e2e-kind` |
+| 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time. Done for the controller: the age comes from the creation time in the ID, and it prunes every `live.keepCores` divided by two, at most every hour. Done for the cache in stage D: the drop runs at start and on a timer, with no fetch | `TestPruneLive`, `TestS3LivePrune`, `TestPruneLiveCache`, `TestPruneLiveCacheIdle`, and the prune check in `make e2e-kind` |
 | 14 | From decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core (done in 0.13.1, #57) | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
 | 15 | The dump rate holds on a real node, for 1 GiB | manual |
 | 16 | From decision 2: the controller stops an unfinished upload under `live/` that is older than `live.keepCores`. Done | `TestPruneLive`, `TestS3LivePrune` |

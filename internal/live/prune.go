@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"time"
 
@@ -33,11 +32,8 @@ func (c *Controller) PruneLive(ctx context.Context) error {
 	ids, err := c.Live.Results(ctx)
 	errs := []error{err}
 	for _, id := range ids {
-		if !IDPattern.MatchString(id) {
-			continue
-		}
-		created, _ := strconv.ParseInt(id[:10], 10, 64)
-		if !time.Unix(created, 0).After(cut) {
+		created, ok := IDCreated(id)
+		if ok && !created.After(cut) {
 			errs = append(errs, c.Live.DeleteResult(ctx, id))
 		}
 	}
@@ -53,7 +49,7 @@ func (c *Controller) PruneLive(ctx context.Context) error {
 
 // pruneEvery is the time between two prunes: half of keepCores, from one minute to one
 // hour.
-func pruneEvery(keepCores time.Duration) time.Duration {
+func PruneEvery(keepCores time.Duration) time.Duration {
 	return max(min(keepCores/2, time.Hour), time.Minute)
 }
 
@@ -65,7 +61,7 @@ func (c *Controller) pruneLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(pruneEvery(c.KeepCores)):
+		case <-time.After(PruneEvery(c.KeepCores)):
 		}
 	}
 }

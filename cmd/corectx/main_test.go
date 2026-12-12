@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,6 +47,40 @@ func corectxBinary(t *testing.T) string {
 		t.Fatalf("build: %v", buildErr)
 	}
 	return binPath
+}
+
+// TestServeHTTPStops: cancel ends the HTTP server. ListenAndServe does not watch a
+// context, so a signal context alone leaves the process running.
+func TestServeHTTPStops(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- serveHTTP(ctx, ln, http.NewServeMux()) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err == nil {
+			c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the server did not listen")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the server did not stop")
+	}
 }
 
 func TestMCPUsage(t *testing.T) {

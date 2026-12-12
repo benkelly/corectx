@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -91,9 +92,11 @@ func main() {
 		if err != nil {
 			cache = os.TempDir()
 		}
-		srv := newMCPServer(filepath.Join(cache, "corectx"), true)
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		srv := newMCPServer(filepath.Join(cache, "corectx"), true, ctx)
 		log.Printf("MCP server on stdio, version %s", mcpserver.Version)
-		if err := mcpserver.ServeStdio(context.Background(), srv, os.Stdin, os.Stdout); err != nil {
+		if err := mcpserver.ServeStdio(ctx, srv, os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
 	case cmd == "controller" && len(args) == 0:
@@ -324,7 +327,7 @@ func logging(ctx context.Context, service string, out io.Writer) (*slog.Logger, 
 
 // newMCPServer builds the MCP server from the S3_* variables. CORECTX_CACHE overrides
 // the cache folder.
-func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
+func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mcp.Server {
 	client, bucket, err := capture.S3FromEnv()
 	if err != nil {
 		log.Fatal(err)
@@ -360,7 +363,8 @@ func newMCPServer(defaultCache string, stdio bool) *mcp.Server {
 	if maxResult < 1000 {
 		log.Fatalf("CORECTX_MCP_MAX_RESULT is %d; it must be at least 1000", maxResult)
 	}
-	o := mcpserver.Options{Redact: red, Strict: strict == "true", MaxResult: maxResult}
+	o := mcpserver.Options{Redact: red, Strict: strict == "true", MaxResult: maxResult,
+		KeepCores: envDuration("CORECTX_LIVE_KEEP_CORES", 24*time.Hour), PruneCtx: pruneCtx}
 	if !liveEnabled(stdio) {
 		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
 			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")
@@ -421,7 +425,9 @@ func serveMCP() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"), false)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	srv := newMCPServer(filepath.Join(os.TempDir(), "corectx-cache"), false, ctx)
 	token, set := os.LookupEnv("CORECTX_MCP_TOKEN")
 	if set && token == "" {
 		log.Fatal("CORECTX_MCP_TOKEN is set but empty; set a token, or unset the variable to run without one")
@@ -431,8 +437,30 @@ func serveMCP() {
 		log.Fatal(err)
 	}
 	http.Handle("/mcp", h)
-	log.Printf("MCP server on %s/mcp", addr)
-	log.Fatal(http.ListenAndServe(addr, nil))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("MCP server on %s/mcp", ln.Addr())
+	if err := serveHTTP(ctx, ln, nil); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// serveHTTP runs h until ctx ends, then shuts the server down. A signal context
+// stops the default signal exit, so ListenAndServe alone would ignore SIGTERM.
+func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler) error {
+	s := &http.Server{Handler: h}
+	go func() {
+		<-ctx.Done()
+		s.Shutdown(context.Background())
+		ln.Close() // Shutdown can run before Serve tracks the listener
+	}()
+	err := s.Serve(ln)
+	if ctx.Err() != nil || errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 // collect has no terminal, so it writes errors to collect.log next to the spool.

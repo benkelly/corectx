@@ -80,8 +80,8 @@ func TestPruneEvery(t *testing.T) {
 		90 * time.Second: time.Minute, // a lower bound, so a short keepCores makes no tight loop
 		time.Second:      time.Minute,
 	} {
-		if got := pruneEvery(keep); got != want {
-			t.Errorf("pruneEvery(%s) = %s, want %s", keep, got, want)
+		if got := PruneEvery(keep); got != want {
+			t.Errorf("PruneEvery(%s) = %s, want %s", keep, got, want)
 		}
 	}
 }

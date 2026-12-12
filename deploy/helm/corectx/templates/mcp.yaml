@@ -41,6 +41,8 @@ spec:
               value: /tmp
             - name: CORECTX_CACHE
               value: /tmp/cache
+            - name: CORECTX_LIVE_KEEP_CORES
+              value: {{ .Values.live.keepCores | quote }}
             - name: CORECTX_MCP_ADDR
               value: {{ printf ":%v" .Values.mcp.port | quote }}
             - name: CORECTX_MCP_MAX_RESULT

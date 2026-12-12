@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	authv1 "k8s.io/api/authentication/v1"
@@ -17,6 +19,18 @@ import (
 // IDPattern matches a live result ID: the creation time of the request in Unix seconds,
 // then its UID. Results are in live/<id>/ in S3.
 var IDPattern = regexp.MustCompile(`^[0-9]{10}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// IDCreated returns the creation time in a live ID. A bad ID is not a time.
+func IDCreated(id string) (time.Time, bool) {
+	if !IDPattern.MatchString(id) {
+		return time.Time{}, false
+	}
+	sec, err := strconv.ParseInt(id[:10], 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(sec, 0), true
+}
 
 // ResultID returns the live result ID of a request.
 func ResultID(r *Request) string {
