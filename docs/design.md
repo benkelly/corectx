@@ -1634,7 +1634,7 @@ size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job sta
 `gcore` writes pages that the target never touched as holes, so the core is a sparse
 file (a file whose length is larger than its data on disk). A Go process reserves a
 large address range. Its core can have a length of 1.3 GiB and 65 MiB of data. S3 has
-no holes, so `UploadFile` sends the full length. The MCP server then downloads the full
+no holes, so an upload of the file sends the full length. The MCP server then downloads the full
 length and writes it to its cache.
 
 Options:
@@ -1877,7 +1877,7 @@ The PR of this design has the commands that repeat the measurement.
 | 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms. The core limit is twice the estimate, and never later than 300 seconds | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live`, `TestCoreDumpLimit` |
 | 8 | If the Job pod is killed during the dump, the target runs on. Done in stage A | `TestLiveSnapshotCoreJobKilled` in `make e2e-live` |
 | 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Until the `core` PR, a `core` request with a live bucket gets "kind core is not available in this version" | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
-| 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadFile` sends parts of 16 MiB. For 512 MiB, the heap grows by about 4 MiB | `TestUploadFileStreams` |
+| 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadCore` sends the extent stream in parts of 16 MiB. For 192 MiB of data, the heap grows by less than 128 MiB | `TestUploadFileStreams` |
 | 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros. Done in stage A: a Job with only the capabilities of `core` writes a core whose stack reaches `main` | `TestLiveSnapshotCoreOtherUser` in `make e2e-live` |
 | 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers. Done in stage C. The error names the estimate and the budget | `TestSnapshotCoreProbeBudget` |
 | 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it. Done for the Jobs and the MCP server: `live.bucket` and `live.s3.existingSecret`. On the demo store, a user key with no statement in the policy of a bucket has no rights there: the crash bucket checks of `TestLiveBucketKeys`. In the demo, the node agent still uses the root key, so its part of the criterion is open | `TestControllerLiveBucketKeys`, `TestS3StoreLiveBucket`, `make e2e-kind` |
@@ -1891,7 +1891,7 @@ The PR of this design has the commands that repeat the measurement.
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
 
 | 22 | From issue #91: for a Go target with a file length over 1 GiB and 64 MiB of heap, the object and the MCP cache file each hold at most the disk size plus 1 MiB. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main` | `TestLiveUploadSparseCore`, and `make e2e-kind` |
-| 23 | From issue #91: the MCP server refuses an extent stream, and leaves no file, for each case of "The upload of a sparse core": a bad header, another format in `meta.json`, offsets out of order or overlapping, an extent past the length, a length that differs from `meta.json` or is over 1 TiB, extent data over `live.maxCoreSize`, more than 2^20 extents, and bytes after the end record or a short read | `TestFetchExtentsRefused` |
+| 23 | From issue #91: the MCP server refuses an extent stream, and leaves no file, for each case of "The upload of a sparse core": a bad header, another format in `meta.json`, offsets out of order or overlapping, an extent past the length, a length that differs from `meta.json` or is over 1 TiB, extent data over `live.maxCoreSize`, more than 2^20 extents, and bytes after the end record or a short read. Also an extent of length 0 before the end record. Done in step 2 of the last stage | `TestFetchExtentsRefused` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
 
