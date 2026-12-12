@@ -166,8 +166,8 @@ func freeSpace(dir string) (int64, error) {
 	return int64(st.Bavail) * int64(st.Bsize), nil
 }
 
-// corePause refuses a dump whose estimate is more than half the liveness budget.
-// The estimate uses the resident size plus swap. That size tracks the dump time.
+// corePause refuses a dump when gdb could hold the target past the liveness budget: when
+// CoreDumpLimit of the estimate is over it. The estimate uses the resident size plus swap.
 // The controller has no hostPID, so the Job applies this before gdb starts.
 func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
 	if o.DumpRate <= 0 || o.Budget <= 0 {
@@ -181,12 +181,13 @@ func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
 	if err != nil || disk <= 0 {
 		return fmt.Errorf("cannot read the resident size of pid %d", pid)
 	}
+	// One formula for the refusal and the kill: gdb can hold the target until CoreDumpLimit.
 	est := dumpEstimate(disk, o.DumpRate)
-	if est <= o.Budget/2 {
-		return nil
+	if limit := CoreDumpLimit(est); limit > o.Budget {
+		return fmt.Errorf("a dump of %d bytes at live.dumpRate of %d bytes/s takes %s, and gdb can hold the target for up to %s, twice that plus %s, over the liveness budget of %s",
+			disk, o.DumpRate, est, limit, gdbOverhead, o.Budget)
 	}
-	return fmt.Errorf("a dump of %d bytes at live.dumpRate of %d bytes/s takes %s, more than half the liveness budget of %s",
-		disk, o.DumpRate, est, o.Budget)
+	return nil
 }
 
 // coreDeadlineSeconds is the core Job deadline. gdb stops coreDumpMargin before it, so the
