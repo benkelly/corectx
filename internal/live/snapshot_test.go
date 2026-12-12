@@ -376,15 +376,20 @@ func TestSettleLateStop(t *testing.T) {
 			before, _ := ReadProc(p.fs(), 7)
 			setState(p, tt.first)
 			time.AfterFunc(50*time.Millisecond, func() { setState(p, tt.later) })
-			if tt.resumes == 2 {
-				time.AfterFunc(120*time.Millisecond, func() { setState(p, "T") }) // the SIGSTOP of a second thread
-			}
 			if slow {
 				time.Sleep(200 * time.Millisecond) // a slow runner, before the first look of settle
 			}
 			resumes := 0
 			began := time.Now()
-			note := settle(p.fs(), 7, before, func(int) error { resumes++; setState(p, "S"); return nil })
+			note := settle(p.fs(), 7, before, func(int) error {
+				resumes++
+				if resumes < tt.resumes {
+					setState(p, "T") // the SIGSTOP of a second thread, after the first resume
+				} else {
+					setState(p, "S")
+				}
+				return nil
+			})
 			if !strings.Contains(note, tt.want) || (tt.want == "" && note != "") || resumes != tt.resumes {
 				t.Errorf("%s (slow %v): note %q, %d resumes; want %q and %d", tt.name, slow, note, resumes, tt.want, tt.resumes)
 			}
