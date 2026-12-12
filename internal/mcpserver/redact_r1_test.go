@@ -209,3 +209,19 @@ func TestRedactErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactPaths: in normal mode, a run that starts with / stays when every part between
+// slashes is under 32 characters. Any other long run is redacted.
+func TestRedactPaths(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{`path = 0x1 "/var/lib/myapp/data/cache/segments/000123"`, `path = 0x1 "/var/lib/myapp/data/cache/segments/000123"`},
+		{`p = "/x/` + strings.Repeat("a", 31) + `"`, `p = "/x/` + strings.Repeat("a", 31) + `"`},
+		{`p = "/var/lib/` + strings.Repeat("a1", 16) + `"`, `p = "<redacted>"`},
+		{`k = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"`, `k = "<redacted>"`},
+		{`k = "` + strings.Repeat("EXAMPLE+/", 4) + `EXAMPLE="`, `k = "<redacted>"`},
+	} {
+		if out := redact(tt.in); out != tt.want {
+			t.Errorf("redact(%s) = %s; want %s", tt.in, out, tt.want)
+		}
+	}
+}
