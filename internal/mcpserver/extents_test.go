@@ -180,6 +180,10 @@ func TestFetchLiveFilesLimit(t *testing.T) {
 			"live/" + liveID + "/meta.json": meta, "live/" + liveID + "/core": core,
 			"live/" + liveID + "/binary": []byte("ELF"), "live/" + liveID + "/root/big": big,
 		}, nil},
+		{"two files under the limit with a sum over it", liveID, "live.maxCoreSize", objectS3{
+			"live/" + liveID + "/meta.json": meta, "live/" + liveID + "/core": core,
+			"live/" + liveID + "/root/a": big[:3000], "live/" + liveID + "/root/b": big[:3000],
+		}, nil},
 		{"a listing over the limit", liveID, "live.maxCoreSize", objectS3{
 			"live/" + liveID + "/meta.json": meta, "live/" + liveID + "/core": core,
 			"live/" + liveID + "/binary": []byte("ELF"), "live/" + liveID + "/root/big": []byte("y"),
