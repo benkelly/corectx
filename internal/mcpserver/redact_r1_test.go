@@ -172,6 +172,23 @@ var jsonStrings = []struct{ name, in, want, gone, strict string }{
 		`body = "{\"token\":\"<redacted>\",\"n\":1}"`, "XUtnFEMI", `body = <string, 33 bytes>`},
 	{"name and value", `cmd = "run password=\"K7MDENG\\\\\" user=\"bob\""`,
 		`cmd = "run password=<redacted> user=\"bob\""`, "K7MDENG", `cmd = <string, 35 bytes>`},
+	// gdb cut the string inside the value (issue #111): it ends at the outer quote.
+	{"cut value", `body = "{\"password\":\"wJalrXUtnFEMI"...`,
+		`body = "{\"password\":\"<redacted>"...`, "wJalr", `body = <string, more than 26 bytes>`},
+	{"cut after a backslash", `body = "{\"password\":\"wJalrXUtnFEMI\\"...`,
+		`body = "{\"password\":\"<redacted>"...`, "wJalr", `body = <string, more than 27 bytes>`},
+	{"cut after a quote", `body = "{\"password\":\"wJalrXUtnFEMI\\\""...`,
+		`body = "{\"password\":\"<redacted>"...`, "wJalr", `body = <string, more than 28 bytes>`},
+	{"whole value before a cut", `body = "{\"password\":\"wJalrXUtnFEMI\",\"user\":\"bob"...`,
+		`body = "{\"password\":\"<redacted>\",\"user\":\"bob"...`, "wJalr", `body = <string, more than 39 bytes>`},
+	{"cut text", `body = "{\"password\":\"wJalrXUtnFEMI\\`,
+		`body = "{\"password\":\"<redacted>`, "wJalr", `body = <value not shown>`},
+	{"cut name and value", `cmd = "run password=\"K7MDENG"...`,
+		`cmd = "run password=<redacted>"...`, "K7MDENG", `cmd = <string, more than 21 bytes>`},
+	{"cut name and value after a backslash", `cmd = "run password=\"K7MDENG\\"...`,
+		`cmd = "run password=<redacted>"...`, "K7MDENG", `cmd = <string, more than 22 bytes>`},
+	{"cut name and value after a quote", `cmd = "run password=\"K7MDENG\\\""...`,
+		`cmd = "run password=<redacted>"...`, "K7MDENG", `cmd = <string, more than 23 bytes>`},
 }
 
 func TestRedactJSONStrings(t *testing.T) {
