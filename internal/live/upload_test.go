@@ -151,6 +151,35 @@ func TestUploadFileStreams(t *testing.T) {
 	}
 }
 
+// TestUploadCoreDir: the core goes up as an extent stream, and every other regular file
+// of the folder as itself, under live/<id>/. A symlink does not go up.
+func TestUploadCoreDir(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "root", "lib"), 0o755)
+	os.WriteFile(filepath.Join(dir, "core"), []byte("core-data"), 0o600)
+	os.WriteFile(filepath.Join(dir, "binary"), []byte("ELF"), 0o600)
+	os.WriteFile(filepath.Join(dir, "root", "lib", "libc.so.6"), []byte("libc"), 0o600)
+	os.Symlink("/etc/passwd", filepath.Join(dir, "root", "lib", "link"))
+	fake := &fakeS3{objects: map[string]int64{}, parts: map[string]int64{}, nparts: map[string]int{}}
+	id := "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+	if err := UploadCoreDir(t.Context(), fakeClient(t, fake), "corectx", id, dir); err != nil {
+		t.Fatal(err)
+	}
+	key := func(name string) int64 {
+		k := "corectx/live/" + id + "/" + name
+		return fake.objects[k] + fake.parts[k]
+	}
+	if key("core") != 16+16+9+16 || key("binary") != 3 || key("root/lib/libc.so.6") != 4 {
+		t.Errorf("objects %v, parts %v; want the extent stream of core, binary, and root/lib/libc.so.6", fake.objects, fake.parts)
+	}
+	if _, ok := fake.objects["corectx/live/"+id+"/root/lib/link"]; ok {
+		t.Error("the symlink went up")
+	}
+	if err := UploadCoreDir(t.Context(), fakeClient(t, fake), "corectx", "../x", dir); err == nil || !strings.Contains(err.Error(), "bad live ID") {
+		t.Errorf("a bad ID: %v; want bad live ID", err)
+	}
+}
+
 // zeroless is an endless reader of the byte 0x5a, so the file has real data blocks.
 type zeroless struct{}
 

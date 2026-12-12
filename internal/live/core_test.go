@@ -357,26 +357,40 @@ func TestCoreRunLimit(t *testing.T) {
 	}
 }
 
-// TestCoreResult: the Job uploads the core after the dump, then deletes it, also after a
-// failed upload. A failed dump uploads nothing.
+// TestCoreResult: the Job uploads the folder of a crash after the dump: core, binary, and
+// root/. Then it deletes all three, also after a failed upload. A failed dump uploads
+// nothing.
 func TestCoreResult(t *testing.T) {
 	for _, upErr := range []error{nil, fmt.Errorf("upload failed")} {
 		p := newFakeProc(t)
 		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
+		os.Symlink("/app/target", filepath.Join(p.dir, "7", "exe"))
 		o := coreOpts(t, &fakeDebugger{}, "/bin/sh", 1<<20)
+		o.Copy = func(_ int, dir string) (string, []Skip, error) {
+			os.MkdirAll(filepath.Join(dir, "app"), 0o755)
+			return "/bin/sh", nil, os.WriteFile(filepath.Join(dir, "app", "target"), []byte("ELF-target"), 0o600)
+		}
 		var sent string
-		var existed bool
-		files, err := CoreResult(t.Context(), p.fs(), cid, "", o, coreMeta, func(path string) error {
-			sent = path
-			_, serr := os.Stat(path)
-			existed = serr == nil
+		var layout []string
+		files, err := CoreResult(t.Context(), p.fs(), cid, "", o, coreMeta, func(dir string) error {
+			sent = dir
+			for _, name := range []string{"core", "binary", "root/app/target"} {
+				if _, serr := os.Stat(filepath.Join(dir, name)); serr == nil {
+					layout = append(layout, name)
+				}
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "binary")); string(b) != "ELF-target" {
+				t.Errorf("binary holds %q; want the copy of the executable in root/", b)
+			}
 			return upErr
 		})
-		if sent != filepath.Join(o.Dir, "core") || !existed {
-			t.Errorf("upload got %q, file there %v; want the core of the dump", sent, existed)
+		if sent != o.Dir || !slices.Equal(layout, []string{"core", "binary", "root/app/target"}) {
+			t.Errorf("upload got %q with %v; want the folder with core, binary, and root/", sent, layout)
 		}
-		if _, serr := os.Stat(sent); !os.IsNotExist(serr) {
-			t.Errorf("after the upload (err %v): %v; want the core deleted", upErr, serr)
+		for _, name := range []string{"core", "binary", "root"} {
+			if _, serr := os.Stat(filepath.Join(o.Dir, name)); !os.IsNotExist(serr) {
+				t.Errorf("after the upload (err %v): %s %v; want it deleted", upErr, name, serr)
+			}
 		}
 		if upErr == nil && (err != nil || files["card.md"] == nil) {
 			t.Errorf("files %v, err %v; want the card", files, err)
