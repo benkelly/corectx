@@ -6,6 +6,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -552,6 +553,62 @@ func TestLiveSnapshotCoreGo(t *testing.T) {
 	dlv.Stdin = strings.NewReader("goroutines -t 50\nexit\n")
 	out, err := dlv.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "main.main") {
+		t.Fatalf("dlv core: %v\n%s", err, out)
+	}
+	runsOn(t, pid)
+	noDebugger(t)
+}
+
+// TestLiveCoreExtents: the work of a core Job on a Go target, with the gdb limit from the
+// estimate. The extent stream rebuilds a sparse core that dlv reads down to main.main,
+// and the core of the dump is gone after the upload.
+func TestLiveCoreExtents(t *testing.T) {
+	pid, bin := goHold(t)
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, stream := t.TempDir(), filepath.Join(t.TempDir(), "stream")
+	// No Run: CorePID runs gdb with RunDebugger at the limit from the estimate. The test
+	// container has no container ID to pick by, so it dumps the PID, as Core does.
+	o := SnapshotOptions{Copy: CopyFiles, Dir: dir, MaxCore: 2 << 30, DumpRate: 128 << 20}
+	files, _, err := CorePID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "core"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = FinishCore(filepath.Join(dir, "core"), func() error {
+		f, err := os.Create(stream)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return WriteExtents(filepath.Join(dir, "core"), f)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "core")); !os.IsNotExist(err) {
+		t.Errorf("the core of the dump: %v; want it deleted after the upload", err)
+	}
+	var m ResultMeta
+	if err := json.Unmarshal(files["meta.json"], &m); err != nil || m.CoreFormat != CoreFormat || m.CoreLength <= 0 {
+		t.Fatalf("meta.json %s: %v; want coreFormat and coreLength", files["meta.json"], err)
+	}
+	f, err := os.Open(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	got := filepath.Join(t.TempDir(), "core")
+	if err := ReadExtents(f, got, ExtentLimits{Length: m.CoreLength, MaxData: o.MaxCore, MaxExtents: MaxExtents}); err != nil {
+		t.Fatal(err)
+	}
+	var st syscall.Stat_t
+	syscall.Stat(got, &st)
+	t.Logf("rebuilt core: length %d, %d bytes on disk", st.Size, st.Blocks*512)
+	dlv := exec.Command("dlv", "core", bin, got, "--allow-non-terminal-interactive=true")
+	dlv.Stdin = strings.NewReader("goroutines -t 50\nexit\n")
+	if out, err := dlv.CombinedOutput(); err != nil || !strings.Contains(string(out), "main.main") {
 		t.Fatalf("dlv core: %v\n%s", err, out)
 	}
 	runsOn(t, pid)

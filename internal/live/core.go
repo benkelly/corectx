@@ -28,13 +28,17 @@ func Core(ctx context.Context, proc fs.FS, containerID, process string, o Snapsh
 
 // CorePID writes a core of one process with gdb gcore, for C and for Go, with the guards
 // of a stack snapshot. The core goes to <o.Dir>/core, and the mapped files to
-// <o.Dir>/root, as in a crash. The core stays on disk, for an upload in parts.
+// <o.Dir>/root, as in a crash. The core stays on disk, for an upload in parts. With no
+// o.Run, gdb runs with RunDebugger at CoreDumpLimit of the pause estimate.
 func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
 	if err := coreLimits(proc, pid, o); err != nil {
 		return nil, "", err
 	}
 	if err := corePause(proc, pid, o); err != nil {
 		return nil, "", err
+	}
+	if o.Run == nil {
+		o.Run = RunDebugger(coreRunLimit(proc, pid, o))
 	}
 	core, root := filepath.Join(o.Dir, "core"), filepath.Join(o.Dir, "root")
 	d, err := debugTarget(ctx, proc, pid, start, o, root, func(exe string) (string, []string, string) {
@@ -184,18 +188,45 @@ func corePause(proc fs.FS, pid int, o SnapshotOptions) error {
 		disk, o.DumpRate, est, o.Budget)
 }
 
-// coreDeadlineSeconds is the core Job deadline, and the latest gdb may run.
-const coreDeadlineSeconds = 300
+// coreDeadlineSeconds is the core Job deadline. gdb stops coreDumpMargin before it, so the
+// Job can still delete the core and report.
+const (
+	coreDeadlineSeconds = 300
+	coreDumpMargin      = 30 * time.Second
+)
 
-// CoreDumpLimit is the time limit of gdb for one core. It is twice the estimate, and
-// never later than the core Job deadline. The last stage passes this to RunDebugger.
-// NOTE: the cap equals the Job deadline. Shorten the gdb limit if detach races that deadline.
+// CoreDumpLimit is the time limit of gdb for one core: twice the estimate, and never
+// later than coreDumpMargin before the core Job deadline.
 func CoreDumpLimit(est time.Duration) time.Duration {
-	cap := time.Duration(coreDeadlineSeconds) * time.Second
+	cap := time.Duration(coreDeadlineSeconds)*time.Second - coreDumpMargin
 	if est <= 0 {
 		return cap
 	}
 	return min(2*est, cap)
+}
+
+// coreRunLimit is CoreDumpLimit of the estimate for pid: its resident size plus swap at
+// o.DumpRate. With no rate or no size, it is the cap.
+func coreRunLimit(proc fs.FS, pid int, o SnapshotOptions) time.Duration {
+	p, err := ReadProc(proc, pid)
+	if err != nil {
+		return CoreDumpLimit(0)
+	}
+	return CoreDumpLimit(dumpEstimate((p.RSSKB+p.SwapKB)<<10, o.DumpRate))
+}
+
+// CoreResult is the work of a core Job: the dump, then upload of the core file, then its
+// delete, also after a failed upload. It returns the card and meta.json.
+func CoreResult(ctx context.Context, proc fs.FS, containerID, process string, o SnapshotOptions, m ResultMeta, upload func(path string) error) (map[string][]byte, error) {
+	files, _, err := Core(ctx, proc, containerID, process, o, m)
+	if err != nil {
+		return nil, err
+	}
+	core := filepath.Join(o.Dir, "core")
+	if err := FinishCore(core, func() error { return upload(core) }); err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 // FinishCore deletes the core file after upload, also when upload fails.
