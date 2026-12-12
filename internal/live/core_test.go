@@ -197,9 +197,7 @@ func coreLimit(t *testing.T, fileKB, rssKB, swapKB, maxCore, free int64, freeErr
 	if fileKB > 0 {
 		p.vmSize(7, fileKB)
 	}
-	if rssKB > 0 {
-		p.statusKB(7, "VmRSS", rssKB)
-	}
+	p.statusKB(7, "VmRSS", rssKB) // 0 replaces the default of p.add: no resident size
 	if swapKB > 0 {
 		p.statusKB(7, "VmSwap", swapKB)
 	}
@@ -214,11 +212,19 @@ func coreLimit(t *testing.T, fileKB, rssKB, swapKB, maxCore, free int64, freeErr
 // TestSnapshotCoreLimits: too much memory, or too little free disk, fails before the
 // dump and names both numbers (L3 criterion 3).
 func TestSnapshotCoreLimits(t *testing.T) {
-	mem, maxCore := int64(3<<20), int64(2<<20)
-	name, files, err := coreLimit(t, mem>>10, mem>>10, 0, maxCore, 1<<40, nil)
+	// live.maxCoreSize limits the resident size plus swap (issue #91): 2 MiB + 1 MiB of
+	// swap is over 2 MiB, and the error names both numbers.
+	mem, swap, maxCore := int64(2<<20), int64(1<<20), int64(2<<20)
+	name, files, err := coreLimit(t, (8<<20)>>10, mem>>10, swap>>10, maxCore, 1<<40, nil)
 	if err == nil || files != nil || name != "" || !strings.Contains(err.Error(), "live.maxCoreSize") ||
-		!strings.Contains(err.Error(), strconv.FormatInt(mem, 10)) || !strings.Contains(err.Error(), strconv.FormatInt(maxCore, 10)) {
+		!strings.Contains(err.Error(), "resident size plus swap") ||
+		!strings.Contains(err.Error(), strconv.FormatInt(mem+swap, 10)) || !strings.Contains(err.Error(), strconv.FormatInt(maxCore, 10)) {
 		t.Errorf("debugger %q, files %v, err %v; want both numbers, and no dump", name, files, err)
+	}
+	// A Go target with a large address range and little data gets its dump.
+	name, _, err = coreLimit(t, (1<<30)>>10, (1<<20)>>10, 0, maxCore, 1<<40, nil)
+	if err != nil || name != "gdb" {
+		t.Errorf("VmSize 1 GiB, resident 1 MiB, limit 2 MiB: debugger %q, err %v; want the dump", name, err)
 	}
 
 	// Free space between the memory size and twice that size must still fail.

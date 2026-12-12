@@ -104,7 +104,7 @@ variable "live_keep_cores" {
 }
 
 variable "live_max_core_size" {
-  description = "The length of the core file. This is VmSize, not the resident size. The Job refuses a longer file before the dump."
+  description = "The data of a core: the resident size plus swap of the target, not VmSize. The Job refuses more before the dump, and the MCP server refuses more data."
   type        = string
   default     = "2Gi"
 }

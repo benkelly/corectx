@@ -119,24 +119,23 @@ func coreWhole(path, gdbOut string) error {
 	return nil
 }
 
-// coreLimits refuses a dump that cannot fit. live.maxCoreSize limits the file length,
-// which is VmSize. The free-space check uses the resident size plus swap. That is what
-// lands on disk. A Go process can have a file length far above that.
+// coreLimits refuses a dump that cannot fit. Both checks use the resident size plus swap,
+// the data of the core. The upload, the bucket, and the MCP cache hold only that data
+// (issue #91), so the file length, VmSize, has no limit here.
 func coreLimits(proc fs.FS, pid int, o SnapshotOptions) error {
 	if o.MaxCore <= 0 {
 		return nil
 	}
 	p, err := ReadProc(proc, pid)
-	if err != nil || p.VmSizeKB <= 0 {
+	disk := int64(0)
+	if err == nil {
+		disk = (p.RSSKB + p.SwapKB) << 10
+	}
+	if disk <= 0 {
 		return fmt.Errorf("cannot read the memory size of pid %d", pid)
 	}
-	fileLen := p.VmSizeKB << 10
-	if fileLen > o.MaxCore {
-		return fmt.Errorf("file length %d bytes is over live.maxCoreSize of %d bytes", fileLen, o.MaxCore)
-	}
-	disk := (p.RSSKB + p.SwapKB) << 10
-	if disk <= 0 {
-		return fmt.Errorf("cannot read the resident size of pid %d", pid)
+	if disk > o.MaxCore {
+		return fmt.Errorf("resident size plus swap %d bytes is over live.maxCoreSize of %d bytes", disk, o.MaxCore)
 	}
 	freeFn := o.Free
 	if freeFn == nil {

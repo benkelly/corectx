@@ -1422,10 +1422,10 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   snapshot, in one shared function. The Job command `corectx inspect core` comes with the
   upload in the last stage, where `make e2e-kind` runs a real Job.
 - Stage B checks the size before the dump. `live.maxCoreSize` (default 2 GiB) limits
-  the file length, which tracks VmSize, not the resident size. The Job refuses when
-  VmSize is over that limit, and the error names both numbers. A Go process reserves a
-  large address range, so its file length is far above the bytes on disk. Raise
-  `live.maxCoreSize` to dump such a process.
+  the data of the core: the resident size plus swap, not VmSize. The Job refuses when
+  that size is over the limit, and the error names both numbers. A Go process reserves a
+  large address range, so its file length is far above its data. Since issue #91, the
+  upload and the MCP cache hold only the data, so the file length has no limit.
 - A live run of a Go target gave a file length of 1262 MiB and 65 MiB on disk. The
   pause was 268 ms. VmSize tracks the file length. The pause tracks the resident size,
   not VmSize.
@@ -1457,10 +1457,9 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
 - Issue #69: the chart and the controller refuse a `live.keepCores` shorter than the
   longest Job deadline plus the shortest prune gap. The floor is computed from
   `deadline` and that gap. The chart number is compared with that result.
-- Before the dump, the Job reads the file length and the disk estimate. It refuses
-  when VmSize is over `live.maxCoreSize` (default 2 GiB). It also refuses when the
-  free space is less than twice the resident size plus swap, or when the pause
-  estimate is over the liveness rule above.
+- Before the dump, the Job reads the resident size plus swap of the target. It refuses
+  when that size is over `live.maxCoreSize` (default 2 GiB), when the free space is
+  less than twice that size, or when the pause estimate is over the liveness rule above.
 - L3 needs M4 redaction (R1 and R2), because `get_locals` on a live core shows current
   values of a healthy service. Redaction protects only what the MCP server returns. L3
   must also settle the storage of live cores: who can read `live/` cores, how long they
@@ -1620,8 +1619,9 @@ size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job sta
 - The size limit and the free space of the node disk are two separate checks. The
   kubelet evicts the pod when `/tmp` passes its size limit, and `statfs` of `/tmp` shows
   the free space of the node disk under it. Before the dump, the Job refuses when the
-  file length is over `live.maxCoreSize`, or when the free space is less than twice the
-  resident size plus swap (see the start of this section). Both must pass, so the stricter one wins.
+  resident size plus swap is over `live.maxCoreSize`, or when the free space is less than
+  twice that size (see the start of this section). Both must pass, so the stricter one wins.
+  The kubelet counts the sparse core by its data, so the scratch size covers it.
   The card names the numbers.
 - The Job deletes the core file after the upload, and also after a failed upload.
 - A Job that the deadline or a person kills cannot delete the file. So a `core` Job gets
@@ -1723,7 +1723,7 @@ fails, and the temporary folder is deleted.
 With d, the length of the core costs no upload, no bucket space, and no cache space. So
 the last stage changes `live.maxCoreSize` to limit the resident size plus swap, not
 VmSize. A Go service with a large address range then needs no higher limit. These
-change in the same PR:
+change in the same PR (done in step 3 of the last stage):
 
 - `deploy/helm/corectx/values.yaml`: the comment of `live.maxCoreSize`.
 - `deploy/terraform/variables.tf`: the description of `live_max_core_size`.
@@ -1870,7 +1870,7 @@ The PR of this design has the commands that repeat the measurement.
 | --- | --- | --- |
 | 1 | `snapshot_core` returns a card, and `get_frame` and `get_locals` work with its ID | `TestSnapshotCore` |
 | 2 | The target runs after the dump. Done in stage A: a core of 64 MiB, and its stack reaches `main` | `TestLiveSnapshotCoreTargetSurvives` in `make e2e-live` |
-| 3 | Too much memory, or too little free disk, fails before the dump and names both numbers. Done in stage B: the file length is VmSize, and the free-space check uses the resident size plus swap | `TestSnapshotCoreLimits` |
+| 3 | Too much memory, or too little free disk, fails before the dump and names both numbers. Done in stage B. Since step 3 of the last stage, both checks use the resident size plus swap, and a target with 1 GiB of VmSize and 1 MiB resident gets its dump | `TestSnapshotCoreLimits` |
 | 4 | A pause estimate over the liveness rule fails before the dump. Done in stage C: the estimate uses the resident size plus swap. 80 MiB at 128 MiB each second is over a 1 s budget, and gdb does not start | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
 | 6 | The card shows the dump time. Done in stage A, with the size | `TestSnapshotCorePause` |

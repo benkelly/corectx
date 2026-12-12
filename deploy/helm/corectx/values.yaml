@@ -63,8 +63,8 @@ live:
   # The time limit of a kind that stops the process. The controller refuses such a request
   # when this is more than half the liveness budget of the container.
   maxPause: 5s
-  # The length of the core file. This is VmSize, not the resident size.
-  # The Job refuses a longer file before the dump.
+  # The data of a core: the resident size plus swap of the target, not VmSize.
+  # The Job refuses more before the dump, and the MCP server refuses more data.
   maxCoreSize: 2Gi
   # Bytes each second for the pause estimate. The estimate uses the resident
   # size plus swap. With no probe, gdb stops at twice the estimate, and never
