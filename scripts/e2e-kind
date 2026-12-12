@@ -183,12 +183,14 @@ k -n corectx port-forward svc/s3 17070:7070 >/dev/null 2>&1 &
 pf=$!
 sleep 3
 echo "== live bucket keys"
-# Three users of the demo store, and deploy/live-bucket-policy.json on the live bucket.
-# TestLiveBucketKeys checks each right of each key (L3 criteria 18 and 20).
-for u in job mcp controller; do
-	k -n corectx exec deploy/s3 -- versitygw admin -a corectx-demo -s corectx-demo-secret \
-		--er http://127.0.0.1:7071 create-user -a "corectx-$u" -s "corectx-$u-secret" -r user >/dev/null
+# Four users of the demo store, and deploy/live-bucket-policy.json on the live bucket.
+# The agent user owns the crash bucket, as in scripts/demo.
+# TestLiveBucketKeys checks each right of each key (L3 criteria 12, 18, and 20).
+admin() { k -n corectx exec deploy/s3 -- versitygw admin -a corectx-demo -s corectx-demo-secret --er http://127.0.0.1:7071 "$@"; }
+for u in job mcp controller agent; do
+	admin create-user -a "corectx-$u" -s "corectx-$u-secret" -r user >/dev/null
 done
+admin create-bucket --bucket corectx --owner corectx-agent >/dev/null
 keys() {
 	CORECTX_TEST_S3=127.0.0.1:17070 CORECTX_TEST_ROOT_KEY=corectx-demo CORECTX_TEST_ROOT_SECRET=corectx-demo-secret \
 		CORECTX_TEST_JOB_KEY=corectx-job CORECTX_TEST_JOB_SECRET=corectx-job-secret \
@@ -321,7 +323,7 @@ mcp_call() {
 			sleep 1
 		done
 	} | KUBECONFIG=$tmp/kubeconfig CORECTX_LIVE_ENABLED=true S3_ENDPOINT=127.0.0.1:17070 \
-		S3_ACCESS_KEY=corectx-demo S3_SECRET_KEY=corectx-demo-secret CORECTX_LIVE_WAIT=60s \
+		S3_ACCESS_KEY=corectx-agent S3_SECRET_KEY=corectx-agent-secret CORECTX_LIVE_WAIT=60s \
 		CORECTX_LIVE_BUCKET=corectx-live CORECTX_LIVE_S3_ACCESS_KEY=corectx-mcp CORECTX_LIVE_S3_SECRET_KEY=corectx-mcp-secret \
 		CORECTX_LIVE_ALLOW_CORE=true CORECTX_CACHE="$tmp/cache" \
 		"$tmp/corectx" mcp --stdio >"$out" 2>"$tmp/err"
