@@ -2110,7 +2110,9 @@ flowchart LR
   - AWS access key IDs (`AKIA` or `ASIA` and 16 characters),
   - PEM blocks (`-----BEGIN … PRIVATE KEY-----`),
   - card numbers of 13 to 19 digits, with spaces or dashes, that pass the Luhn check,
-  - runs of 32 or more token characters, as today.
+  - runs of 32 or more token characters, as today. In normal mode, a run that starts
+    with `/` stays when every part between slashes has fewer than 32 characters, so a
+    long file path stays (issue #47). Strict mode, and its errors, redact every long run.
 - The operator adds rules with chart values: `redaction.names` (more secret names) and
   `redaction.patterns` (regular expressions in Go syntax, RE2, so no pattern can take
   exponential time). The chart passes each list as one JSON array in
@@ -2182,8 +2184,10 @@ R1 decided these points:
     line holds values, because of `frame-arguments none`.
   - A name and a value in two fields, such as `name = "Authorization", value = "Basic …"`,
     pass. That is a secret with no known name and no known shape.
-  - A path of 32 or more token characters is redacted, because `/` is a token character
-    (the M3 rule). B1 looks at that, because it hides useful text.
+  - A path of 32 or more token characters was redacted, because `/` is a token character
+    (the M3 rule). Issue #47 keeps a run that starts with `/` when every part between
+    slashes has fewer than 32 characters. A base64 value that starts with `/`, or a URL path
+    such as `//host/a/b`, passes the same way when its parts are short.
 
 ### R2: strict mode and a record of reads
 
@@ -2219,7 +2223,8 @@ R2 decided these points:
 - Strict output does not go through the name rule again: it holds no text of the
   program, and the name rule would hide the sizes, which help.
 - Errors of `get_frame` and `get_locals` keep the normal redaction in strict mode too.
-  They are not structured, so strict mode would show nothing of them.
+  They are not structured, so strict mode would show nothing of them. One difference:
+  in strict mode, they redact a long path too (issue #47).
 - The event names its rules: `name`, `json`, `name-value`, `url`, `header`, `bearer`,
   `jwt`, `aws`, `pem`, `long-token`, `card`, `operator-<n>`, and `strict`. It has the
   number of values at the top level.

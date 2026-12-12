@@ -33,8 +33,8 @@ var (
 		{"jwt", regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`), redacted},
 		{"aws", regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`), redacted},
 		{"pem", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[^"]*`), redacted},
-		{"long-token", regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`), redacted},
 	}
+	longToken  = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
 	cardNumber = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
 	// dlv prints a slice as "[]T len: 7, cap: 8, [...]", with commas before the data.
 	sliceHead  = regexp.MustCompile(`^\[\][^\s,]* len: \d+, cap: \d+, `)
@@ -121,7 +121,10 @@ func (r *Redactor) Redact(s string) string {
 
 // RedactCount redacts s, and counts the redactions of each rule. The counts hold no
 // value, so they can go into a log event.
-func (r *Redactor) RedactCount(s string) (string, map[string]int) {
+func (r *Redactor) RedactCount(s string) (string, map[string]int) { return r.redactCount(s, false) }
+
+// redactCount redacts s. In strict mode, a long run is redacted also when it is a path.
+func (r *Redactor) redactCount(s string, strict bool) (string, map[string]int) {
 	counts := map[string]int{}
 	add := func(rule string, n int) {
 		if n > 0 {
@@ -141,6 +144,13 @@ func (r *Redactor) RedactCount(s string) (string, map[string]int) {
 	for _, sh := range shapes {
 		replace(sh.rule, sh.re, sh.repl)
 	}
+	s = longToken.ReplaceAllStringFunc(s, func(m string) string {
+		if !strict && isPath(m) {
+			return m
+		}
+		counts["long-token"]++
+		return redacted
+	})
 	s = cardNumber.ReplaceAllStringFunc(s, func(m string) string {
 		if luhn(m) {
 			counts["card"]++
@@ -152,6 +162,20 @@ func (r *Redactor) RedactCount(s string) (string, map[string]int) {
 		replace("operator-"+strconv.Itoa(i+1), re, redacted)
 	}
 	return limit(s), counts
+}
+
+// isPath reports whether a long run starts with / and has no part of 32 characters or
+// more between its slashes.
+func isPath(m string) bool {
+	if m[0] != '/' {
+		return false
+	}
+	for _, p := range strings.Split(m[1:], "/") {
+		if len(p) >= 32 {
+			return false
+		}
+	}
+	return true
 }
 
 // limit shortens long lines and long output.
