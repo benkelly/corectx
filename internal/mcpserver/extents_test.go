@@ -22,7 +22,17 @@ import (
 // objectS3 serves a fixed set of objects in one bucket: a list, a HEAD, and a GET.
 type objectS3 map[string][]byte
 
-func (o objectS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (o objectS3) ServeHTTP(w http.ResponseWriter, r *http.Request) { o.serve(w, r, nil) }
+
+// sizedS3 lists the size in sizes for a key in sizes, and serves the full body.
+type sizedS3 struct {
+	objectS3
+	sizes map[string]int
+}
+
+func (o sizedS3) ServeHTTP(w http.ResponseWriter, r *http.Request) { o.serve(w, r, o.sizes) }
+
+func (o objectS3) serve(w http.ResponseWriter, r *http.Request, sizes map[string]int) {
 	_, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if r.URL.Query().Has("list-type") {
 		prefix := r.URL.Query().Get("prefix")
@@ -35,7 +45,11 @@ func (o objectS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		slices.Sort(keys)
 		fmt.Fprint(w, `<ListBucketResult><Name>b</Name><IsTruncated>false</IsTruncated>`)
 		for _, k := range keys {
-			fmt.Fprintf(w, `<Contents><Key>%s</Key><Size>%d</Size><ETag>"e"</ETag><LastModified>2026-12-07T14:17:03.000Z</LastModified></Contents>`, k, len(o[k]))
+			size, ok := sizes[k]
+			if !ok {
+				size = len(o[k])
+			}
+			fmt.Fprintf(w, `<Contents><Key>%s</Key><Size>%d</Size><ETag>"e"</ETag><LastModified>2026-12-07T14:17:03.000Z</LastModified></Contents>`, k, size)
 		}
 		fmt.Fprint(w, `</ListBucketResult>`)
 		return
@@ -137,6 +151,77 @@ func TestFetchExtentsRefused(t *testing.T) {
 				t.Errorf("err %v; want an error that says %q", err, tc.want)
 			}
 			if len(left) != 0 {
+				t.Errorf("the cache holds %v; want nothing", left)
+			}
+		})
+	}
+}
+
+// TestFetchLiveFilesLimit: the files of a live result other than core count toward
+// live.maxCoreSize, and a refused fetch leaves no file in the cache (issue #99).
+// A crash result has no such limit.
+func TestFetchLiveFilesLimit(t *testing.T) {
+	const n = 1 << 20
+	meta, _ := json.Marshal(map[string]any{"kind": "core", "coreFormat": "extents/1", "coreLength": n})
+	core := extents(goodHeader, [2]int64{0, 10}, [2]int64{n, 0})
+	big := bytes.Repeat([]byte("y"), 5000)
+	liveID := liveCacheID(time.Now().Unix())
+	const crash = "1796653023-10255"
+	for _, tc := range []struct {
+		name, id, want string
+		objects        objectS3
+		sizes          map[string]int
+	}{
+		{"a live result with small files", liveID, "", objectS3{
+			"live/" + liveID + "/meta.json": meta, "live/" + liveID + "/core": core,
+			"live/" + liveID + "/binary": []byte("ELF"), "live/" + liveID + "/root/lib.so": []byte("lib"),
+		}, nil},
+		{"a live result with a big file", liveID, "live.maxCoreSize", objectS3{
+			"live/" + liveID + "/meta.json": meta, "live/" + liveID + "/core": core,
+			"live/" + liveID + "/binary": []byte("ELF"), "live/" + liveID + "/root/big": big,
+		}, nil},
+		{"a listing over the limit", liveID, "live.maxCoreSize", objectS3{
+			"live/" + liveID + "/meta.json": meta, "live/" + liveID + "/core": core,
+			"live/" + liveID + "/binary": []byte("ELF"), "live/" + liveID + "/root/big": []byte("y"),
+		}, map[string]int{"live/" + liveID + "/root/big": 5000}},
+		{"a file larger than its listing", liveID, "live.maxCoreSize", objectS3{
+			"live/" + liveID + "/meta.json": meta, "live/" + liveID + "/core": core,
+			"live/" + liveID + "/binary": []byte("ELF"), "live/" + liveID + "/root/big": big,
+		}, map[string]int{"live/" + liveID + "/root/big": 10}},
+		{"a crash result with a big file", crash, "", objectS3{
+			crash + "/core": []byte("CORE"), crash + "/binary": big,
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(sizedS3{tc.objects, tc.sizes})
+			defer srv.Close()
+			c, err := minio.New(strings.TrimPrefix(srv.URL, "http://"), &minio.Options{
+				Creds: credentials.NewStaticV4("k", "s", ""), Region: "us-east-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache := t.TempDir()
+			h := &handlers{cache: cache, store: S3Store{Client: c, Bucket: "corectx", MaxCoreData: 4096}}
+			dir, err := h.fetch(t.Context(), tc.id)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				for k, b := range tc.objects {
+					rel := strings.TrimPrefix(strings.TrimPrefix(k, "live/"), tc.id+"/")
+					if rel == "core" && tc.id == liveID {
+						continue
+					}
+					if got, _ := os.ReadFile(filepath.Join(dir, rel)); !bytes.Equal(got, b) {
+						t.Errorf("%s after fetch: %d bytes; want %d", rel, len(got), len(b))
+					}
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err %v; want an error that says %q", err, tc.want)
+			}
+			if left, _ := os.ReadDir(cache); len(left) != 0 {
 				t.Errorf("the cache holds %v; want nothing", left)
 			}
 		})
