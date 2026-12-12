@@ -156,6 +156,37 @@ func TestRedactJSONContainers(t *testing.T) {
 	}
 }
 
+// jsonStrings: a quoted value with an escaped backslash or quote (issue #103). A JSON \\ is
+// \\\\ in a gdb string, and a JSON \" is \\\". The parts of the fake secret are from the
+// documented AWS example secret key.
+var jsonStrings = []struct{ name, in, want, gone, strict string }{
+	{"probe of #103", `body = "{\"password\":\"abc\\\\\",\"user\":\"bob\"}"`,
+		`body = "{\"password\":\"<redacted>\",\"user\":\"bob\"}"`, "abc", `body = <string, 33 bytes>`},
+	{"backslash at the end", `body = "{\"token\":\"bPxRfiCYEXAMPLEKEY\\\\\",\"n\":1}"`,
+		`body = "{\"token\":\"<redacted>\",\"n\":1}"`, "EXAMPLEKEY", `body = <string, 38 bytes>`},
+	{"quote inside", `body = "{\"secret\":\"wJalr\\\"XUtnFEMI\",\"n\":1}"`,
+		`body = "{\"secret\":\"<redacted>\",\"n\":1}"`, "XUtnFEMI", `body = <string, 34 bytes>`},
+	{"backslash before a quote", `body = "{\"token\":\"wJalr\\\\\\\"XUtnFEMI\",\"n\":1}"`,
+		`body = "{\"token\":\"<redacted>\",\"n\":1}"`, "XUtnFEMI", `body = <string, 35 bytes>`},
+	{"name and value", `cmd = "run password=\"K7MDENG\\\\\" user=\"bob\""`,
+		`cmd = "run password=<redacted> user=\"bob\""`, "K7MDENG", `cmd = <string, 35 bytes>`},
+}
+
+func TestRedactJSONStrings(t *testing.T) {
+	for _, tt := range jsonStrings {
+		out := redact(tt.in)
+		if out != tt.want {
+			t.Errorf("%s: redact(%s) = %s; want %s", tt.name, tt.in, out, tt.want)
+		}
+		if strings.Contains(out, tt.gone) {
+			t.Errorf("%s: %q passed redaction: %s", tt.name, tt.gone, out)
+		}
+		if out := strictOut(t, tt.in); out != tt.strict {
+			t.Errorf("%s: Strict(%s) = %s; want %s", tt.name, tt.in, out, tt.strict)
+		}
+	}
+}
+
 func TestRedactEscapes(t *testing.T) {
 	in := `note = 0x1 "a\", password = \"x {", password = 0x2 "hunter2", port = 5432`
 	out := redact(in)
