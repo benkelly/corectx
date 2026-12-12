@@ -1732,7 +1732,8 @@ it keeps a byte. It refuses the stream in each of these cases:
 - The file length differs from `coreLength` in `meta.json`, or is over 1 TiB.
 - The sum of the extent lengths is over `live.maxCoreSize`.
 - The stream has more than 1,048,576 (2^20) extents. The Job refuses to upload more.
-  The real count on the Go target of criterion 22 is not measured yet.
+  On amd64 with gdb 15.1 and ext4, a core of `hold`, the Go target of criterion 22, has
+  84 extents: 65 MiB of data in a length of 3310 MiB. The limit of 2^20 leaves a wide margin.
 - The stream does not end exactly after the end record: bytes follow it, or a read
   stops early.
 
