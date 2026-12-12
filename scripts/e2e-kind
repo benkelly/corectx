@@ -194,6 +194,7 @@ keys() {
 		CORECTX_TEST_JOB_KEY=corectx-job CORECTX_TEST_JOB_SECRET=corectx-job-secret \
 		CORECTX_TEST_MCP_KEY=corectx-mcp CORECTX_TEST_MCP_SECRET=corectx-mcp-secret \
 		CORECTX_TEST_CONTROLLER_KEY=corectx-controller CORECTX_TEST_CONTROLLER_SECRET=corectx-controller-secret \
+		CORECTX_TEST_AGENT_KEY=corectx-agent CORECTX_TEST_AGENT_SECRET=corectx-agent-secret \
 		go test -tags store -count=1 -v -run '^(TestLiveBucketKeys|TestS3LivePrune)$' ./internal/live >"$tmp/keys" 2>&1 || {
 		grep -E 'want|Error|error|FAIL|panic' "$tmp/keys"
 		return 1
