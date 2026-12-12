@@ -67,7 +67,7 @@ live:
   # The Job refuses more before the dump, and the MCP server refuses more data.
   maxCoreSize: 2Gi
   # Bytes each second for the pause estimate. The estimate uses the resident
-  # size plus swap. With no probe, gdb stops at twice the estimate, and never
+  # size plus swap. With no probe, gdb stops at twice the estimate plus 1 s, and never
   # later than 270 seconds, 30 s under the Job deadline.
   dumpRate: 128Mi
   # The MCP server refuses a new request when this many are open in the namespace.

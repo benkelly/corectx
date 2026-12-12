@@ -1457,7 +1457,9 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   that size, not VmSize. The Job refuses when the estimate is more than half the
   liveness budget. The error names both numbers.
 - With no liveness probe, the estimate refuses nothing. The Job still kills gdb at
-  twice the estimate, and never later than 270 seconds. That is 30 s under the core Job
+  twice the estimate plus 1 s, and never later than 270 seconds. The 1 s covers the
+  start and the detach of gdb, 70 to 170 ms in the measurement below. Without it, a core
+  of a small Go pod in kind failed: its estimate was 12 ms, and gdb was killed at 25 ms. That is 30 s under the core Job
   deadline of 300 seconds, so the Job can still delete the core and report.
   `CoreDumpLimit` returns that limit, and `CorePID` passes it to `RunDebugger`.
 - The controller has no hostPID, so it cannot read the target size. It does not apply
@@ -1640,9 +1642,10 @@ size limit of 3 GiB, and an ephemeral storage limit of 3 GiB. A finished Job sta
   The card names the numbers.
 - The Job deletes the core file after the upload, and also after a failed upload.
 - A Job that the deadline or a person kills cannot delete the file. So a `core` Job gets
-  a short `ttlSecondsAfterFinished`, recommended 60 s, and the controller deletes a
-  failed `core` Job at once. Until then, the core holds the secrets of the target on the
-  node disk, as a crash core does in the node folder before its upload.
+  a `ttlSecondsAfterFinished` of 60 s, and the controller deletes a failed `core` Job at
+  once, after it writes the result into the request. Done in step 5b. The controller
+  Role has `delete` on Jobs for this. Until then, the core holds the secrets of the
+  target on the node disk, as a crash core does in the node folder before its upload.
 
 #### The upload of a sparse core (issue #91)
 
@@ -1889,9 +1892,9 @@ The PR of this design has the commands that repeat the measurement.
 | 4 | A pause estimate over the liveness rule fails before the dump. Done in stage C: the estimate uses the resident size plus swap. 80 MiB at 128 MiB each second is over a 1 s budget, and gdb does not start | `TestSnapshotCoreProbeBudget` |
 | 5 | Without `live.allowCore`, the server does not list the tool, and the controller refuses a `core` request before the approval step, also one made with `kubectl` (issue #73) | `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket`, `TestControllerCoreNeedsAllowCore`, and `make e2e-kind` |
 | 6 | The card shows the dump time. Done in stage A, with the size | `TestSnapshotCorePause` |
-| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms. The core limit is twice the estimate, and never later than 270 seconds, 30 s under the Job deadline | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live`, `TestCoreDumpLimit`, `TestCoreRunLimit` |
+| 7 | When the dump passes its time limit, the Job kills the debugger group, and the target runs on. Done in stage A, with a target of 1 GiB and a limit of 100 ms. The core limit is twice the estimate plus 1 s, and never later than 270 seconds, 30 s under the Job deadline | `TestSnapshotCoreTimeout`, `TestLiveSnapshotCoreTimeout` in `make e2e-live`, `TestCoreDumpLimit`, `TestCoreRunLimit` |
 | 8 | If the Job pod is killed during the dump, the target runs on. Done in stage A | `TestLiveSnapshotCoreJobKilled` in `make e2e-live` |
-| 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Until the `core` PR, a `core` request with a live bucket gets "kind core is not available in this version" | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
+| 21 | Without `live.bucket`, the controller refuses a `core` request with a message that names `live.bucket`, the MCP server does not list `snapshot_core`, and the chart fails on `live.allowCore` alone. Done. Since step 5b of the last stage, a `core` request with a live bucket and `live.allowCore` waits for a person to approve it | `TestControllerCoreNeedsLiveBucket`, `TestSnapshotCoreListed`, `TestSnapshotCoreNeedsLiveBucket` (with the stdio case), `make lint`, and `make e2e-kind` |
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadCore` sends the extent stream in parts of 16 MiB. For 192 MiB of data, the heap grows by less than 128 MiB | `TestUploadFileStreams` |
 | 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros. Done in stage A: a Job with only the capabilities of `core` writes a core whose stack reaches `main` | `TestLiveSnapshotCoreOtherUser` in `make e2e-live` |
 | 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers. Done in stage C. The error names the estimate and the budget | `TestSnapshotCoreProbeBudget` |
@@ -1905,7 +1908,7 @@ The PR of this design has the commands that repeat the measurement.
 | 19 | From decision 4: `live.dumpRate` changes the estimate. Done in stage C: the same target is allowed at four times the rate | `TestSnapshotCoreProbeBudget` |
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
 
-| 22 | From issue #91: for a Go target with a file length over 1 GiB and 64 MiB of heap, the object and the MCP cache file each hold at most the disk size plus 1 MiB. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main` | `TestLiveUploadSparseCore`, and `make e2e-kind` |
+| 22 | From issue #91: for a Go target with a file length over 1 GiB, the object holds the data, not the length, and the MCP cache file is sparse. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main`. Done in step 5b: in kind, the core of `serve` had a length of 1.2 GiB and an object of 0.7 MiB. The cache file held 21 MiB on APFS, which fills gaps under about 64 MiB, so the check allows the object plus 64 MiB. ext4 keeps the holes | `TestLiveUploadSparseCore`, `TestLiveCoreExtents` in `make e2e-live`, and `make e2e-kind` |
 | 23 | From issue #91: the MCP server refuses an extent stream, and leaves no file, for each case of "The upload of a sparse core": a bad header, another format in `meta.json`, offsets out of order or overlapping, an extent past the length, a length that differs from `meta.json` or is over 1 TiB, extent data over `live.maxCoreSize`, more than 2^20 extents, and bytes after the end record or a short read. Also an extent of length 0 before the end record. Done in step 2 of the last stage | `TestFetchExtentsRefused` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
