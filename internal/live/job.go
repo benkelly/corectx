@@ -266,7 +266,8 @@ func (c *Controller) maxCore() int64 {
 }
 
 // coreScratch is the emptyDir size of a core Job: live.maxCoreSize, the per-file copy
-// limit, and coreScratchPad. With the defaults, that is 3.5 GiB.
+// limit, and coreScratchPad. With the defaults, that is 3.5 GiB. The kubelet counts a
+// sparse core by its data, so live.maxCoreSize covers the core (make e2e-kind checks it).
 func coreScratch(maxCore int64) resource.Quantity {
 	return *resource.NewQuantity(maxCore+DefaultLimits.File+coreScratchPad, resource.BinarySI)
 }

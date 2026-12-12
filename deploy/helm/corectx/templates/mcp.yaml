@@ -43,6 +43,8 @@ spec:
               value: /tmp/cache
             - name: CORECTX_LIVE_KEEP_CORES
               value: {{ .Values.live.keepCores | quote }}
+            - name: CORECTX_LIVE_MAX_CORE_SIZE # the most data the server rebuilds for a live core
+              value: {{ .Values.live.maxCoreSize | quote }}
             - name: CORECTX_MCP_ADDR
               value: {{ printf ":%v" .Values.mcp.port | quote }}
             - name: CORECTX_MCP_MAX_RESULT

@@ -197,9 +197,7 @@ func coreLimit(t *testing.T, fileKB, rssKB, swapKB, maxCore, free int64, freeErr
 	if fileKB > 0 {
 		p.vmSize(7, fileKB)
 	}
-	if rssKB > 0 {
-		p.statusKB(7, "VmRSS", rssKB)
-	}
+	p.statusKB(7, "VmRSS", rssKB) // 0 replaces the default of p.add: no resident size
 	if swapKB > 0 {
 		p.statusKB(7, "VmSwap", swapKB)
 	}
