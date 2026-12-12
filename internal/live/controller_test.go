@@ -898,23 +898,26 @@ func pauseRunSizes(t *testing.T, fileKB, rssKB, swapKB, rate int64, budget time.
 // before the dump. The estimate uses live.dumpRate, and the error names both numbers.
 // A different rate changes the result (L3 criteria 4, 11, and 19).
 func TestSnapshotCoreProbeBudget(t *testing.T) {
-	const rate = int64(128 << 20) // 128 MiB each second
-	budget := time.Second
-	name, err := pauseRun(t, (64<<20)>>10, rate, budget)
+	// The Job refuses when the kill limit of gdb, twice the estimate plus 1 s, is over the
+	// budget. At 128 MiB/s and a budget of 4 s, that allows 192 MiB.
+	const rate = int64(128 << 20)
+	budget := 4 * time.Second
+	name, err := pauseRun(t, (192<<20)>>10, rate, budget)
 	if err != nil || name != "gdb" {
-		t.Errorf("64 MiB: debugger %q, err %v; want the dump. Half of 1s allows about 64 MiB", name, err)
+		t.Errorf("192 MiB: debugger %q, err %v; want the dump. 2 x 1.5 s + 1 s is the budget of 4 s", name, err)
 	}
-	name, err = pauseRun(t, (80<<20)>>10, rate, budget)
-	est := time.Duration(float64(80<<20) / float64(rate) * float64(time.Second))
+	name, err = pauseRun(t, (200<<20)>>10, rate, budget)
+	est := time.Duration(float64(200<<20) / float64(rate) * float64(time.Second))
 	if err == nil || name != "" || !strings.Contains(err.Error(), est.String()) || !strings.Contains(err.Error(), budget.String()) ||
-		!strings.Contains(err.Error(), "live.dumpRate") || !strings.Contains(err.Error(), "83886080") || !strings.Contains(err.Error(), "134217728") {
-		t.Errorf("80 MiB: debugger %q, err %v; want %s and %s, and no dump", name, err, est, budget)
+		!strings.Contains(err.Error(), "4.125s") || !strings.Contains(err.Error(), "live.dumpRate") ||
+		!strings.Contains(err.Error(), "209715200") || !strings.Contains(err.Error(), "134217728") {
+		t.Errorf("200 MiB: debugger %q, err %v; want %s, the kill limit 4.125s, and %s, and no dump", name, err, est, budget)
 	}
-	name, err = pauseRun(t, (80<<20)>>10, rate*4, budget)
+	name, err = pauseRun(t, (200<<20)>>10, rate*4, budget)
 	if err != nil || name != "gdb" {
-		t.Errorf("80 MiB at 4x rate: debugger %q, err %v; want the dump", name, err)
+		t.Errorf("200 MiB at 4x rate: debugger %q, err %v; want the dump", name, err)
 	}
-	name, err = pauseRun(t, (80<<20)>>10, rate, 0)
+	name, err = pauseRun(t, (200<<20)>>10, rate, 0)
 	if err != nil || name != "gdb" {
 		t.Errorf("no budget: debugger %q, err %v; want the dump", name, err)
 	}
@@ -922,15 +925,25 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 	if err == nil || name != "" || !strings.Contains(err.Error(), "resident size") {
 		t.Errorf("no size: debugger %q, err %v; want a missing resident size, and no dump", name, err)
 	}
-	// The estimate uses the resident size, not VmSize. 80 MiB resident is over half of 1 s.
-	// 400 MiB of VmSize must not be the number in the error.
-	name, err = pauseRunSizes(t, (400<<20)>>10, (80<<20)>>10, 0, rate, budget)
-	if err == nil || name != "" || !strings.Contains(err.Error(), "83886080") || strings.Contains(err.Error(), "419430400") {
-		t.Errorf("resident 80 MiB, VmSize 400 MiB: debugger %q, err %v; want 83886080, not the virtual size", name, err)
+	// An estimate just under half the default budget of 21 s: the old rule allowed it, but
+	// gdb could hold the target for 2 x 10.4 s + 1 s, over the budget.
+	name, err = pauseRun(t, (1331<<20)>>10, rate, 21*time.Second)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "21s") {
+		t.Errorf("1331 MiB, budget 21s: debugger %q, err %v; want a refusal, the kill limit is over the budget", name, err)
 	}
-	name, err = pauseRunSizes(t, (1<<20)>>10, (40<<20)>>10, (40<<20)>>10, rate, budget)
-	if err == nil || name != "" || !strings.Contains(err.Error(), "83886080") {
-		t.Errorf("40 MiB resident plus 40 MiB swap: debugger %q, err %v; want 83886080", name, err)
+	name, err = pauseRun(t, (1279<<20)>>10, rate, 21*time.Second)
+	if err != nil || name != "gdb" {
+		t.Errorf("1279 MiB, budget 21s: debugger %q, err %v; want the dump, 2 x 9.99 s + 1 s is under 21 s", name, err)
+	}
+	// The estimate uses the resident size, not VmSize. 2000 MiB of VmSize must not be the
+	// number in the error.
+	name, err = pauseRunSizes(t, (2000<<20)>>10, (200<<20)>>10, 0, rate, budget)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "209715200") || strings.Contains(err.Error(), "2097152000") {
+		t.Errorf("resident 200 MiB, VmSize 2000 MiB: debugger %q, err %v; want 209715200, not the virtual size", name, err)
+	}
+	name, err = pauseRunSizes(t, (1<<20)>>10, (100<<20)>>10, (100<<20)>>10, rate, budget)
+	if err == nil || name != "" || !strings.Contains(err.Error(), "209715200") {
+		t.Errorf("100 MiB resident plus 100 MiB swap: debugger %q, err %v; want 209715200", name, err)
 	}
 
 	// The controller has no hostPID, so it does not apply live.maxPause to core. A 1s
