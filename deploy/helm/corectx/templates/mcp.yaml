@@ -62,6 +62,18 @@ spec:
             - name: CORECTX_LIVE_MAX_OPEN_REQUESTS
               value: {{ int .Values.live.maxOpenRequests | quote }}
             {{- end }}
+            {{- if .Values.baselines.enabled }}
+            - name: CORECTX_BASELINES_ENABLED
+              value: "true"
+            - name: CORECTX_BASELINES_COMPARE
+              value: {{ .Values.baselines.compare | toJson | quote }}
+            - name: CORECTX_BASELINES_SHOW
+              value: {{ .Values.baselines.show | toJson | quote }}
+            - name: CORECTX_BASELINES_NAMES
+              value: {{ .Values.baselines.names | quote }}
+            - name: CORECTX_BASELINES_KEEP_REPLACED
+              value: {{ .Values.baselines.keepReplaced | quote }}
+            {{- end }}
             {{- with include "corectx.liveBucket" . }}
             # The MCP server reads live results with the read key of the live bucket.
             - name: CORECTX_LIVE_BUCKET

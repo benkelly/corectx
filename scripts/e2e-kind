@@ -235,10 +235,11 @@ approved_now() {
 	fi
 }
 
-# forged <name>: the managedFields of the baseline, with each time set to 2099.
+# forged <name>: the managedFields of the baseline, with each time set to 2099. The API
+# server reverts a change of the times only, so the manager names change too.
 forged() {
 	k -n demo get inspectbaseline "$1" -o jsonpath='{.metadata.managedFields}' |
-		sed -E 's/"time":"[^"]*"/"time":"2099-01-01T00:00:00Z"/g'
+		sed -E 's/"time":"[^"]*"/"time":"2099-01-01T00:00:00Z"/g; s/"manager":"([^"]*)"/"manager":"\1-forged"/g'
 }
 
 # forge <user> <name>: write the forged times, then read the approval time.
@@ -308,6 +309,7 @@ $(sources 19)
     mapped:
       - {path: $path300, buildID: \"sha256:$digest\"}
 $(mapped 511 | sed 's/^/  /')
+    execMemory: {noFile: {min: 0, max: 2}, deleted: {min: 0, max: 0}, memfd: {min: 1, max: 1}}
     ranges:
       threads: {min: 12, max: 40}
       rssMiB: {min: 60, max: 60}

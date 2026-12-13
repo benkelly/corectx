@@ -425,8 +425,23 @@ func TestMappedHashTotal(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	rel := func(paths ...string) []string {
+		var r []string
+		for _, p := range paths {
+			if p != "" {
+				p = filepath.Base(p)
+			}
+			r = append(r, p)
+		}
+		return r
+	}
 	each := HashLimits{Size: 2 << 20, Time: 10 * time.Second}
-	got := ReadBuildIDs(t.Context(), []string{first, second, withNote, big, "", fifo},
+	got := ReadBuildIDs(t.Context(), root, rel(first, second, withNote, big, "", fifo),
 		each, HashLimits{Size: 3 << 19, Time: 10 * time.Second})
 	want := []struct{ id, none string }{
 		{sha256Of(t, first), ""},
@@ -444,7 +459,7 @@ func TestMappedHashTotal(t *testing.T) {
 			t.Errorf("file %d: build %+v, want ID %q and reason %q", i, got[i], w.id, w.none)
 		}
 	}
-	got = ReadBuildIDs(t.Context(), []string{first, withNote}, each, HashLimits{Size: 1 << 30, Time: time.Nanosecond})
+	got = ReadBuildIDs(t.Context(), root, rel(first, withNote), each, HashLimits{Size: 1 << 30, Time: time.Nanosecond})
 	if got[0].ID != "" || !strings.Contains(got[0].None, "hash over the total limit of 1ns for all mapped files") {
 		t.Errorf("over the total time: build %+v, want no ID and the reason", got[0])
 	}

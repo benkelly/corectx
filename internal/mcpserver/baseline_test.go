@@ -63,7 +63,7 @@ type bl struct {
 	Name     string
 	Approved time.Time // the time of the managedFields entry that set spec.approval. Zero: no approval
 	At       string    // spec.approval.at. Empty: Approved
-	Created  time.Time // zero: two days ago
+	Created  time.Time // zero: one hour before the approval, or two days ago
 	Image    string
 	Build    string
 	Mapped   [][2]string
@@ -83,8 +83,12 @@ func baseBaseline() bl {
 
 func (b bl) obj() *unstructured.Unstructured {
 	created := b.Created
-	if created.IsZero() {
+	switch {
+	case !created.IsZero():
+	case b.Approved.IsZero():
 		created = ago(48 * time.Hour)
+	default:
+		created = b.Approved.Add(-time.Hour)
 	}
 	var mapped []any
 	for _, m := range b.Mapped {
@@ -316,6 +320,25 @@ func TestBaselineSection(t *testing.T) {
 		t.Errorf("hints %q: want the paths outside the image first, then the exec memory", got)
 	}
 
+	// BL3 gives at most 8 lines, so these limits need more hints than a crash has yet.
+	for _, n := range []int{20, 300} {
+		many := &comparison{name: "shop/web-v1", by: "bob"}
+		for i := range 15 {
+			many.hints = append(many.hints, hint{item: "mapped", what: fmt.Sprintf("new %d %s", i, strings.Repeat("x", n)), class: "unknown"})
+		}
+		sec := strings.Split(strings.TrimSuffix(many.section([]string{"unknown"}), "\n"), "\n")
+		size := 0
+		for _, l := range sec {
+			size += utf8.RuneCountInString(l) + 1
+			if utf8.RuneCountInString(l) > 200 {
+				t.Errorf("names of %d runes: a line of %d characters", n, utf8.RuneCountInString(l))
+			}
+		}
+		if len(sec) > 11 || size > 2000 || !strings.Contains(sec[len(sec)-1], "more lines: call compare_baseline") {
+			t.Errorf("15 hints with names of %d runes: %d lines after the head, %d characters:\n%s", n, len(sec)-1, size, strings.Join(sec, "\n"))
+		}
+	}
+
 	o := Options{Baselines: &Baselines{Compare: []string{"build", "mapped"}, Show: []string{"unknown"}, KeepReplaced: time.Hour}}
 	lines = section(cardOut(t, blSession(t, root, o, b.obj())))
 	if len(lines) == 0 || !strings.Contains(lines[0], "not shown (baselines.show)") {
@@ -474,6 +497,7 @@ func TestBaselinePathOutsideImage(t *testing.T) {
 func TestBaselineApprovalTime(t *testing.T) {
 	future := baseBaseline()
 	future.Name, future.Approved, future.At = "web-future", time.Now().Add(100*time.Hour).UTC().Truncate(time.Second), "2099-01-01T00:00:00Z"
+	future.Created = ago(48 * time.Hour)
 	real := baseBaseline()
 	real.Name, real.Approved, real.At = "web-real", ago(time.Hour), "2020-01-01T00:00:00Z"
 	spec := baseBaseline()

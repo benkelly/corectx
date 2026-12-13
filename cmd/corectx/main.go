@@ -206,9 +206,14 @@ func inspect(run func(live.ResultMeta) (map[string][]byte, error)) {
 		os.WriteFile("/dev/termination-log", []byte(err.Error()), 0o644)
 		log.Fatal(err)
 	}
-	files, err := run(live.ResultMeta{Time: time.Now().UTC().Format(time.RFC3339), Kind: os.Args[2],
+	meta := live.ResultMeta{Time: time.Now().UTC().Format(time.RFC3339), Kind: os.Args[2],
 		Namespace: os.Getenv("CORECTX_LIVE_NAMESPACE"), Pod: os.Getenv("CORECTX_LIVE_POD"),
-		Request: os.Getenv("CORECTX_LIVE_REQUEST"), Node: os.Getenv("NODE_NAME")})
+		Request: os.Getenv("CORECTX_LIVE_REQUEST"), Node: os.Getenv("NODE_NAME"),
+		Container: os.Getenv("CORECTX_LIVE_CONTAINER"), ImageID: analyse.Clip(os.Getenv("CORECTX_LIVE_IMAGE_ID"))}
+	if kind := os.Getenv("CORECTX_LIVE_OWNER_KIND"); kind != "" {
+		meta.Owner = &analyse.Owner{Kind: analyse.Clip(kind), Name: analyse.Clip(os.Getenv("CORECTX_LIVE_OWNER_NAME"))}
+	}
+	files, err := run(meta)
 	if err != nil {
 		fail(err)
 	}
@@ -410,6 +415,12 @@ func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mc
 	}
 	o := mcpserver.Options{Redact: red, Strict: strict == "true", MaxResult: maxResult,
 		KeepCores: liveKeepCores(), PruneCtx: pruneCtx}
+	if os.Getenv("CORECTX_BASELINES_ENABLED") == "true" {
+		if o.Baselines, err = newBaselines(stdio); err != nil {
+			log.Printf("warning: the comparison with baselines is off: %v", err)
+			o.Baselines = nil
+		}
+	}
 	if !liveEnabled(stdio) {
 		if os.Getenv("CORECTX_LIVE_ENABLED") == "true" {
 			log.Print("warning: the live tools need CORECTX_MCP_TOKEN over HTTP, so the MCP server lists none")
@@ -427,21 +438,7 @@ func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mc
 // the context CORECTX_KUBE_CONTEXT or the current one, and in the cluster with the service
 // account. It logs the context and the API server, so that a user sees which cluster.
 func newLive(stdio bool) (*mcpserver.Live, error) {
-	where := "in-cluster"
-	cfg, err := rest.InClusterConfig()
-	if stdio {
-		cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
-			&clientcmd.ConfigOverrides{CurrentContext: os.Getenv("CORECTX_KUBE_CONTEXT")})
-		raw, rawErr := cc.RawConfig()
-		if rawErr != nil {
-			return nil, rawErr
-		}
-		where = "context " + raw.CurrentContext
-		if c := os.Getenv("CORECTX_KUBE_CONTEXT"); c != "" {
-			where = "context " + c
-		}
-		cfg, err = cc.ClientConfig()
-	}
+	cfg, where, err := kubeConfig(stdio)
 	if err != nil {
 		return nil, err
 	}
@@ -463,6 +460,49 @@ func newLive(stdio bool) (*mcpserver.Live, error) {
 	log.Printf("live tools: requests come from %s", user)
 	return &mcpserver.Live{Dyn: dyn, Requester: user, AllowCore: liveAllowCore(), MaxOpen: envInt("CORECTX_LIVE_MAX_OPEN_REQUESTS", 20),
 		Wait: envDuration("CORECTX_LIVE_WAIT", 30*time.Second), Poll: time.Second}, nil
+}
+
+// newBaselines reads the CORECTX_BASELINES_* variables, which the chart sets from
+// baselines.*, and connects to the Kubernetes API as newLive does.
+func newBaselines(stdio bool) (*mcpserver.Baselines, error) {
+	var compare, show []string
+	if err := json.Unmarshal([]byte(envOr("CORECTX_BASELINES_COMPARE", `["build","mapped","threads","rss","files"]`)), &compare); err != nil {
+		return nil, fmt.Errorf("CORECTX_BASELINES_COMPARE: %w", err)
+	}
+	if err := json.Unmarshal([]byte(envOr("CORECTX_BASELINES_SHOW", `["config","version","unknown"]`)), &show); err != nil {
+		return nil, fmt.Errorf("CORECTX_BASELINES_SHOW: %w", err)
+	}
+	cfg, where, err := kubeConfig(stdio)
+	if err != nil {
+		return nil, err
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	log.Printf("baselines: %s, API server %s", where, cfg.Host)
+	return &mcpserver.Baselines{Dyn: dyn, Compare: compare, Show: show, Names: os.Getenv("CORECTX_BASELINES_NAMES") == "true",
+		KeepReplaced: envDuration("CORECTX_BASELINES_KEEP_REPLACED", 168*time.Hour)}, nil
+}
+
+// kubeConfig returns the configuration of the Kubernetes API, and where it comes from.
+func kubeConfig(stdio bool) (*rest.Config, string, error) {
+	where := "in-cluster"
+	cfg, err := rest.InClusterConfig()
+	if stdio {
+		cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(clientcmd.NewDefaultClientConfigLoadingRules(),
+			&clientcmd.ConfigOverrides{CurrentContext: os.Getenv("CORECTX_KUBE_CONTEXT")})
+		raw, rawErr := cc.RawConfig()
+		if rawErr != nil {
+			return nil, "", rawErr
+		}
+		where = "context " + raw.CurrentContext
+		if c := os.Getenv("CORECTX_KUBE_CONTEXT"); c != "" {
+			where = "context " + c
+		}
+		cfg, err = cc.ClientConfig()
+	}
+	return cfg, where, err
 }
 
 func serveMCP() {

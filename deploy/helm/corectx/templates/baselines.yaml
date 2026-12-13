@@ -140,6 +140,17 @@ spec:
                             pattern: '^/[^\p{Cc}\p{Cf}]*$'
                           buildID:
                             {{- include "corectx.buildID" . | nindent 28 }}
+                    execMemory:
+                      # Counts of executable mappings with no file, of a deleted file,
+                      # and of a memfd. A missing range means 0.
+                      type: object
+                      properties:
+                        noFile:
+                          {{- include "corectx.baselineRange" . | nindent 26 }}
+                        deleted:
+                          {{- include "corectx.baselineRange" . | nindent 26 }}
+                        memfd:
+                          {{- include "corectx.baselineRange" . | nindent 26 }}
                     ranges:
                       type: object
                       properties:
@@ -231,6 +242,12 @@ spec:
       message: "spec.approval.by must be your own user name"
     - expression: "!variables.approving || object.spec.approval.by != object.spec.recorder"
       message: "the approver must not be the recorder. A baseline has no break-glass"
+    # The MCP server takes the approval time from metadata.managedFields, which a client
+    # can write in an update (issue 116). A delete in progress still updates finalizers.
+    - expression: >-
+        request.operation != 'UPDATE' || !has(oldObject.spec.approval) ||
+        object.metadata.?deletionTimestamp.hasValue()
+      message: "an approved baseline cannot change, also not its metadata. To change it, record a new baseline"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

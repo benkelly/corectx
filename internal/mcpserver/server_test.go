@@ -417,7 +417,7 @@ func TestCompareBaseline(t *testing.T) {
 	for _, want := range []string{"BASELINE shop/web-v1, approved by bob. 1 of 3 items differ, 3 not compared.",
 		"  build        same", "  mapped       different", "  exec memory  same",
 		"  threads      not compared: ", "  rss          not compared: ", "  files        not compared: ",
-		"    /tmp/hook.so"} {
+		"  mapped       new /tmp/hook.so, a path outside the image   unknown"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("compare_baseline: no %q:\n%s", want, out)
 		}

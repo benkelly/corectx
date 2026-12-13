@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/benkelly/corectx/internal/analyse"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -410,7 +411,7 @@ func TestControllerJobSpec(t *testing.T) {
 	} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"}, Spec: tt.spec}
 		r.Spec.Pod = "web-0"
-		j := e.c.job(r, p)
+		j := e.c.job(r, p, analyse.Owner{})
 		ps := j.Spec.Template.Spec
 		var problems []string
 		check := func(ok bool, what string) {
@@ -452,7 +453,7 @@ func TestControllerJobSpec(t *testing.T) {
 func TestJobLabelsLongNodeName(t *testing.T) {
 	e := newEnv(t, nil)
 	long := strings.Repeat("n", 100)
-	j := e.c.job(&Request{ObjectMeta: metav1.ObjectMeta{UID: "uid-r1"}, Spec: Spec{Kind: "ping"}}, pod("web-0", long, "u1", true))
+	j := e.c.job(&Request{ObjectMeta: metav1.ObjectMeta{UID: "uid-r1"}, Spec: Spec{Kind: "ping"}}, pod("web-0", long, "u1", true), analyse.Owner{})
 	for k, v := range j.Labels {
 		if len(v) > 63 {
 			t.Errorf("label %s has %d characters, the limit is 63", k, len(v))
@@ -863,7 +864,7 @@ func TestCoreJobScratch(t *testing.T) {
 		c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img", MaxCoreSize: maxCore}
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 			Spec: Spec{Kind: "core", Pod: "web-0", Requester: "alice", Container: "app"}}
-		j := c.job(r, pod)
+		j := c.job(r, pod, analyse.Owner{})
 		ps := j.Spec.Template.Spec
 		configured := maxCore
 		if configured <= 0 {
@@ -889,7 +890,7 @@ func TestCoreJobScratch(t *testing.T) {
 	c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img", MaxCoreSize: 2 << 30}
 	r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 		Spec: Spec{Kind: "stacks", Pod: "web-0", Requester: "alice"}}
-	j := c.job(r, pod)
+	j := c.job(r, pod, analyse.Owner{})
 	if got := j.Spec.Template.Spec.Volumes[0].EmptyDir.SizeLimit; got == nil || got.Cmp(scratchSize) != 0 {
 		t.Errorf("stacks volume %v; want %s", got, scratchSize.String())
 	}
@@ -1004,7 +1005,7 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 	}
 	sj := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(&Request{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "shop", UID: "uid-s1"},
-		Spec:       Spec{Kind: "stacks", Pod: "web-1", Requester: "alice"}}, stackPod("web-1", "n1", "u2", nil))
+		Spec:       Spec{Kind: "stacks", Pod: "web-1", Requester: "alice"}}, stackPod("web-1", "n1", "u2", nil), analyse.Owner{})
 	for _, v := range sj.Spec.Template.Spec.Containers[0].Env {
 		if v.Name == "CORECTX_LIVE_DUMP_RATE" {
 			t.Errorf("stacks has %s", v.Name)
@@ -1020,7 +1021,7 @@ func TestCoreBudgetPickError(t *testing.T) {
 	c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img"}
 	r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 		Spec: Spec{Kind: "core", Pod: "web-0", Requester: "alice"}}
-	j := c.job(r, pod)
+	j := c.job(r, pod, analyse.Owner{})
 	for _, v := range j.Spec.Template.Spec.Containers[0].Env {
 		if v.Name == "CORECTX_LIVE_LIVENESS_BUDGET" && v.Value == "0" {
 			t.Fatalf("budget %q; a failed container choice must not look like no probe", v.Value)
@@ -1148,7 +1149,7 @@ func TestCoreJobCleanUp(t *testing.T) {
 	for kind, want := range map[string]int32{"core": 60, "stacks": 3600} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 			Spec: Spec{Kind: kind, Pod: "web-0", Requester: "alice", Container: "app"}}
-		if ttl := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(r, pod).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
+		if ttl := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(r, pod, analyse.Owner{}).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
 			t.Errorf("%s: ttlSecondsAfterFinished %d; want %d", kind, *cmp.Or(ttl, new(int32)), want)
 		}
 	}

@@ -258,6 +258,13 @@ func (a *Agent) enrich(ctx context.Context, m *Meta) {
 	} else if !pods.fill(m) {
 		m.Errors = append(m.Errors, "no pod on this node has container "+m.ContainerID)
 	}
+	if m.Owner != nil && m.Owner.Kind == "ReplicaSet" {
+		owner, err := a.Kube.owner(ctx, m.Namespace, m.Owner.Name)
+		m.Owner = owner
+		if err != nil {
+			m.Errors = append(m.Errors, "owner: "+err.Error())
+		}
+	}
 }
 
 // analyseRun is analyse.Run. Tests replace it to see the sysroot.
@@ -273,6 +280,7 @@ func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
 		m.Errors = append(m.Errors, "the copies are not used: "+err.Error())
 		sysroot = ""
 	}
+	mappedIDs(ctx, sysroot, m)
 	c, err := analyseRun(filepath.Join(dir, "core"), filepath.Join(dir, "binary"), sysroot)
 	if err != nil {
 		return fmt.Sprintf("# corectx crash card\n\nAnalysis failed: %v\n", err), nil
@@ -285,6 +293,44 @@ func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
 		c.Image = m.ImageID
 	}
 	return c.Card(), c
+}
+
+// mappedIDs reads the build ID of each mapped file from its copy in sysroot. It finds a
+// copy only through analyse.CopyPath and a handle on sysroot, never by a joined path.
+// The executable gets the build of binary.
+func mappedIDs(ctx context.Context, sysroot string, m *Meta) {
+	var root *os.Root
+	reason := "the copies are not used"
+	if sysroot != "" {
+		if r, err := os.OpenRoot(sysroot); err == nil {
+			root = r
+			defer r.Close()
+		} else {
+			reason = "no copy folder"
+		}
+	}
+	rels := make([]string, len(m.Mapped))
+	for i := range m.Mapped {
+		switch e := &m.Mapped[i]; {
+		case e.Exe:
+			e.ID, e.None = m.Build.ID, m.Build.None
+		case e.None != "" || e.ID != "":
+		case root == nil:
+			e.None = reason
+		default:
+			rel, err := analyse.CopyPath(e.Path)
+			if err != nil {
+				e.None = err.Error()
+				continue
+			}
+			rels[i] = rel
+		}
+	}
+	for i, id := range analyse.ReadBuildIDs(ctx, root, rels, analyse.DefaultHashLimits, analyse.MappedHashTotal) {
+		if rels[i] != "" {
+			m.Mapped[i].ID, m.Mapped[i].None = id.ID, id.None
+		}
+	}
 }
 
 // checkCopies returns an error if the copy folder holds anything but folders and

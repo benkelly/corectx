@@ -13,6 +13,10 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [list]
+  # The owner of a crashed pod: the Deployment of its ReplicaSet.
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

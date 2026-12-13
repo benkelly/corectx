@@ -126,5 +126,5 @@ func (h *handlers) readCard(ctx context.Context, req *mcp.ReadResourceRequest) (
 	if err != nil {
 		return nil, mcp.ResourceNotFoundError(uri)
 	}
-	return contents(uri, "text/markdown", string(card)), nil
+	return contents(uri, "text/markdown", h.withBaseline(ctx, id, string(card))), nil
 }

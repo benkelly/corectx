@@ -69,10 +69,15 @@ func TestMetaOwner(t *testing.T) {
 		{strings.Repeat("c", 64), analyse.Owner{Kind: "Pod", Name: "bare-0"}, false},
 	} {
 		m := &Meta{ID: "1796648520-42", ContainerID: tc.id}
-		start := time.Now()
-		a.enrich(t.Context(), m)
-		if took := time.Since(start); took > 3*time.Second {
-			t.Errorf("%s: the owner read took %s", tc.owner.Name, took)
+		done := make(chan struct{})
+		go func() {
+			a.enrich(t.Context(), m)
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s: the owner read did not end after 3 s", tc.owner.Name)
 		}
 		if m.Owner == nil || *m.Owner != tc.owner {
 			t.Errorf("owner %+v, want %+v", m.Owner, tc.owner)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/benkelly/corectx/internal/testbin"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -125,7 +126,7 @@ func TestBuildIDHashLimits(t *testing.T) {
 	for _, spec := range []Spec{{Kind: "stacks"}, {Kind: "core"}, {Kind: "profile", Seconds: 10}} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"}, Spec: spec}
 		r.Spec.Pod = "web-0"
-		j := e.c.job(r, pod("web-0", "n1", "u1", true))
+		j := e.c.job(r, pod("web-0", "n1", "u1", true), analyse.Owner{})
 		want := now.Add(time.Duration(*j.Spec.ActiveDeadlineSeconds) * time.Second).Format(time.RFC3339)
 		got := ""
 		for _, v := range j.Spec.Template.Spec.Containers[0].Env {
