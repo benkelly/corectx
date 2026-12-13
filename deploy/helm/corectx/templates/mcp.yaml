@@ -1,6 +1,7 @@
 {{- if .Values.mcp.enabled }}
 # Keep the Service internal and reach it with kubectl port-forward. With live.enabled, the
-# server creates InspectRequest objects with its own service account.
+# server creates InspectRequest objects with its own service account. With
+# baselines.enabled, the same account reads baselines.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,7 +18,7 @@ spec:
         {{- include "corectx.labels" . | nindent 8 }}
         app.kubernetes.io/component: mcp
     spec:
-      {{- if .Values.live.enabled }}
+      {{- if or .Values.live.enabled .Values.baselines.enabled }}
       serviceAccountName: {{ .Release.Name }}-mcp
       {{- else }}
       automountServiceAccountToken: false
@@ -112,13 +113,52 @@ spec:
     - name: mcp
       port: {{ .Values.mcp.port }}
       targetPort: mcp
-{{- if .Values.live.enabled }}
+{{- if or .Values.live.enabled .Values.baselines.enabled }}
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ .Release.Name }}-mcp
   labels: {{- include "corectx.labels" . | nindent 4 }}
+{{- end }}
+{{- if .Values.baselines.enabled }}
+{{- range .Values.live.namespaces }}
+---
+# The MCP server can get, list, and watch baselines in this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-mcp-baseline-reader
+  namespace: {{ . }}
+  labels: {{- include "corectx.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: corectx-baseline-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Release.Name }}-mcp
+    namespace: {{ $.Release.Namespace }}
+{{- else }}
+---
+# With no live.namespaces, the MCP server can get, list, and watch baselines in every
+# namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-mcp-baseline-reader
+  labels: {{- include "corectx.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: corectx-baseline-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-mcp
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}
+{{- if .Values.live.enabled }}
 {{- range .Values.live.namespaces }}
 ---
 # The MCP server can create, get, list, and watch requests in this namespace.
