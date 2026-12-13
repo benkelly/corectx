@@ -35,9 +35,10 @@ func note(name string, typ uint32, desc []byte) []byte {
 	return append(b, make([]byte, (4-len(desc)%4)%4)...)
 }
 
-// elf64 returns a little-endian ELF64 executable. The header claims phnum program headers
-// and shnum section headers. The file holds one PT_NOTE program header with notes, or
-// none if notes is nil, and no section headers.
+// elf64 returns a little-endian ELF64 executable with phnum program headers and shnum
+// section headers. The first program header is a PT_NOTE with notes, if notes is not
+// nil. Every other header is zero. The file holds all the headers, so only the limits
+// on the counts refuse it.
 func elf64(phnum, shnum uint16, notes []byte) []byte {
 	le := binary.LittleEndian
 	h := make([]byte, 64)
@@ -50,20 +51,23 @@ func elf64(phnum, shnum uint16, notes []byte) []byte {
 	le.PutUint16(h[56:], phnum)
 	le.PutUint16(h[58:], 64)
 	le.PutUint16(h[60:], shnum)
+	phs := make([]byte, 56*int(phnum))
+	if phnum > 0 {
+		le.PutUint64(h[32:], 64) // e_phoff
+	}
+	if notes != nil && phnum > 0 {
+		le.PutUint32(phs, 4) // PT_NOTE
+		le.PutUint64(phs[8:], uint64(64+len(phs)))
+		le.PutUint64(phs[32:], uint64(len(notes)))
+		le.PutUint64(phs[40:], uint64(len(notes)))
+		le.PutUint64(phs[48:], 4)
+	}
+	b := append(append(h, phs...), notes...)
 	if shnum > 0 {
-		le.PutUint64(h[40:], 64) // e_shoff: the claimed headers are past the end
+		le.PutUint64(b[40:], uint64(len(b))) // e_shoff
+		b = append(b, make([]byte, 64*int(shnum))...)
 	}
-	if notes == nil {
-		return h
-	}
-	le.PutUint64(h[32:], 64) // e_phoff
-	ph := make([]byte, 56)
-	le.PutUint32(ph, 4) // PT_NOTE
-	le.PutUint64(ph[8:], 64+56)
-	le.PutUint64(ph[32:], uint64(len(notes)))
-	le.PutUint64(ph[40:], uint64(len(notes)))
-	le.PutUint64(ph[48:], 4)
-	return append(append(h, ph...), notes...)
+	return b
 }
 
 func writeFile(t *testing.T, b []byte) string {
