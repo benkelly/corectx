@@ -201,7 +201,8 @@ LIKELY CAUSE  book freed in thread 17 (cancel_all) while thread 3 applied a fill
 NEXT          ask: get_frame(3, 0), get_thread(17)
 ```
 
-Real output from the kind demo. The C use-after-free, captured from a pod:
+Real output from the kind demo, from before M6 BL1. Since BL1, a `BUILD` line follows
+`IMAGE`, for example `BUILD    gnu:56100a8c...`. The C use-after-free, captured from a pod:
 
 ```text
 CRASH    SIGSEGV in uaf (c)
@@ -2451,7 +2452,8 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. No code exists for it yet.
+This section is a proposal for review. BL1 is built. No code exists yet for the other
+stages.
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -2510,8 +2512,8 @@ The items, where each one comes from today, and what M6 adds:
 
 | Item | Source today | What a stage adds |
 | --- | --- | --- |
-| Build ID of the executable | Nothing. `analyse.isGo` and `live.SnapshotPID` call `buildinfo.ReadFile` only to choose dlv, and drop the result. No code reads `NT_GNU_BUILD_ID` | BL1 reads the note from `binary` (crash) and from the copy of the executable (live) |
-| Go build information: module, version, VCS revision, and the modified flag | The same call, with the result dropped | BL1 keeps `Main.Path`, `Main.Version`, `vcs.revision`, and `vcs.modified` |
+| Build ID of the executable | `build.id` in `meta.json` of a crash and of a stacks, core, or profile result (BL1) | BL1 reads the note from `binary` (crash) and from the copy of the executable (live) |
+| Go build information: module, version, VCS revision, and the modified flag | `build.module`, `build.version`, `build.revision`, and `build.modified` in the same `meta.json` (BL1) | BL1 keeps `Main.Path`, `Main.Version`, `vcs.revision`, and `vcs.modified` |
 | Image digest | `image_id` in `meta.json` of a crash. `ResultMeta` has none | BL3 adds `imageID` to `ResultMeta`, from the pod status that the controller reads |
 | Owner workload and container | `container` in `meta.json` of a crash. No owner anywhere | BL3 records the owner of the pod, for example the Deployment |
 | Mapped files, with the build ID of each library | The helper reads `/proc/<pid>/maps` and copies the executable mappings to `root/`, but writes no list. The live copy (`CopyMapped`) has the same files | BL3 writes the list of executable mappings and their build IDs to `meta.json` |
@@ -2756,7 +2758,7 @@ WHEN     2026-12-14 09:12:40 UTC
 POD      shop/checkout-7d9f8b6c4-x2xkq (container app)
 NODE     ip-10-0-3-17
 IMAGE    sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559
-BUILD    go example.com/checkout v1.8.2, vcs a1b2c3d, go:Xk3f9...
+BUILD    go example.com/checkout v1.8.2, vcs a1b2c3d, go:Xk3f9aB2c...
 WHERE    handler.go:88 main.applyFill()
 BASELINE shop/checkout-v1-8, approved by bob. 3 of 7 items differ. Each line is a hint, not a verdict.
   mapped     expected 14 files     seen 15, new /tmp/.cache/libhook.so, no build ID   unknown
@@ -2856,6 +2858,25 @@ after 12 characters. `meta.json` has the full value.
 | 6 | The stacks, core, and profile cards have a `BUILD` line. `stats` without `full` has none, and says why in `meta.json` | `TestLiveMetaBuild` |
 | 7 | The crashers in `make e2e` print a `BUILD` line for C and for Go | `make e2e` |
 | 8 | A file over 512 MiB, or a hash that runs over 10 s, gives no build ID, and `meta.json` names the reason. A live Job stops the hash 30 s before its deadline | `TestBuildIDHashLimits` |
+
+What BL1 built:
+
+- `analyse.ReadBuild` in `internal/analyse/build.go` reads the build. The limits are
+  named constants in that file: `maxProgHeaders`, `maxSectHeaders`, `maxNoteBytes`,
+  `maxText`, and `DefaultHashLimits`. `analyse.IsGo` uses the same header check, so
+  `analyse.Run`, `FrameVars`, and `live.SnapshotPID` never give a target file to
+  `debug/elf` without it.
+- A Go binary with a Go build ID note gets `go:<id>`, also when it has a GNU note. A file
+  with a bad header gets no note and no Go information, but it still gets the hash.
+- `meta.json` has `build` with `id`, or with `none` and the reason, for example
+  `"none": "file over 512 MiB"`. The card shows that as `none: file over 512 MiB`.
+- The controller gives the stacks, core, profile, and stats Jobs their deadline in
+  `CORECTX_LIVE_DEADLINE`. The controller sets it before it creates the Job, so the time
+  is never later than the real deadline.
+- `stats` reads no executable, also with `full`. Its `meta.json` has
+  `"none": "stats reads no executable"`.
+- `go build main.go` records no main module. So the card of the Go crasher in `make e2e`
+  has only the Go build ID, and the check of criterion 7 accepts that.
 
 ### BL2: the InspectBaseline object
 
@@ -3130,6 +3151,8 @@ the reasons stay below, for the record.
 7. **M6 (design):** baselines. corectx compares a crash or a live result with the
    approved, expected state of its app, and gives each difference a hint. BL1 to BL4
    come first. Then a decision on BL5 to BL8, after use on the demo.
+   - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the
+     cards and in `meta.json`.
 
 ## Findings from M2
 

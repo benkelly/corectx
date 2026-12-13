@@ -231,6 +231,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_MAX_PAUSE` | controller | `5s` | `live.maxPause` |
 | `CORECTX_LIVE_MAX_CORE_SIZE` | controller, mcp | `2Gi` | `live.maxCoreSize`, the limit on the data of a core. The controller sets the scratch folder of a core Job from it, and passes the value to the Job. The MCP server refuses a live core with more data |
 | `CORECTX_LIVE_DUMP_RATE` | controller | `128Mi` | `live.dumpRate`. The estimate uses the resident size plus swap. The controller passes it to a core Job, which refuses when twice the estimate plus 1 s is over the liveness budget |
+| `CORECTX_LIVE_DEADLINE` | stats, stacks, core, and profile Jobs | not set | the end of the Job, in RFC 3339. The controller sets it. A Job stops the hash of an executable with no build ID note 30 s before this time. Not set means no stop |
 | `CORECTX_LIVE_LIVENESS_BUDGET` | core Job | `0` | the liveness budget of the chosen container. The controller sets it on the Job. `0` means no probe. A value that is not a duration is a refusal |
 | `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `live.s3.existingSecret` with a live bucket, and `s3.existingSecret` without |
 | `CORECTX_LIVE_BUCKET` | controller, mcp | not set | `live.bucket`. The controller gives the Jobs this bucket and the keys `write-access-key` and `write-secret-key` of `CORECTX_LIVE_S3_SECRET`. The MCP server reads `live/` from it |
