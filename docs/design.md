@@ -2865,7 +2865,10 @@ What BL1 built:
   named constants in that file: `maxProgHeaders`, `maxSectHeaders`, `maxNoteBytes`,
   `maxText`, and `DefaultHashLimits`. `analyse.IsGo` uses the same header check, so
   `analyse.Run`, `FrameVars`, and `live.SnapshotPID` never give a target file to
-  `debug/elf` without it.
+  `debug/elf` without it. `debug/elf` reads the file through a reader with a budget of
+  64 MiB (`maxGoInfoBytes`). Both functions refuse a file that is not a regular file,
+  and never wait on a FIFO. The card cuts the module and the version to 80 characters
+  (`cardTextRunes`). `meta.json` keeps 300.
 - A Go binary with a Go build ID note gets `go:<id>`, also when it has a GNU note. A file
   with a bad header gets no note and no Go information, but it still gets the hash.
 - `meta.json` has `build` with `id`, or with `none` and the reason, for example
@@ -2874,7 +2877,7 @@ What BL1 built:
   `CORECTX_LIVE_DEADLINE`. The controller sets it before it creates the Job, so the time
   is never later than the real deadline.
 - `stats` reads no executable, also with `full`. Its `meta.json` has
-  `"none": "stats reads no executable"`.
+  `"none": "stats reads no executable"`. BL5 changes this for `full`.
 - `go build main.go` records no main module. So the card of the Go crasher in `make e2e`
   has only the Go build ID, and the check of criterion 7 accepts that.
 
@@ -2932,6 +2935,8 @@ The helper reads `Threads` and `VmRSS` from `/proc/<pid>/status`, and counts
 The count of `fd` lists the names in the folder, and never follows a link. The PR
 changes the helper rule in AGENTS.md, as "Names of environment variables and arguments"
 says.
+`stats` with `full` records the build in `meta.json` in BL5, so a range can tell a result
+of another build.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
