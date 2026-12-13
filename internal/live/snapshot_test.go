@@ -100,8 +100,36 @@ func TestSnapshotStacksGo(t *testing.T) {
 	if !strings.Contains(d.stdin, "goroutines -t 50\n") || !strings.HasSuffix(d.stdin, "exit\nn\n") {
 		t.Errorf("dlv stdin %q", d.stdin)
 	}
-	if card := string(files["card.md"]); !strings.Contains(card, "SNAPSHOT stacks of deadlock (go)") || !strings.Contains(card, "main.") {
+	if card := string(files["card.md"]); !strings.Contains(card, "SNAPSHOT stacks of deadlock (go)") || !strings.Contains(card, "main.") ||
+		strings.Contains(card, "LOCKS") {
 		t.Errorf("card:\n%s", card)
+	}
+}
+
+// TestSnapshotLocksC: a snapshot of a C target reads the lock owners, and the card names
+// the cycle and the owner, as the crash card does (issue #49).
+func TestSnapshotLocksC(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "target", cgroupOf(cid), 20, 1000, 3, 100)
+	d := &fakeDebugger{out: fixture(t, "gdb-snapshot-locks.txt")}
+	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(d, "/bin/sh", nil), stacksMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(d.args, " ")
+	for _, want := range []string{"-ex info sharedlibrary", `printf "corectx-lock amd64`, `printf "corectx-lock arm64`} {
+		if !strings.Contains(args, want) {
+			t.Errorf("gdb %s: want %q", args, want)
+		}
+	}
+	if !strings.HasSuffix(args, "-ex thread apply all bt 64 /bin/sh -p 7") {
+		t.Errorf("gdb %s: want the backtrace last", args)
+	}
+	card := string(files["card.md"])
+	for _, want := range []string{"LOCKS    cycle: thread 2 → thread 3 → thread 2\n", "         threads 4 5 6 +5 wait for thread 1\n"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("card does not contain %q:\n%s", want, card)
+		}
 	}
 }
 

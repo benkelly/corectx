@@ -790,3 +790,100 @@ func TestLiveSnapshotCoreOtherUser(t *testing.T) {
 	}
 	runsOn(t, pid)
 }
+
+// lockTargetSrc has 11 threads: main holds lock_m, 8 threads wait for it, and 2 threads
+// wait for each other's mutexes.
+const lockTargetSrc = `#include <pthread.h>
+#include <unistd.h>
+
+static pthread_mutex_t lock_a = PTHREAD_MUTEX_INITIALIZER, lock_b = PTHREAD_MUTEX_INITIALIZER,
+		       lock_m = PTHREAD_MUTEX_INITIALIZER;
+
+static void *wait_m(void *arg) { pthread_mutex_lock(&lock_m); return arg; }
+static void *take(void *arg) {
+	pthread_mutex_t **p = arg;
+	pthread_mutex_lock(p[0]);
+	usleep(100000);
+	pthread_mutex_lock(p[1]);
+	return NULL;
+}
+
+int main(void) {
+	static pthread_mutex_t *ab[] = {&lock_a, &lock_b}, *ba[] = {&lock_b, &lock_a};
+	pthread_t t;
+	pthread_mutex_lock(&lock_m);
+	for (int i = 0; i < 8; i++)
+		pthread_create(&t, NULL, wait_m, NULL);
+	pthread_create(&t, NULL, take, ab);
+	pthread_create(&t, NULL, take, ba);
+	for (;;)
+		pause();
+}
+`
+
+// lockCmd matches a gdb lock command of analyse, in the args of a snapshot run.
+var lockCmd = regexp.MustCompile(`^(info sharedlibrary|thread apply all -q -s printf "corectx-lock .*)$`)
+
+// withoutLocks runs gdb with the args of a snapshot, less the lock commands.
+func withoutLocks(run Debugger) Debugger {
+	return func(ctx context.Context, name string, args []string, stdin string) (string, error) {
+		var kept []string
+		for i := 0; i < len(args); i++ {
+			if args[i] == "-ex" && i+1 < len(args) && lockCmd.MatchString(args[i+1]) {
+				i++
+				continue
+			}
+			kept = append(kept, args[i])
+		}
+		return run(ctx, name, kept, stdin)
+	}
+}
+
+// TestLiveSnapshotLocks: a snapshot of a C target in lock waits names the owner and the
+// cycle. It also measures the pause with and without the lock commands (issue #49).
+func TestLiveSnapshotLocks(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "locks.c")
+	if err := os.WriteFile(src, []byte(lockTargetSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pid := startTarget(t, "gcc", "-g", "-O0", "-pthread", src)
+	time.Sleep(500 * time.Millisecond) // the two threads of the cycle take their second lock
+	p, err := ReadProc(os.DirFS("/proc"), pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pauseRe := regexp.MustCompile(`PAUSE    (\d+) ms`)
+	const runs = 7
+	pauses := map[bool][]int{}
+	var card string
+	for i := range 2 * runs {
+		locks := i%2 == 0
+		o := SnapshotOptions{MaxPause: 5 * time.Second, Run: RunDebugger(5 * time.Second), Copy: CopyFiles, Dir: t.TempDir()}
+		if !locks {
+			o.Run = withoutLocks(o.Run)
+		}
+		files, _, err := SnapshotPID(t.Context(), os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{Kind: "stacks"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := pauseRe.FindStringSubmatch(string(files["card.md"]))
+		if m == nil {
+			t.Fatalf("no PAUSE line:\n%s", files["card.md"])
+		}
+		ms, _ := strconv.Atoi(m[1])
+		pauses[locks] = append(pauses[locks], ms)
+		if locks {
+			card = string(files["card.md"])
+		}
+	}
+	for _, locks := range []bool{false, true} {
+		ms := slices.Sorted(slices.Values(pauses[locks]))
+		t.Logf("lock commands %v: pause median %d ms, range %d to %d ms, %d runs: %v",
+			locks, ms[len(ms)/2], ms[0], ms[len(ms)-1], len(ms), pauses[locks])
+	}
+	if !regexp.MustCompile(`LOCKS    cycle: thread \d+ → thread \d+ → thread \d+`).MatchString(card) ||
+		!regexp.MustCompile(`threads \d+ \d+ \d+ \+5 wait for thread \d+`).MatchString(card) {
+		t.Errorf("card has no LOCKS line with the cycle and the owner:\n%s", card)
+	}
+	runsOn(t, pid)
+}

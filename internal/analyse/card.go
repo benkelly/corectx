@@ -236,14 +236,19 @@ func (c *Crash) Card() string {
 	fmt.Fprintf(&b, "WHERE    %s\n", c.Where())
 	waits, _, _ := c.deadlocked()
 	writeWaits(&b, waits)
-	label := "LOCKS"
-	for _, l := range c.locks() {
-		fmt.Fprintf(&b, "%-8s %s\n", label, l)
-		label = ""
-	}
+	c.writeLocks(&b)
 	c.writeGroups(&b, groups)
 	b.WriteString("```\n")
 	return b.String()
+}
+
+// writeLocks writes the LOCKS lines, if gdb read the lock waits.
+func (c *Crash) writeLocks(b *strings.Builder) {
+	label := "LOCKS"
+	for _, l := range c.locks() {
+		fmt.Fprintf(b, "%-8s %s\n", label, l)
+		label = ""
+	}
 }
 
 // writeGroups writes the THREADS line and one line for each group of equal stacks.
@@ -294,6 +299,7 @@ func (c *Crash) SnapshotCard(pause time.Duration, notes []string) string {
 		waits, _, _ := c.waits()
 		writeWaits(&b, waits)
 	}
+	c.writeLocks(&b)
 	c.writeGroups(&b, c.Groups())
 	b.WriteString("```\n")
 	return b.String()
