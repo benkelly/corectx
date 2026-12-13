@@ -318,3 +318,6 @@ func hashFile(ctx context.Context, f io.ReaderAt, size int64, limits HashLimits)
 		}
 	}
 }
+
+// maxGoInfoBytes is the budget of bytes that debug/elf can read from one file.
+const maxGoInfoBytes = 64 << 20

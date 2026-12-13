@@ -7,6 +7,7 @@ import (
 	"debug/buildinfo"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	rdebug "runtime/debug"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode"
@@ -81,12 +83,16 @@ func writeFile(t *testing.T, b []byte) string {
 
 func sha256Of(t *testing.T, path string) string {
 	t.Helper()
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		t.Fatal(err)
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
 var gnuID = []byte{0x3c, 0x4f, 0x2a, 0x9e, 0x8b, 0x1d, 0x7c, 0x6a, 0x5f, 0x4e, 0x3d, 0x2c, 0x1b, 0x0a, 0x9f, 0x8e, 0x7d, 0x6c, 0x5b, 0x4a}
@@ -230,6 +236,113 @@ func TestBuildIDHostileELF(t *testing.T) {
 		t.Errorf("card has no BUILD line:\n%s", card)
 	}
 	noControl(t, "card", card)
+}
+
+// countReader counts the bytes that debug/elf reads.
+type countReader struct {
+	r io.ReaderAt
+	n *int64
+}
+
+func (c countReader) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	*c.n += int64(n)
+	return n, err
+}
+
+// bigStrtab returns a sparse ELF64 file of 480 MiB with 2 section headers. The section
+// header string table claims 470 MiB, so debug/elf would read 470 MiB of it.
+func bigStrtab(t *testing.T) string {
+	t.Helper()
+	le := binary.LittleEndian
+	b := elf64(0, 2, nil)
+	shoff := le.Uint64(b[40:])
+	le.PutUint16(b[62:], 1)        // e_shstrndx
+	sh := b[shoff+64:]             // section header 1
+	le.PutUint32(sh[4:], 3)        // SHT_STRTAB
+	le.PutUint64(sh[24:], 4096)    // sh_offset
+	le.PutUint64(sh[32:], 470<<20) // sh_size
+	path := writeFile(t, b)
+	if err := os.Truncate(path, 480<<20); err != nil { // sparse: no real disk use
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestBuildIDGoInfoBudget: debug/elf reads at most maxGoInfoBytes of a file, and the hash
+// still reads the whole file.
+func TestBuildIDGoInfoBudget(t *testing.T) {
+	path := bigStrtab(t)
+	var n int64
+	readGoInfo = func(r io.ReaderAt) (*rdebug.BuildInfo, error) { return buildinfo.Read(countReader{r, &n}) }
+	t.Cleanup(func() { readGoInfo = buildinfo.Read })
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	b := ReadBuild(t.Context(), path, DefaultHashLimits)
+	runtime.ReadMemStats(&after)
+	if b.Module != "" || b.Version != "" || b.ID != sha256Of(t, path) {
+		t.Errorf("build %+v, want no Go information and the hash %s", b, sha256Of(t, path))
+	}
+	if n > maxGoInfoBytes {
+		t.Errorf("debug/elf read %d MiB, over the budget of %d MiB", n>>20, maxGoInfoBytes>>20)
+	}
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 3*maxGoInfoBytes {
+		t.Errorf("ReadBuild allocated %d MiB, want at most %d MiB", alloc>>20, 3*maxGoInfoBytes>>20)
+	}
+
+	n = 0
+	if IsGo(path) || n > maxGoInfoBytes {
+		t.Errorf("IsGo read %d MiB, want false within the budget of %d MiB", n>>20, maxGoInfoBytes>>20)
+	}
+}
+
+// TestBuildIDFIFO: a FIFO gives a reason at once, and never blocks.
+func TestBuildIDFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "binary")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	// A writer ends a blocked open, so a failed test does not leave the reader behind.
+	t.Cleanup(func() {
+		if f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+	})
+	type result struct {
+		b    Build
+		isGo bool
+	}
+	done := make(chan result, 1)
+	go func() { done <- result{ReadBuild(t.Context(), path, DefaultHashLimits), IsGo(path)} }()
+	select {
+	case r := <-done:
+		if r.b.ID != "" || r.b.None == "" || r.isGo {
+			t.Errorf("build %+v, IsGo %v; want no ID, a reason, and false", r.b, r.isGo)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadBuild or IsGo blocked on a FIFO for 5 s")
+	}
+}
+
+// TestBuildLineLength: the card cuts the module and the version to 80 characters. meta.json
+// keeps 300.
+func TestBuildLineLength(t *testing.T) {
+	long := func(r string) string { return Clip(strings.Repeat(r, 400)) }
+	b := Build{ID: "gnu:3c4f2a9e8b1d", Module: long("m"), Version: long("v")}
+	line := b.Line()
+	if m, v := strings.Count(line, "m"), strings.Count(line, "v"); m > 80 || v > 80 || m == 0 || v == 0 {
+		t.Errorf("line has %d runes of the module and %d of the version, want 1 to 80 each: %q", m, v, line)
+	}
+	j, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Build
+	if err := json.Unmarshal(j, &m); err != nil || len([]rune(m.Module)) != 300 || len([]rune(m.Version)) != 300 {
+		t.Errorf("meta.json %s: want the module and the version with 300 runes each", j)
+	}
 }
 
 func TestBuildIDHashLimits(t *testing.T) {
