@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 )
@@ -20,9 +21,11 @@ import (
 const (
 	maxProgHeaders = 256
 	maxSectHeaders = 4096
-	maxNoteBytes   = 4 << 10 // notes read for each file
-	maxText        = 300     // runes of a name, path, or version from the target
-	cardIDRunes    = 12      // runes of a build ID on a card
+	maxNoteBytes   = 4 << 10  // notes read for each file
+	maxGoInfoBytes = 64 << 20 // bytes that debug/elf can read from one file
+	maxText        = 300      // runes of a name, path, or version from the target
+	cardIDRunes    = 12       // runes of a build ID on a card
+	cardTextRunes  = 80       // runes of a module or a version on a card
 )
 
 // ELF constants that debug/elf also has. This file must not use debug/elf before the
@@ -60,22 +63,15 @@ var readGoInfo = buildinfo.Read
 // checks the ELF header before debug/elf sees the file. A file with no build ID note gets
 // the hash of the whole file within limits, or a reason in None.
 func ReadBuild(ctx context.Context, path string, limits HashLimits) Build {
-	f, err := os.Open(path)
+	f, st, err := openRegular(path)
 	if err != nil {
 		return Build{None: Clip(err.Error())}
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return Build{None: Clip(err.Error())}
-	}
-	if !st.Mode().IsRegular() {
-		return Build{None: "not a regular file"}
-	}
 	var b Build
 	if h, err := checkHeader(f, st.Size()); err == nil {
 		goID, gnuID := h.notes(f)
-		if info, err := readGoInfo(f); err == nil {
+		if info, err := readGoInfo(&budgetReader{f, maxGoInfoBytes}); err == nil {
 			b.Module, b.Version = Clip(info.Main.Path), Clip(info.Main.Version)
 			for _, s := range info.Settings {
 				switch s.Key {
@@ -102,27 +98,68 @@ func ReadBuild(ctx context.Context, path string, limits HashLimits) Build {
 // IsGo reports whether the file at path is a Go executable. It checks the ELF header
 // before debug/elf sees the file.
 func IsGo(path string) bool {
-	f, err := os.Open(path)
+	f, st, err := openRegular(path)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return false
-	}
 	if _, err := checkHeader(f, st.Size()); err != nil {
 		return false
 	}
-	_, err = readGoInfo(f)
+	_, err = readGoInfo(&budgetReader{f, maxGoInfoBytes})
 	return err == nil
+}
+
+var errNotRegular = errors.New("not a regular file")
+
+// openRegular opens a regular file and never blocks: a FIFO or a device is refused before
+// the open, the open does not wait, and the open file is checked again. A symbolic link,
+// such as /proc/<pid>/exe, counts as the file that it names.
+func openRegular(path string) (*os.File, os.FileInfo, error) {
+	if st, err := os.Stat(path); err != nil {
+		return nil, nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, nil, errNotRegular
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := f.Stat()
+	if err == nil && !st.Mode().IsRegular() {
+		err = errNotRegular
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, st, nil
+}
+
+var errBudget = fmt.Errorf("debug/elf read over %d MiB", maxGoInfoBytes>>20)
+
+// budgetReader fails after left bytes in total. debug/elf allocates only as it reads, so
+// the budget also bounds its memory.
+type budgetReader struct {
+	r    io.ReaderAt
+	left int64
+}
+
+func (b *budgetReader) ReadAt(p []byte, off int64) (int, error) {
+	if int64(len(p)) > b.left {
+		b.left = 0
+		return 0, errBudget
+	}
+	n, err := b.r.ReadAt(p, off)
+	b.left -= int64(n)
+	return n, err
 }
 
 // Line is the text of the BUILD line of a card. The build ID stops after 12 characters.
 func (b *Build) Line() string {
 	var parts []string
 	if b.Module != "" {
-		parts = append(parts, strings.TrimSpace("go "+b.Module+" "+b.Version))
+		parts = append(parts, strings.TrimSpace("go "+cardText(b.Module)+" "+cardText(b.Version)))
 	}
 	if b.Revision != "" {
 		r := "vcs " + cut(b.Revision, 7)
@@ -140,6 +177,14 @@ func (b *Build) Line() string {
 		parts = append(parts, "none: "+b.None)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// cardText cuts a module or a version to cardTextRunes. meta.json keeps maxText.
+func cardText(s string) string {
+	if r := []rune(s); len(r) > cardTextRunes {
+		return string(r[:cardTextRunes-1]) + "…"
+	}
+	return s
 }
 
 func cut(s string, n int) string {
@@ -318,6 +363,3 @@ func hashFile(ctx context.Context, f io.ReaderAt, size int64, limits HashLimits)
 		}
 	}
 }
-
-// maxGoInfoBytes is the budget of bytes that debug/elf can read from one file.
-const maxGoInfoBytes = 64 << 20

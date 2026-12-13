@@ -288,8 +288,9 @@ func TestBuildIDGoInfoBudget(t *testing.T) {
 	if n > maxGoInfoBytes {
 		t.Errorf("debug/elf read %d MiB, over the budget of %d MiB", n>>20, maxGoInfoBytes>>20)
 	}
-	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 3*maxGoInfoBytes {
-		t.Errorf("ReadBuild allocated %d MiB, want at most %d MiB", alloc>>20, 3*maxGoInfoBytes>>20)
+	// debug/elf grows its slice as it reads, so it allocates about 4 times what it reads.
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 5*maxGoInfoBytes {
+		t.Errorf("ReadBuild allocated %d MiB, want at most %d MiB", alloc>>20, 5*maxGoInfoBytes>>20)
 	}
 
 	n = 0
@@ -323,6 +324,16 @@ func TestBuildIDFIFO(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("ReadBuild or IsGo blocked on a FIFO for 5 s")
+	}
+
+	// A link to a regular file still works: the Job reads /proc/<pid>/exe.
+	file := writeFile(t, elf64(0, 0, nil))
+	link := filepath.Join(t.TempDir(), "exe")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	if b := ReadBuild(t.Context(), link, DefaultHashLimits); b.ID != sha256Of(t, file) {
+		t.Errorf("link to a regular file: build %+v, want the hash %s", b, sha256Of(t, file))
 	}
 }
 
