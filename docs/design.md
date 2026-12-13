@@ -465,7 +465,7 @@ The `release` workflow publishes the image and the chart to GitHub Packages for 
 
 ## Next: agent access (M3.5)
 
-This section is a proposal for review. No code exists for it yet.
+M3.5 is done (see "Milestones").
 
 M3 gives an agent one way to reach the crashes: HTTP through `kubectl port-forward`,
 with no authentication. M3.5 adds a second way that needs no port-forward for the MCP
@@ -653,7 +653,7 @@ Docs: quickstart table in "Ask Claude Code", and the table in section 5.
 
 ## Next: live inspection (M5)
 
-This section is a proposal for review. No code exists for it yet.
+M5 is done in 0.14.0 (see "Milestones").
 
 M1 to M3 start from a crash. M5 inspects a service that still runs. An agent asks for
 the stacks, a core, a CPU profile, or the process statistics of one container, and gets
@@ -1370,8 +1370,8 @@ L2-2 decided these points:
   passes, so the budget does not show how close a restart is.
 - A request that waited for a stopping Job on the same pod gets `Refused` by the
   cooldown when that Job ends. The message says when to try again, so it stays so.
-- `core` gets the rule of `live.maxPause` today, because it stops the process. L3
-  replaces it with the estimate from the memory size, as "Pause limits" says.
+- `core` got the rule of `live.maxPause` until L3, because it stops the process. L3
+  replaced it with the estimate from the memory size, as "Pause limits" says.
 - The controller rule helps only if the Job keeps the limit. L2-3 passes `live.maxPause`
   to the Job, and the Job stops the debugger at that time.
 
@@ -1420,8 +1420,8 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   a request that cannot run.
 - Stage A has `live.CorePID`: it writes the core with `gdb gcore` to `<dir>/core`, and
   the mapped files to `<dir>/root`, the layout of a crash. It has the guards of a stack
-  snapshot, in one shared function. The Job command `corectx inspect core` comes with the
-  upload in the last stage, where `make e2e-kind` runs a real Job.
+  snapshot, in one shared function. The Job command `corectx inspect core` calls it, and
+  `make e2e-kind` runs a real Job.
 - Step 4 of the last stage adds `corectx inspect core`. It reads the limits from the
   Job environment, dumps the core, uploads it as data extents, and deletes it, also after
   a failed upload. The core goes up before `card.md` and `meta.json`, so a result with
@@ -1451,8 +1451,7 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
 - The scratch folder of a core Job is `live.maxCoreSize` plus the per-file copy limit
   (1 GiB) plus 512 MiB. With the defaults, that is 3.5 GiB. The core file is deleted
   after the upload, also after a failed upload, and after a failed dump. The Job
-  command still comes in the last stage. That command must pass `live.maxCoreSize`
-  into the size test.
+  command passes `live.maxCoreSize` into the size test.
 - Stage C estimates the pause before the dump. The estimate is the resident size plus
   swap, divided by `live.dumpRate` (default 128 MiB each second). The dump time tracks
   that size, not VmSize. The Job refuses when twice the estimate plus 1 s, the time at
@@ -1466,8 +1465,8 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   `CoreDumpLimit` returns that limit, and `CorePID` passes it to `RunDebugger`.
 - The controller has no hostPID, so it cannot read the target size. It does not apply
   `live.maxPause` to core. It passes the rate and the budget to the Job. A failed
-  container choice is not a budget of 0. The controller refuses that Job. The last
-  stage must pass the rate, the budget, and the kill limit into the dump.
+  container choice is not a budget of 0. The controller refuses that Job. The Job
+  command passes the rate, the budget, and the kill limit into the dump.
 - Stage D drops a cached live core after `live.keepCores`. The drop runs at start and
   on a timer, and also on fetch. The age is the creation time in the ID, the same rule
   as the controller. A crash folder stays, and an old live ID is not downloaded again.
@@ -1480,9 +1479,9 @@ process with `gdb -batch -ex "gcore <file>"`, for C and for Go. It does not use 
   when that size is over `live.maxCoreSize` (default 2 GiB), when the free space is
   less than twice that size, or when the pause estimate is over the liveness rule above.
 - L3 needs M4 redaction (R1 and R2), because `get_locals` on a live core shows current
-  values of a healthy service. Redaction protects only what the MCP server returns. L3
-  must also settle the storage of live cores: who can read `live/` cores, how long they
-  stay, and whether they are encrypted.
+  values of a healthy service. Redaction protects only what the MCP server returns. The
+  decisions below settle the storage of live cores: who can read `live/` cores, how long
+  they stay, and whether they are encrypted.
 - gdb opens `/proc/<pid>/mem` for read and write. Without `DAC_OVERRIDE`, it cannot open
   it for a target with another user ID. The measurement below shows that gdb 16 then
   reads no memory, so the core is empty. It does not fall back to slower ptrace reads.
@@ -1733,7 +1732,8 @@ it keeps a byte. It refuses the stream in each of these cases:
 - The file length differs from `coreLength` in `meta.json`, or is over 1 TiB.
 - The sum of the extent lengths is over `live.maxCoreSize`.
 - The stream has more than 1,048,576 (2^20) extents. The Job refuses to upload more.
-  The last stage measures the real count on the Go target of criterion 22.
+  On amd64 with gdb 15.1 and ext4, a core of `hold`, the Go target of criterion 22, has
+  84 extents: 65 MiB of data in a length of 3310 MiB. The limit of 2^20 leaves a wide margin.
 - The stream does not end exactly after the end record: bytes follow it, or a read
   stops early.
 
@@ -1763,7 +1763,7 @@ core evicts its own Job. Done: in kind with Kubernetes 1.37.0, the kubelet count
 data. A file with a length of 2 GiB and 8 MiB of data stays in a scratch folder of
 64 MiB, and 96 MiB of data in the same folder is evicted. `make e2e-kind` checks both.
 
-Also in the last stage:
+Also done in the last stage:
 
 - The measurement test keeps only options a and d. `klauspost/compress` goes back to
   `// indirect` in `go.mod`.
@@ -1912,7 +1912,7 @@ The PR of this design has the commands that repeat the measurement.
 | 19 | From decision 4: `live.dumpRate` changes the estimate. Done in stage C: the same target is allowed at four times the rate | `TestSnapshotCoreProbeBudget` |
 | 20 | From decision 1: against the demo store, the read key of the MCP server cannot read a part of an unfinished upload under `live/` with `GetPart`, or the store has no `GetPart`. Done: the demo store has no `GetPart`, and the read key can neither list the uploads nor their parts | `TestLiveBucketKeys` in `make e2e-kind` |
 
-| 22 | From issue #91: for a Go target with a file length over 1 GiB, the object holds the data, not the length, and the MCP cache file is sparse. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main`. Done in step 5b: in kind, the core of `serve` had a length of 1.2 GiB and an object of 0.7 MiB. The cache file held 21 MiB on APFS, which fills gaps under about 64 MiB, so the check allows the object plus 64 MiB. ext4 keeps the holes | `TestLiveUploadSparseCore`, `TestLiveCoreExtents` in `make e2e-live`, and `make e2e-kind` |
+| 22 | From issue #91: for a Go target with a file length over 1 GiB, the object holds the data, not the length, and the MCP cache file is sparse. The core after the round trip is equal byte for byte, and dlv reads a stack down to `main.main`. Done in step 5b: `make e2e-kind` takes the core of `hold`, which has a 64 MiB heap and a 2 GiB readable reservation that it never touches. On the amd64 CI runner, the core had a length of 2257610432 bytes (2.10 GiB), the object 68606992 bytes, and the MCP cache 68608000 bytes on ext4. The check needs an object and a cache under one eighth of the length, and a cache of at most the object plus 64 MiB, because APFS fills gaps under about 64 MiB. ext4 keeps the holes | `TestLiveUploadSparseCore`, `TestLiveCoreExtents` in `make e2e-live`, and `make e2e-kind` |
 | 23 | From issue #91: the MCP server refuses an extent stream, and leaves no file, for each case of "The upload of a sparse core": a bad header, another format in `meta.json`, offsets out of order or overlapping, an extent past the length, a length that differs from `meta.json` or is over 1 TiB, extent data over `live.maxCoreSize`, more than 2^20 extents, and bytes after the end record or a short read. Also an extent of length 0 before the end record. Done in step 2 of the last stage | `TestFetchExtentsRefused` |
 
 Docs: `docs/configuration.md`, and the quickstart section.
@@ -2055,7 +2055,7 @@ milestone:
 | B1 | one size budget for each tool result, with a note when the result is cut | small | nothing |
 
 R1 comes first, because M5 L3 (the core snapshot) waits for it. R2 is needed for L3 too,
-and L3 must also settle the storage of live cores (see L3).
+and the decisions of L3 settle the storage of live cores (see L3).
 
 What redaction is, and what it is not: it protects the text that the MCP server gives to
 an agent, in tool results, resources, errors, and logs. It does not protect the core. The
@@ -2450,16 +2450,18 @@ rest".
    - **D1 (done, 0.13.0):** Go deadlocks.
    - **D2 (done, 0.13.0):** C lock cycles.
    - **B1 (done, 0.13.0):** one size budget for each tool result.
-6. **M5 (in progress):** live inspection of a running service. Each stage is built test
-   first.
+6. **M5 (done, 0.14.0):** live inspection of a running service. Each stage is built test
+   first. Two criteria are proven on kind only, not on a real cluster node: L3 criterion
+   15 and L4 criterion 7 (issue #50).
    - **L1a (done, 0.8.0):** `InspectRequest`, the approval policy, the controller, and a
      `ping` Job.
    - **L1b (done, 0.9.0):** process statistics, and the choice of container and process.
    - **L2 (done, 0.10.0):** live stack snapshot.
-   - **L3:** core snapshot. The design and its five decisions are done (10 December
-     2026). The redaction of M4 is in 0.12.0, and decision 5 is in 0.13.1.
-   - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is not
-     checked yet. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
+   - **L3 (done, 0.14.0):** core snapshot. The Job uploads the core as data extents to
+     the live bucket, with three keys: write for the Job, read for the MCP server, and
+     delete for the controller.
+   - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
+     on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 
 ## Findings from M2
 
