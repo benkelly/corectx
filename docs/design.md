@@ -2452,8 +2452,8 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1 is built. No code exists yet for the other
-stages.
+This section is a proposal for review. BL1 and BL2 are built. No code exists yet for the
+other stages.
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -2894,6 +2894,23 @@ only with `baselines.enabled`. The MCP server does not read the object yet.
 | 4 | The four roles have the verbs in the table above, and no role but the admin can delete | `make e2e-kind`: `baseline-rbac` |
 | 5 | The chart installs nothing of M6 without `baselines.enabled`, and refuses a bad `baselines.*` value | `helm template` check in `make lint` |
 
+What BL2 built:
+
+- `deploy/helm/corectx/templates/baselines.yaml` holds the resource, the policy
+  `corectx-inspectbaseline` and its binding, and the four roles. It also checks each
+  `baselines.*` value, also when `baselines.enabled` is false.
+- `spec.expected` holds `image`, `build`, `mapped`, and `ranges` (`threads`, `rssMiB`,
+  `files`). BL7 adds `names`, and BL8 adds `hotFunctions` and `threadRoles`. The rule
+  "only spec.approval can change" compares `spec.expected` as a whole, so a new item
+  needs no new rule.
+- `spec.sources` is optional, so that a person can write a baseline with `kubectl` before
+  the recorder of BL4 exists.
+- A name, a version, or a user name has no control or format character
+  (`^[^\p{Cc}\p{Cf}]+$`). A mapped path starts with `/`. `image` is a digest, with an
+  optional image name before `@`.
+- The MCP server gets the reader role in `live.namespaces`, or in every namespace, also
+  without `live.enabled`.
+
 ### BL3: compare build ID and mapped files at a crash
 
 The node agent records the owner of the pod: the controller owner reference, and for a
@@ -3158,6 +3175,8 @@ the reasons stay below, for the record.
    come first. Then a decision on BL5 to BL8, after use on the demo.
    - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the
      cards and in `meta.json`.
+   - **BL2 (done):** BL2 is built. The chart installs the `InspectBaseline` resource,
+     its admission policy, and its four roles with `baselines.enabled`.
 
 ## Findings from M2
 

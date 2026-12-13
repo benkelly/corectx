@@ -34,7 +34,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.maxJobsPerNode` | `2` | running inspection Jobs on one node |
 | `live.maxJobsPerCluster` | `10` | running inspection Jobs in the cluster |
 | `live.maxPause` | `5s` | the time limit of a kind that stops the process. The controller refuses such a request when this is more than half the liveness budget of the container |
-| `live.namespaces` | `[]` | namespaces where the MCP server can create requests, with one RoleBinding each. Empty means every namespace |
+| `live.namespaces` | `[]` | namespaces where the MCP server can create requests, with one RoleBinding each. Empty means every namespace. With `baselines.enabled`, also the namespaces where the MCP server can read baselines |
 | `live.maxOpenRequests` | `20` | the MCP server refuses a new request when this many are open in the namespace |
 | `live.bucket` | empty | a separate bucket for live results. Set it with `live.s3.existingSecret`, or leave both empty. Empty: live results go to `live/` in `s3.bucket`, with the keys of `s3.existingSecret` |
 | `live.s3.existingSecret` | empty | Secret with the keys of `live.bucket`: `write-access-key` and `write-secret-key` for the inspection Jobs, `read-access-key` and `read-secret-key` for the MCP server, `delete-access-key` and `delete-secret-key` for the controller. See "The live bucket" |
@@ -43,6 +43,13 @@ from chart values. The Terraform module sets the chart values.
 | `live.dumpRate` | `128Mi` | bytes each second for the core pause estimate. The estimate uses the resident size plus swap. gdb can hold the target for twice the estimate plus 1 s, and never later than 270 seconds, 30 s under the core Job deadline. The Job refuses a dump when that time is over the liveness budget |
 | `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The MCP server drops a cached live core after the same time. The chart and the controller refuse a shorter value than the longest Job deadline plus the shortest prune gap |
 | `live.controller.resources` | `{}` | controller resources |
+| `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. Preview: this version installs the resource only, and compares nothing |
+| `baselines.compare` | `[build, mapped, threads, rss, files]` | the items to compare: `build`, `mapped`, `threads`, `rss`, `files`, `names`, `hotFunctions`, `threadRoles`. A baseline can add items, never remove them |
+| `baselines.names` | `false` | compare the names of environment variables and arguments. Off by default, because of the privacy risk |
+| `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. A baseline can set a smaller value, never a larger one |
+| `baselines.show` | `[config, version, unknown]` | the hint classes that a card shows. The tool always shows all of them |
+| `baselines.recordings` | `5` | the number of sources that a proposal needs, from 1 to 20 |
+| `baselines.keepReplaced` | `168h` | how long a replaced baseline stays active after its successor is approved, in `h`, `m`, and `s` |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
 | `redaction.strict` | `false` | show no string, array, or map value of a crash core, only numbers, pointers, names, and types. Live cores always use it |
 | `redaction.patterns` | `[]` | more regular expressions (Go RE2). Each match shows `<redacted>`. 100 entries at most, of 500 characters at most. The built-in rules always stay |
@@ -153,6 +160,44 @@ type. Kubernetes then deletes every `InspectRequest` object in the cluster. You 
 open requests and the finished requests of the last 24 hours. From the release with the
 controller, the lasting record of each inspection is its "live request" log event.
 
+## Baseline roles
+
+A baseline is the approved, expected state of one app. With `baselines.enabled`, the
+chart installs four cluster roles. Bind them in each namespace with apps:
+
+| Role | Verbs on `InspectBaseline` | Who |
+| --- | --- | --- |
+| `corectx-baseline-reader` | get, list, watch | the MCP server, and people who read baselines |
+| `corectx-baseline-recorder` | the reader verbs, and create | app owners and agents |
+| `corectx-baseline-approver` | the recorder verbs, and update and patch | people who know the app |
+| `corectx-baseline-admin` | the reader verbs, and delete | a small group |
+
+Give the approver role only to people, never to an identity that an AI agent can use.
+Only the admin can delete a baseline, because a delete turns a comparison off.
+
+An admission policy and the schema enforce these rules:
+
+- On create, `spec.recorder` must be your own user name, and the baseline must have no
+  approval.
+- `spec.approval.by` must be your own user name, and must not be the recorder. A baseline
+  has no break-glass.
+- Only `spec.approval` can change after create, and an approval cannot change. The
+  schema holds this rule, so it also applies when the policy is missing.
+- A baseline cannot get an owner reference or a new finalizer.
+
+Each string has a pattern and a maximum length. A build ID is `gnu:<hex>`, `go:<id>`, or
+`sha256:<hex>`. A path has 300 characters at most. A baseline lists 512 mapped files and
+20 sources at most. A source is a crash ID or a live ID. A range with `min` over `max` is
+refused.
+
+```sh
+kubectl -n shop create rolebinding corectx-baseline-recorders --clusterrole corectx-baseline-recorder --group dev-team
+kubectl -n shop create rolebinding corectx-baseline-approvers --clusterrole corectx-baseline-approver --group sre-team
+```
+
+If you set `baselines.enabled` to `false`, or uninstall the chart, Helm deletes the
+resource type. Kubernetes then deletes every `InspectBaseline` object in the cluster.
+
 ## Terraform variables
 
 The module in `deploy/terraform` installs the chart with the `helm` provider. You
@@ -173,6 +218,7 @@ configure the provider. The module needs these variables:
 | `live_allow_core` | `live.allowCore` |
 | `live_max_core_size` | `live.maxCoreSize` |
 | `live_dump_rate` | `live.dumpRate` |
+| `baselines_enabled` | `baselines.enabled` |
 | `redaction_names`, `redaction_patterns`, `redaction_strict` | `redaction.*` |
 | `extra_values` | any other value, deep-merged |
 
