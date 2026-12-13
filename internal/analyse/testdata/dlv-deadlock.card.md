@@ -2,6 +2,7 @@
 
 ```text
 CRASH    SIGABRT in deadlock (go)
+BUILD    go example.com/deadlock v1.8.2, vcs a1b2c3d, go:Xk3f9aB2c...
 WHERE    possible deadlock: all 54 goroutines with application code wait
 WAITS    52 chan receive
          1 sync.Mutex.Lock

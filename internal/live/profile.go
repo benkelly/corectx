@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Perf is what perf script printed, folded: each stack from the root to the leaf, joined
@@ -85,6 +86,8 @@ type ProfileOptions struct {
 	Run     Debugger // runs perf record, then perf script
 	Copy    func(pid int, dir string) (exe string, skipped []Skip, err error)
 	Dir     string
+	// Deadline is the end of the Job. Zero means no deadline.
+	Deadline time.Time
 }
 
 // Profile picks the process of a container, and samples it with perf.

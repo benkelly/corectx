@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/benkelly/corectx/internal/testbin"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden card files")
@@ -24,8 +26,11 @@ func TestCards(t *testing.T) {
 		// gdb 16 with the container's libraries as sysroot, captured in the kind demo.
 		{"gdb-uaf-k8s", Crash{Runtime: "c", Process: "uaf", Signal: "SIGSEGV",
 			Time: time.Date(2026, 12, 7, 14, 27, 29, 0, time.UTC), Node: "corectx-control-plane",
-			Pod: "demo/uaf-dcmtc (container uaf)", Image: "sha256:8a8b9b5e320e"}, parseGDB},
-		{"dlv-deadlock", Crash{Runtime: "go", Process: "deadlock", Signal: "SIGABRT"}, parseDLV},
+			Pod: "demo/uaf-dcmtc (container uaf)", Image: "sha256:8a8b9b5e320e",
+			Build: &Build{ID: "gnu:3c4f2a9e8b1d7c6a5f4e3d2c1b0a9f8e7d6c5b4a"}}, parseGDB},
+		{"dlv-deadlock", Crash{Runtime: "go", Process: "deadlock", Signal: "SIGABRT",
+			Build: &Build{ID: "go:Xk3f9aB2c7dE/0Jq4h5Lm8nP/zR6tY1uV3wX/kM9pQ2sT4vW", Module: "example.com/deadlock",
+				Version: "v1.8.2", Revision: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"}}, parseDLV},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -104,10 +109,7 @@ func TestFrameWithoutDebugger(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	cBinary := filepath.Join(t.TempDir(), "app")
 	os.WriteFile(cBinary, []byte("not a Go binary"), 0o755)
-	goBinary, err := os.Executable() // the test binary is a Go binary
-	if err != nil {
-		t.Fatal(err)
-	}
+	goBinary, _ := testbin.Go(t)
 	for _, tc := range []struct{ binary, tool string }{{cBinary, "gdb"}, {goBinary, "dlv"}} {
 		_, err := FrameVars(t.Context(), "core", tc.binary, "", "1", 0, "args")
 		if err == nil || !strings.Contains(err.Error(), tc.tool) || !strings.Contains(err.Error(), "install") {

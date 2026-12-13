@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/benkelly/corectx/internal/testbin"
 )
 
 var coreMeta = ResultMeta{Time: "2026-12-08T12:00:00Z", Namespace: "demo", Pod: "spin", Kind: "core", Node: "n1"}
@@ -39,7 +41,7 @@ func coreOpts(t *testing.T, d *fakeDebugger, exe string, size int) SnapshotOptio
 // TestSnapshotCore: gdb writes the core with gcore, for C and for Go, with the same guards
 // as a stack snapshot. The card shows the size and the dump time (L3 criterion 6).
 func TestSnapshotCorePause(t *testing.T) {
-	goExe, _ := os.Executable() // the test binary is a Go binary
+	goExe, _ := testbin.Go(t)
 	for _, exe := range []string{"/bin/sh", goExe} {
 		p := newFakeProc(t)
 		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)

@@ -43,6 +43,7 @@ type Crash struct {
 	Node  string
 	Pod   string
 	Image string
+	Build *Build `json:",omitempty"`
 }
 
 // Run analyses core with the debugger that matches binary. If sysroot is set, gdb loads

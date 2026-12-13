@@ -186,7 +186,7 @@ func (a *Agent) ship(ctx context.Context, dir string) error {
 			return err
 		}
 		a.enrich(ctx, m)
-		md, crash := card(dir, m)
+		md, crash := card(ctx, dir, m)
 		if crash != nil {
 			b, err := json.Marshal(crash)
 			if err != nil {
@@ -260,7 +260,7 @@ func (a *Agent) enrich(ctx context.Context, m *Meta) {
 }
 
 // card returns the Markdown card, and the parsed crash if the analysis worked.
-func card(dir string, m *Meta) (string, *analyse.Crash) {
+func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
 	c, err := analyse.Run(filepath.Join(dir, "core"), filepath.Join(dir, "binary"), filepath.Join(dir, "root"))
 	if err != nil {
 		return fmt.Sprintf("# corectx crash card\n\nAnalysis failed: %v\n", err), nil

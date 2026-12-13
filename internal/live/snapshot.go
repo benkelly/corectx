@@ -51,6 +51,8 @@ type SnapshotOptions struct {
 	DumpRate int64
 	// Budget is the liveness budget of the container. 0 means the container has no probe.
 	Budget time.Duration
+	// Deadline is the end of the Job. Zero means no deadline.
+	Deadline time.Time
 }
 
 // Snapshot picks the process of a container, and takes the stacks of all its threads.
