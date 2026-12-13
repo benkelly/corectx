@@ -32,8 +32,11 @@ for m in 2 3 self; do
 	mv core core.lock-$m
 done
 
-corectx analyse core.uaf uaf
+corectx analyse core.uaf uaf | tee card.uaf
+grep -qE "^BUILD    gnu:[0-9a-f]{8}\.\.\.$" card.uaf || { echo "e2e: the uaf card has no BUILD line with a GNU build ID" >&2; exit 1; }
 corectx analyse core.deadlock deadlock | tee card.deadlock
+# go build main.go records no main module, so the line can hold only the Go build ID.
+grep -qE "^BUILD    (go .*, )?go:.{9}\.\.\.$" card.deadlock || { echo "e2e: the deadlock card has no BUILD line with a Go build ID" >&2; exit 1; }
 grep -q "WHERE    possible deadlock" card.deadlock || { echo "e2e: the deadlock card names no deadlock" >&2; exit 1; }
 corectx analyse core.idle idle | tee card.idle
 if grep -q deadlock card.idle; then echo "e2e: the idle server card names a deadlock" >&2; exit 1; fi

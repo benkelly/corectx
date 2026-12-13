@@ -49,6 +49,12 @@ THREADS  8 total → 4 unique stacks
   1     other                  pause → canceller  [ids: 5]
 ```
 
+The example is from a version before the `BUILD` line. A card now has a `BUILD` line
+after `IMAGE`, for example `BUILD    gnu:56100a8c...`. It names the build that crashed:
+the GNU build ID (`gnu:`), the Go build ID (`go:`) with the module, version, and VCS
+revision, or a SHA-256 of the file (`sha256:`). The card shows the first 12 characters of the ID. `meta.json` has the
+full value under `build`.
+
 The card merges threads that have the same stack. It shows the crashing thread first,
 then threads that wait on a lock, then other threads, and runtime-only threads last.
 

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Perf is what perf script printed, folded: each stack from the root to the leaf, joined
@@ -85,6 +86,8 @@ type ProfileOptions struct {
 	Run     Debugger // runs perf record, then perf script
 	Copy    func(pid int, dir string) (exe string, skipped []Skip, err error)
 	Dir     string
+	// Deadline is the end of the Job. Zero means no deadline.
+	Deadline time.Time
 }
 
 // Profile picks the process of a container, and samples it with perf.
@@ -142,6 +145,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	}
 	stdout, _ := splitStderr(out)
 	p := ParsePerf(before.Comm, stdout)
+	m.Build = readBuild(ctx, copiedExe(proc, pid, sysroot), o.Deadline)
 
 	var b strings.Builder
 	b.WriteString("# corectx profile card\n\n```text\n")
@@ -149,6 +153,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	if m.Time != "" {
 		fmt.Fprintf(&b, "WHEN     %s\n", m.Time)
 	}
+	fmt.Fprintf(&b, "BUILD    %s\n", m.Build.Line())
 	fmt.Fprintf(&b, "SAMPLES  %d in %d s at 99 Hz\n", p.Samples, o.Seconds)
 	fmt.Fprintf(&b, "WHY      %s\n", reason)
 	if p.Samples == 0 {

@@ -828,7 +828,7 @@ func TestCoreJobScratch(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-0", UID: "u1"},
 		Spec: corev1.PodSpec{NodeName: "n1", Containers: []corev1.Container{{Name: "app"}}}}
 	for _, maxCore := range []int64{0, 2 << 30, 1 << 30} {
-		c := &Controller{Namespace: "corectx", Image: "img", MaxCoreSize: maxCore}
+		c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img", MaxCoreSize: maxCore}
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 			Spec: Spec{Kind: "core", Pod: "web-0", Requester: "alice", Container: "app"}}
 		j := c.job(r, pod)
@@ -854,7 +854,7 @@ func TestCoreJobScratch(t *testing.T) {
 			t.Errorf("maxCore %d: env %q, %v; want %d bytes", maxCore, raw, err, configured)
 		}
 	}
-	c := &Controller{Namespace: "corectx", Image: "img", MaxCoreSize: 2 << 30}
+	c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img", MaxCoreSize: 2 << 30}
 	r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 		Spec: Spec{Kind: "stacks", Pod: "web-0", Requester: "alice"}}
 	j := c.job(r, pod)
@@ -970,7 +970,7 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 	if stacks.get(t, "s1").Status.Phase != Refused {
 		t.Errorf("stacks: %s; want Refused by live.maxPause", stacks.get(t, "s1").Status.Phase)
 	}
-	sj := (&Controller{Namespace: "corectx", Image: "img"}).job(&Request{
+	sj := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(&Request{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "shop", UID: "uid-s1"},
 		Spec:       Spec{Kind: "stacks", Pod: "web-1", Requester: "alice"}}, stackPod("web-1", "n1", "u2", nil))
 	for _, v := range sj.Spec.Template.Spec.Containers[0].Env {
@@ -985,7 +985,7 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 func TestCoreBudgetPickError(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-0", UID: "u1"},
 		Spec: corev1.PodSpec{NodeName: "n1", Containers: []corev1.Container{{Name: "app"}, {Name: "sidecar"}}}}
-	c := &Controller{Namespace: "corectx", Image: "img"}
+	c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img"}
 	r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 		Spec: Spec{Kind: "core", Pod: "web-0", Requester: "alice"}}
 	j := c.job(r, pod)
@@ -1116,7 +1116,7 @@ func TestCoreJobCleanUp(t *testing.T) {
 	for kind, want := range map[string]int32{"core": 60, "stacks": 3600} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 			Spec: Spec{Kind: kind, Pod: "web-0", Requester: "alice", Container: "app"}}
-		if ttl := (&Controller{Namespace: "corectx", Image: "img"}).job(r, pod).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
+		if ttl := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(r, pod).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
 			t.Errorf("%s: ttlSecondsAfterFinished %d; want %d", kind, *cmp.Or(ttl, new(int32)), want)
 		}
 	}

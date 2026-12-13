@@ -59,6 +59,7 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 		return nil, "", dropCore(core, err)
 	}
 	linkBinary(proc, pid, root, filepath.Join(o.Dir, "binary"))
+	m.Build = readBuild(ctx, copiedExe(proc, pid, root), o.Deadline)
 	size := fmt.Sprintf("%.1f MiB", float64(st.Size())/(1<<20))
 	var b strings.Builder
 	b.WriteString("# corectx core card\n\n```text\n")
@@ -72,6 +73,7 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 	if m.Node != "" {
 		fmt.Fprintf(&b, "NODE     %s\n", m.Node)
 	}
+	fmt.Fprintf(&b, "BUILD    %s\n", m.Build.Line())
 	fmt.Fprintf(&b, "PAUSE    %d ms\nSIZE     %s\nWHY      %s\n", d.pause.Milliseconds(), size, reason)
 	if d.note != "" {
 		label := "STATE    "
@@ -219,18 +221,27 @@ func coreRunLimit(proc fs.FS, pid int, o SnapshotOptions) time.Duration {
 	return CoreDumpLimit(dumpEstimate((p.RSSKB+p.SwapKB)<<10, o.DumpRate))
 }
 
-// linkBinary links dst to the copy of the executable of pid in root, the copy that the
-// device and inode check passed. With no such copy, there is no binary.
+// linkBinary links dst to the copy of the executable of pid in root. With no copy, there
+// is no binary.
 func linkBinary(proc fs.FS, pid int, root, dst string) {
+	if src := copiedExe(proc, pid, root); src != "" {
+		os.Link(src, dst)
+	}
+}
+
+// copiedExe returns the path of the copy of the executable of pid in root, the copy that
+// the device and inode check passed, or "" if there is no copy.
+func copiedExe(proc fs.FS, pid int, root string) string {
 	target, err := fs.ReadLink(proc, fmt.Sprintf("%d/exe", pid))
 	rel := strings.TrimPrefix(target, "/")
 	if err != nil || !filepath.IsLocal(rel) {
-		return
+		return ""
 	}
 	src := filepath.Join(root, rel)
-	if st, err := os.Lstat(src); err == nil && st.Mode().IsRegular() {
-		os.Link(src, dst)
+	if st, err := os.Lstat(src); err != nil || !st.Mode().IsRegular() {
+		return ""
 	}
+	return src
 }
 
 // CoreResult is the work of a core Job. It dumps the core into o.Dir, in the layout of a

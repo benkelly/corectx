@@ -11,22 +11,25 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/benkelly/corectx/internal/analyse"
 )
 
 // Meta describes one captured crash. It is stored next to the core as meta.json.
 type Meta struct {
-	ID          string    `json:"id"`
-	Time        time.Time `json:"time"`
-	PID         int       `json:"pid"`
-	Signal      int       `json:"signal"`
-	ContainerID string    `json:"container_id,omitempty"`
-	Node        string    `json:"node,omitempty"`
-	Namespace   string    `json:"namespace,omitempty"`
-	Pod         string    `json:"pod,omitempty"`
-	Container   string    `json:"container,omitempty"`
-	Image       string    `json:"image,omitempty"`
-	ImageID     string    `json:"image_id,omitempty"`
-	Errors      []string  `json:"errors,omitempty"`
+	ID          string         `json:"id"`
+	Time        time.Time      `json:"time"`
+	PID         int            `json:"pid"`
+	Signal      int            `json:"signal"`
+	ContainerID string         `json:"container_id,omitempty"`
+	Node        string         `json:"node,omitempty"`
+	Namespace   string         `json:"namespace,omitempty"`
+	Pod         string         `json:"pod,omitempty"`
+	Container   string         `json:"container,omitempty"`
+	Image       string         `json:"image,omitempty"`
+	ImageID     string         `json:"image_id,omitempty"`
+	Build       *analyse.Build `json:"build,omitempty"`
+	Errors      []string       `json:"errors,omitempty"`
 }
 
 var containerIDRe = regexp.MustCompile(`[0-9a-f]{64}`)

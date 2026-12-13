@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/minio/minio-go/v7"
 	authv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,6 +52,8 @@ type ResultMeta struct {
 	// A core result names the format of its core object, and the length of the file.
 	CoreFormat string `json:"coreFormat,omitempty"`
 	CoreLength int64  `json:"coreLength,omitempty"`
+	// Build names the build of the executable, or says why there is no build.
+	Build *analyse.Build `json:"build,omitempty"`
 }
 
 // PingResult returns the files of a ping result: card.md and meta.json.

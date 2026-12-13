@@ -1,6 +1,8 @@
 package capture
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -106,5 +108,32 @@ func TestFillFindsRestartedContainer(t *testing.T) {
 	}
 	if l.fill(&Meta{}) {
 		t.Errorf("empty container ID matched a pod")
+	}
+}
+
+// TestMetaBuild: the node agent reads the build ID from binary, after the helper ends,
+// and meta.json has it under build, also when the analysis fails.
+func TestMetaBuild(t *testing.T) {
+	dir := t.TempDir()
+	bin := []byte("a binary with no ELF header")
+	os.WriteFile(filepath.Join(dir, "binary"), bin, 0o600)
+	os.WriteFile(filepath.Join(dir, "core"), []byte("CORE"), 0o600)
+	m := &Meta{ID: "1796648520-42"}
+	card(t.Context(), dir, m)
+	if err := writeMeta(dir, m); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Build struct {
+			ID string `json:"id"`
+		} `json:"build"`
+	}
+	sum := sha256.Sum256(bin)
+	if err := json.Unmarshal(b, &raw); err != nil || raw.Build.ID != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Errorf("meta.json %s: want build.id sha256:%x", b, sum)
 	}
 }

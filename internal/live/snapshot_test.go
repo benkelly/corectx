@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/benkelly/corectx/internal/testbin"
 )
 
 // fakeDebugger returns out, and records the command.
@@ -87,7 +88,7 @@ func TestSnapshotStacksC(t *testing.T) {
 func TestSnapshotStacksGo(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "deadlock", cgroupOf(cid), 20, 1000, 3, 100)
-	exe, _ := os.Executable() // a Go binary, so the snapshot uses dlv
+	exe, _ := testbin.Go(t) // a Go binary, so the snapshot uses dlv
 	d := &fakeDebugger{out: fixture(t, "dlv-deadlock.txt")}
 	files, _, err := Snapshot(t.Context(), p.fs(), cid, "", snapshotOpts(d, exe, nil), stacksMeta)
 	if err != nil {

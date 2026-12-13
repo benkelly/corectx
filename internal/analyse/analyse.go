@@ -4,7 +4,6 @@ package analyse
 import (
 	"bytes"
 	"context"
-	"debug/buildinfo"
 	"fmt"
 	"io/fs"
 	"os/exec"
@@ -43,6 +42,7 @@ type Crash struct {
 	Node  string
 	Pod   string
 	Image string
+	Build *Build `json:",omitempty"`
 }
 
 // Run analyses core with the debugger that matches binary. If sysroot is set, gdb loads
@@ -54,7 +54,7 @@ func Run(core, binary, sysroot string) (*Crash, error) {
 	}
 	c := &Crash{Runtime: "c", Process: comm, Signal: signalName(sig)}
 	cmds, parse := crashCommands(), parseGDB
-	if isGo(binary) {
+	if IsGo(binary) {
 		c.Runtime, cmds, parse = "go", []string{"goroutines -t 50"}, parseDLV
 	}
 	out, err := debug(context.Background(), c.Runtime == "go", core, binary, sysroot, cmds...)
@@ -75,7 +75,7 @@ func FrameVars(ctx context.Context, core, binary, sysroot, thread string, frame 
 	if !digits.MatchString(thread) || frame < 0 || (what != "args" && what != "locals") {
 		return "", fmt.Errorf("bad request: thread %q, frame %d, %q", thread, frame, what)
 	}
-	if isGo(binary) {
+	if IsGo(binary) {
 		out, err := debug(ctx, true, core, binary, sysroot, fmt.Sprintf("goroutine %s frame %d %s", thread, frame, what))
 		if err != nil {
 			return "", err
@@ -100,11 +100,6 @@ func FrameVars(ctx context.Context, core, binary, sysroot, thread string, frame 
 		return "", fmt.Errorf("gdb: %s", strings.TrimSpace(out))
 	}
 	return strings.TrimSpace(after), nil
-}
-
-func isGo(binary string) bool {
-	_, err := buildinfo.ReadFile(binary)
-	return err == nil
 }
 
 // debug runs debugger commands on a core in batch mode and returns the combined output.

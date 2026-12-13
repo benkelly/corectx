@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/benkelly/corectx/internal/analyse"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -105,14 +105,7 @@ func ReadProc(proc fs.FS, pid int) (Proc, error) {
 
 // CleanName replaces control and format characters with "?". A process sets its own name
 // with prctl, so the name is text from the target, and it goes into cards for an agent.
-func CleanName(s string) string {
-	return strings.Map(func(c rune) rune {
-		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
-			return '?'
-		}
-		return c
-	}, strings.ToValidUTF8(s, "?"))
-}
+func CleanName(s string) string { return analyse.CleanName(s) }
 
 // maxListed is the number of processes that a card or an error names.
 const maxListed = 20
@@ -333,6 +326,7 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 
 	summary := fmt.Sprintf("%s (pid %d): CPU avg %.1f%%, max %.1f%%, rss %s", chosen.Comm, chosen.PID, avgCPU, maxCPU, mib(last.RSSKB))
 	m.Summary = summary
+	m.Build = &analyse.Build{None: "stats reads no executable"}
 	meta, _ := json.Marshal(m)
 	stats, _ := json.Marshal(struct {
 		PID     int      `json:"pid"`
