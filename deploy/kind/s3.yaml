@@ -4,14 +4,26 @@ kind: Namespace
 metadata:
   name: corectx
 ---
+# The root key of the store, for the admin API only.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: corectx-s3-root
+  namespace: corectx
+stringData:
+  access-key: corectx-demo
+  secret-key: corectx-demo-secret
+---
+# The key of the node agent and the MCP server: a user that scripts/demo and
+# scripts/e2e-kind create, which owns the crash bucket and nothing else.
 apiVersion: v1
 kind: Secret
 metadata:
   name: corectx-s3
   namespace: corectx
 stringData:
-  access-key: corectx-demo
-  secret-key: corectx-demo-secret
+  access-key: corectx-agent
+  secret-key: corectx-agent-secret
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -36,10 +48,10 @@ spec:
           env:
             - name: ROOT_ACCESS_KEY
               valueFrom:
-                secretKeyRef: {name: corectx-s3, key: access-key}
+                secretKeyRef: {name: corectx-s3-root, key: access-key}
             - name: ROOT_SECRET_KEY
               valueFrom:
-                secretKeyRef: {name: corectx-s3, key: secret-key}
+                secretKeyRef: {name: corectx-s3-root, key: secret-key}
           ports:
             - containerPort: 7070
           volumeMounts:

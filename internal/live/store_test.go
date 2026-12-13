@@ -1,8 +1,9 @@
 //go:build store
 
 // TestLiveBucketKeys applies deploy/live-bucket-policy.json to a real S3 store and checks
-// the rights of the three keys of the live bucket (L3 criteria 18 and 20). make e2e-kind
-// runs it against the demo store, with the users that it creates.
+// the rights of the three keys of the live bucket (L3 criteria 18 and 20), and of the
+// node agent's key (criterion 12). make e2e-kind runs it against the demo store, with the
+// users that it creates.
 package live
 
 import (
@@ -86,7 +87,7 @@ func TestLiveBucketKeys(t *testing.T) {
 	key := func(name string) storeKey {
 		return storeKey{os.Getenv("CORECTX_TEST_" + name + "_KEY"), os.Getenv("CORECTX_TEST_" + name + "_SECRET")}
 	}
-	root, job, mcp, ctl := key("ROOT"), key("JOB"), key("MCP"), key("CONTROLLER")
+	root, job, mcp, ctl, agent := key("ROOT"), key("JOB"), key("MCP"), key("CONTROLLER"), key("AGENT")
 	policy, err := os.ReadFile("../../deploy/live-bucket-policy.json")
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +116,7 @@ func TestLiveBucketKeys(t *testing.T) {
 	}
 
 	id := "live/1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8/"
-	jc, mc, cc := job.client(t), mcp.client(t), ctl.client(t)
+	jc, mc, cc, ac := job.client(t), mcp.client(t), ctl.client(t), agent.client(t)
 	// An unfinished upload of the job key, for the checks of the read and delete keys.
 	jcore := minio.Core{Client: jc}
 	upload, err := jcore.NewMultipartUpload(ctx, liveBucket, id+"open", minio.PutObjectOptions{})
@@ -167,6 +168,13 @@ func TestLiveBucketKeys(t *testing.T) {
 			}
 			return err
 		}},
+		// Criterion 12: the node agent's key uses the crash bucket, and not the live bucket.
+		{"agent key: write a crash card", true, func() error { return putIn(ac, crashBucket, "1796653024-10256/card.md", 1) }},
+		{"agent key: read a crash card", true, func() error { return readFrom(ac, crashBucket, "1796653023-10255/card.md") }},
+		{"agent key: list the crash bucket", true, func() error { return listIn(ac, crashBucket, "") }},
+		{"agent key: read a core", false, func() error { return readAll(ac, id+"core") }},
+		{"agent key: list live/", false, func() error { return list(ac, "live/") }},
+		{"agent key: write a file", false, func() error { return put(ac, id+"x", 1) }},
 		// Criterion 20: the read key cannot read or find an unfinished upload.
 		{"read key: read a core", true, func() error { return readAll(mc, id+"core") }},
 		{"read key: list live/", true, func() error { return list(mc, "live/") }},

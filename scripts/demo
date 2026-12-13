@@ -83,6 +83,11 @@ helm --kube-context "kind-$CLUSTER" upgrade --install corectx deploy/helm/corect
 # The image tag stays "dev", so restart to pick up a rebuilt image.
 k -n corectx rollout restart ds/corectx-agent deploy/corectx-mcp
 k -n corectx rollout status deploy/s3 --timeout=180s
+# The key of deploy/kind/s3.yaml for the node agent and the MCP server: a user that owns
+# the crash bucket, with no rights on other buckets (L3 criterion 12).
+admin() { k -n corectx exec deploy/s3 -- versitygw admin -a corectx-demo -s corectx-demo-secret --er http://127.0.0.1:7071 "$@"; }
+admin list-users | grep -qw corectx-agent || admin create-user -a corectx-agent -s corectx-agent-secret -r user
+admin list-buckets | grep -q '^corectx ' || admin create-bucket --bucket corectx --owner corectx-agent
 k -n corectx rollout status ds/corectx-agent --timeout=180s
 k -n corectx rollout status deploy/corectx-mcp --timeout=180s
 

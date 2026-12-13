@@ -1806,7 +1806,11 @@ complete. A store can need more, so a test against the store proves each key.
 Each of the three keys also gets `s3:GetBucketLocation` on the bucket, so that minio-go
 can find the region of the bucket on AWS S3.
 
-The node agent gets none of them. No key gets `s3:GetIncompleteUpload`,
+The node agent gets none of them. It keeps the key of `s3.existingSecret`, which it
+shares with the MCP server for crashes, and that key has no rights on the live bucket.
+On the demo store, it is the user `corectx-agent` with the role `user`. The admin API
+makes it the owner of the crash bucket, so it has all rights there and none on other
+buckets. No key gets `s3:GetIncompleteUpload`,
 `s3:ListMultipartUploadParts`, or bucket settings.
 
 `deploy/live-bucket-policy.json` is this table as a bucket policy, with the placeholders
@@ -1902,7 +1906,7 @@ The PR of this design has the commands that repeat the measurement.
 | 9 | The Job streams the core from its file to S3, so a 2 GiB core uploads within the Job memory limit of 1 GiB. Done: `UploadCore` sends the extent stream in parts of 16 MiB. For 192 MiB of data, the heap grows by less than 128 MiB | `TestUploadFileStreams` |
 | 10 | From decision 4: for a target with uid 1000, the core holds the heap of the target, not zeros. Done in stage A: a Job with only the capabilities of `core` writes a core whose stack reaches `main` | `TestLiveSnapshotCoreOtherUser` in `make e2e-live` |
 | 11 | From decision 4: the estimate uses the measured dump rate, and refuses a target over the budget with both numbers. Done in stage C. The error names the estimate, the kill limit, and the budget | `TestSnapshotCoreProbeBudget` |
-| 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it. Done for the Jobs and the MCP server: `live.bucket` and `live.s3.existingSecret`. On the demo store, a user key with no statement in the policy of a bucket has no rights there: the crash bucket checks of `TestLiveBucketKeys`. In the demo, the node agent still uses the root key, so its part of the criterion is open | `TestControllerLiveBucketKeys`, `TestS3StoreLiveBucket`, `make e2e-kind` |
+| 12 | From decision 1: the Job writes to the live bucket with its own key, and the node agent's key cannot read it. Done. The Jobs and the MCP server: `live.bucket` and `live.s3.existingSecret`. The node agent: in the demo and in `make e2e-kind`, the Secret `corectx-s3` holds the key of the user `corectx-agent`, which owns the crash bucket. Against the demo store, that key writes, reads, and lists the crash bucket, and cannot list, read, or write the live bucket. A user key with no statement in the policy of a bucket has no rights there: the crash bucket checks of the live keys | `TestControllerLiveBucketKeys`, `TestS3StoreLiveBucket`, `TestLiveBucketKeys` in `make e2e-kind` |
 | 13 | From decision 2: the controller deletes `live/<id>/` after `live.keepCores`, and the MCP server drops a live core from its cache after the same time. Done for the controller: the age comes from the creation time in the ID, and it prunes every `live.keepCores` divided by two, at most every hour. Done for the cache in stage D: the drop runs at start and on a timer, with no fetch | `TestPruneLive`, `TestS3LivePrune`, `TestPruneLiveCache`, `TestPruneLiveCacheIdle`, and the prune check in `make e2e-kind` |
 | 14 | From decision 5: for a C target with uid 1000, `snapshot_stacks` shows every frame, and the kind check of `gcore` finds the memory of the target in the core (done in 0.13.1, #57) | `TestSnapshotStacksOtherUser`, `make e2e-kind`: `capabilities` |
 | 15 | The dump rate holds on a real node, for 1 GiB. Not proven on a real cluster node: the rate is measured in Docker on one machine, and the core flow runs in kind only. See issue #50 | manual |

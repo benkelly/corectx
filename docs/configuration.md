@@ -85,6 +85,10 @@ the creation time in the ID. The chart and the controller refuse a value shorter
 from once a minute to once an hour, so a result can stay up to one hour longer.
 `make e2e-kind` runs in this mode on the demo store.
 
+The node agent and the MCP server use the key of `s3.existingSecret` for crashes. Give
+that key no rights on the live bucket. In the demo, `scripts/demo` creates the user
+`corectx-agent` for that key, and makes it the owner of the crash bucket only.
+
 The policy also gives each key `s3:GetBucketLocation` on the bucket. minio-go asks for
 the region of a bucket when its client has no region, and on AWS S3 a denied answer can
 send the requests to the wrong region.
