@@ -77,7 +77,11 @@ func (l *podList) fill(m *Meta) bool {
 type kube struct {
 	base   string
 	client *http.Client
+	token  string // the token file
 }
+
+// kubeTimeout bounds each read of the owner, so that a slow API server cannot hold a crash.
+var kubeTimeout = 5 * time.Second
 
 func newKube() (*kube, error) {
 	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
@@ -95,6 +99,7 @@ func newKube() (*kube, error) {
 	return &kube{
 		base:   "https://" + net.JoinHostPort(host, port),
 		client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}},
+		token:  saDir + "/token",
 	}, nil
 }
 
@@ -105,7 +110,7 @@ func (k *kube) podsOnNode(ctx context.Context, node string) (*podList, error) {
 		return nil, err
 	}
 	// The kubelet rotates the token file, so read it for each request.
-	token, err := os.ReadFile(saDir + "/token")
+	token, err := os.ReadFile(k.token)
 	if err != nil {
 		return nil, err
 	}

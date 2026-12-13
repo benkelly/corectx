@@ -14,6 +14,7 @@ import (
 	"time"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -645,6 +646,37 @@ func TestProcessStatsFull(t *testing.T) {
 	if j := e.jobFor(t, "approved"); j == nil || !slices.Equal(j.Spec.Template.Spec.Containers[0].SecurityContext.Capabilities.Add,
 		[]corev1.Capability{"DAC_READ_SEARCH", "SYS_PTRACE"}) || env(j)["CORECTX_LIVE_FULL"] != "true" {
 		t.Errorf("stats full Job: want DAC_READ_SEARCH and SYS_PTRACE, and full: %+v", j)
+	}
+}
+
+// TestJobOwner: the controller passes the owner of the pod, through its ReplicaSet, and
+// the image digest of the chosen container to the Job, for ResultMeta.
+func TestJobOwner(t *testing.T) {
+	yes := true
+	p := pod("web-7d9f8b6c4-x2xkq", "n1", "u1", true)
+	p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-7d9f8b6c4", Controller: &yes}}
+	p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://" + cid,
+		ImageID: "docker.io/library/web@sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559"}}
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "web-7d9f8b6c4", Namespace: "shop",
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: "web", Controller: &yes}}}}
+	bare := pod("bare-0", "n1", "u2", true)
+	e := newEnv(t, withPolicy(p, rs, bare), req("r1", p.Name, "stats"), req("r2", "bare-0", "ping"))
+	e.reconcile(t)
+	env := func(name string) map[string]string {
+		m := map[string]string{}
+		if j := e.jobFor(t, name); j != nil {
+			for _, v := range j.Spec.Template.Spec.Containers[0].Env {
+				m[v.Name] = v.Value
+			}
+		}
+		return m
+	}
+	if got := env("r1"); got["CORECTX_LIVE_OWNER_KIND"] != "Deployment" || got["CORECTX_LIVE_OWNER_NAME"] != "web" ||
+		got["CORECTX_LIVE_IMAGE_ID"] != p.Status.ContainerStatuses[0].ImageID {
+		t.Errorf("stats Job env %v: want the owner Deployment web and the image digest", got)
+	}
+	if got := env("r2"); got["CORECTX_LIVE_OWNER_KIND"] != "Pod" || got["CORECTX_LIVE_OWNER_NAME"] != "bare-0" {
+		t.Errorf("ping Job of a bare pod, env %v: want the owner Pod bare-0", got)
 	}
 }
 

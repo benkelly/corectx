@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -390,6 +391,56 @@ func TestServerUsesOperatorRules(t *testing.T) {
 	got, _ := call(t, cs, "get_locals", map[string]any{"id": "1796653023-10255", "thread": "1", "frame": 0})
 	if strings.Contains(got, "E-77-PRIVATE") || !strings.Contains(got, "employee_ref = <redacted>") {
 		t.Errorf("get_locals: %q; want the operator's name redacted", got)
+	}
+}
+
+// TestCompareBaseline: compare_baseline is read-only, idempotent, and closed world. It
+// shows each item as the same, different, or not compared, logs one "baseline compared"
+// event with counts only, and keeps the B1 budget.
+func TestCompareBaseline(t *testing.T) {
+	c := baseCrash()
+	c.Mapped = append(c.Mapped, analyse.Mapped{Path: "/tmp/hook.so"})
+	var logs strings.Builder
+	cs := blSession(t, blRoot(t, c), Options{Events: slog.New(slog.NewJSONHandler(&logs, nil))}, baseBaseline().obj())
+	res, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "compare_baseline" })
+	if i < 0 {
+		t.Fatalf("no compare_baseline tool")
+	}
+	if a := res.Tools[i].Annotations; a == nil || !a.ReadOnlyHint || !a.IdempotentHint || a.OpenWorldHint == nil || *a.OpenWorldHint {
+		t.Errorf("compare_baseline annotations %+v, want read-only, idempotent, and closed world", a)
+	}
+	out := compareOut(t, cs)
+	for _, want := range []string{"BASELINE shop/web-v1, approved by bob. 1 of 3 items differ, 3 not compared.",
+		"  build        same", "  mapped       different", "  exec memory  same",
+		"  threads      not compared: ", "  rss          not compared: ", "  files        not compared: ",
+		"    /tmp/hook.so"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("compare_baseline: no %q:\n%s", want, out)
+		}
+	}
+	var ev map[string]any
+	for l := range strings.Lines(logs.String()) {
+		if strings.Contains(l, `"baseline compared"`) {
+			json.Unmarshal([]byte(l), &ev)
+		}
+	}
+	if ev["id"] != crash1 || ev["baseline"] != "shop/web-v1" || ev["unknown"] != 1.0 || ev["version"] != 0.0 || ev["config"] != 0.0 {
+		t.Errorf("baseline compared event %v, want the ID, the baseline, and the count of each class", ev)
+	}
+	if strings.Contains(logs.String(), "hook.so") {
+		t.Errorf("the log holds a path: %s", logs.String())
+	}
+
+	for i := range 512 {
+		c.Mapped = append(c.Mapped, analyse.Mapped{Path: fmt.Sprintf("/usr/lib/%s/lib%03d.so", strings.Repeat("x", 200), i)})
+	}
+	out = compareOut(t, blSession(t, blRoot(t, c), Options{MaxResult: 1000}, baseBaseline().obj()))
+	if n := utf8.RuneCountInString(out); n > 1000 || !strings.Contains(out, "result limit 1000") {
+		t.Errorf("compare_baseline with 512 new files: %d characters, want at most 1000 and the B1 note:\n%s", n, out)
 	}
 }
 

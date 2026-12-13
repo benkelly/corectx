@@ -67,10 +67,11 @@ func New(store Store, cache string) *mcp.Server {
 
 // Options are the optional parts of a server.
 type Options struct {
-	Live   *Live        // the live inspection tools, or nil
-	Redact *Redactor    // the redaction rules, or nil for the built-in ones
-	Strict bool         // strict mode for every result of get_frame and get_locals
-	Events *slog.Logger // the "values read" events, or nil for slog.Default()
+	Live      *Live        // the live inspection tools, or nil
+	Baselines *Baselines   // the comparison with approved baselines, or nil
+	Redact    *Redactor    // the redaction rules, or nil for the built-in ones
+	Strict    bool         // strict mode for every result of get_frame and get_locals
+	Events    *slog.Logger // the "values read" events, or nil for slog.Default()
 
 	MaxResult int             // the budget of each tool result and resource read in characters, or 0 for DefaultMaxResult
 	KeepCores time.Duration   // drop a cached live core after this. 0 drops none
