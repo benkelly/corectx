@@ -1,6 +1,7 @@
 #!/bin/sh
-# Check the InspectRequest schema, the admission policy, and the RBAC roles in kind.
-# It applies only the live.enabled objects of the chart, never the node agent, so it
+# Check the InspectRequest and InspectBaseline schemas, admission policies, and RBAC roles
+# in kind. It applies only the live.enabled and baselines.enabled objects of the chart,
+# never the node agent, so it
 # does not change kernel settings. KEEP=1 keeps the cluster for the next run.
 set -eu
 cd "$(dirname "$0")/.."
@@ -73,6 +74,12 @@ kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --nam
 helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 \
 	--set live.enabled=true --show-only templates/live.yaml | k apply -f -
 k wait --for condition=established crd/inspectrequests.corectx.dev --timeout=60s
+baselines_installed() {
+	helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 \
+		--set baselines.enabled=true --show-only templates/baselines.yaml | k apply -f - &&
+		k wait --for condition=established crd/inspectbaselines.corectx.dev --timeout=60s
+}
+expect allow "the chart installs InspectBaseline, its policy, and its roles with baselines.enabled" baselines_installed
 k create namespace demo --dry-run=client -o yaml | k apply -f -
 k -n demo delete inspectrequests --all >/dev/null
 k -n demo create rolebinding requesters --clusterrole corectx-requester \
@@ -167,6 +174,171 @@ done
 expect deny "with no policy, a request is created with an approval" request alice n1 alice "  approval: {by: bob, podUID: u1}"
 expect deny "with no policy, a field other than the approval changes" patch bob s10 '{"spec":{"pod":"db-0"}}'
 expect deny "with no policy, an approval changes" approve bob r1 bob u9
+
+# refuse <name> <text> <command...>: the command must fail, and its error must hold the
+# text. So a check cannot pass because the resource type is missing.
+refuse() {
+	name=$1 text=$2
+	shift 2
+	if out=$("$@" 2>&1); then
+		echo "FAIL  $name: want deny, got allow"
+		fails=$((fails + 1))
+	elif printf '%s\n' "$out" | grep -qF -- "$text"; then
+		echo "ok    $name: $text"
+	else
+		echo "FAIL  $name: want \"$text\", got: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
+		fails=$((fails + 1))
+	fi
+}
+
+# baseline <user> <name> <recorder> [more spec lines]: create a baseline as user. The spec
+# has a selector and an image, unless the extra lines set expected. The name can carry
+# more metadata in flow style, as for request.
+digest=5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559
+baseline() {
+	extra=${4:-}
+	case $extra in *"expected:"*) ;; *) extra="$extra
+  expected: {image: \"sha256:$digest\"}" ;; esac
+	printf 'apiVersion: corectx.dev/v1alpha1\nkind: InspectBaseline\nmetadata: {name: %s}\nspec:\n  recorder: %s\n  selector: {kind: Deployment, name: web, container: app}\n%s\n' \
+		"$2" "$3" "$extra" | as "$1" -n demo create -f -
+}
+
+# bapprove <user> <name> <by> [at]
+bapprove() {
+	as "$1" -n demo patch inspectbaseline "$2" --type merge \
+		-p "{\"spec\":{\"approval\":{\"by\":\"$3\",\"at\":\"${4:-2026-12-14T09:00:00Z}\"}}}"
+}
+
+# bpatch <user> <name> <merge patch>
+bpatch() {
+	as "$1" -n demo patch inspectbaseline "$2" --type merge -p "$3"
+}
+
+k -n demo delete inspectbaselines --all >/dev/null 2>&1 || true
+k -n demo create rolebinding baseline-readers --clusterrole corectx-baseline-reader \
+	--user rita --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n demo create rolebinding baseline-recorders --clusterrole corectx-baseline-recorder \
+	--user alice --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n demo create rolebinding baseline-approvers --clusterrole corectx-baseline-approver \
+	--user bob --user carol --user dave --dry-run=client -o yaml | k apply -f - >/dev/null
+k -n demo create rolebinding baseline-admins --clusterrole corectx-baseline-admin \
+	--user erin --dry-run=client -o yaml | k apply -f - >/dev/null
+for _ in $(seq 30); do
+	if ! baseline alice policy-probe bob >/dev/null 2>&1; then break; fi
+	k -n demo delete inspectbaseline policy-probe >/dev/null
+	sleep 2
+done
+
+echo "== baseline-policy"
+expect allow "a recorder creates a baseline for itself" baseline alice b1 alice
+refuse "a recorder that is not the caller" "spec.recorder must be your own user name" baseline alice b2 bob
+refuse "a new baseline with an approval" "a new baseline cannot have an approval" \
+	baseline alice b3 alice "  approval: {by: bob, at: \"2026-12-14T09:00:00Z\"}"
+baseline dave b4 dave >/dev/null 2>&1 || true
+refuse "an approver that is the recorder" "the approver must not be the recorder" bapprove dave b4 dave
+baseline carol b5 carol >/dev/null 2>&1 || true
+refuse "no break-glass: a member of corectx:oncall approves its own baseline" "the approver must not be the recorder" \
+	bapprove carol b5 carol
+refuse "an approver that is not the caller" "spec.approval.by must be your own user name" bapprove bob b1 carol
+expect allow "another person approves" bapprove bob b1 bob
+refuse "a change to an approval" "an approval cannot change" bapprove bob b1 bob 2026-12-15T09:00:00Z
+refuse "an approver removes an approval" "an approval cannot change" bpatch bob b1 '{"spec":{"approval":null}}'
+owner='ownerReferences: [{apiVersion: v1, kind: ConfigMap, name: gone, uid: 00000000-0000-0000-0000-000000000000}]'
+refuse "a baseline is created with an owner reference" "metadata.ownerReferences must be empty" baseline alice "bm1, $owner" alice
+refuse "an approver adds an owner reference" "metadata.ownerReferences must be empty" bpatch bob b4 \
+	'{"metadata":{"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"gone","uid":"00000000-0000-0000-0000-000000000000"}]}}'
+refuse "a baseline is created with a finalizer" "no finalizer can be added" baseline alice "bm2, finalizers: [example.com/keep]" alice
+refuse "an approver adds a finalizer" "no finalizer can be added" bpatch bob b4 '{"metadata":{"finalizers":["example.com/keep"]}}'
+
+echo "== baseline-schema"
+# A baseline at each limit: 20 sources, 512 mapped files, a path of 300 characters, and
+# one build ID of each form.
+path300=/$(printf '%299s' '' | tr ' ' p)
+sources() { seq "$1" | sed 's/.*/    - 1796653023-1025&-node-a/'; }
+mapped() { seq "$1" | sed 's|.*|    - {path: /usr/lib/lib&.so, buildID: "gnu:3f2a9c0e"}|'; }
+full="  sources:
+    - 1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8
+$(sources 19)
+  expected:
+    image: \"docker.io/library/web@sha256:$digest\"
+    build: {id: \"go:Xk3f9aB2c_-d/Pq7a2-Z_9\", module: example.com/web, version: v1.8.2, revision: a1b2c3d, modified: false}
+    mapped:
+      - {path: $path300, buildID: \"sha256:$digest\"}
+$(mapped 511 | sed 's/^/  /')
+    ranges:
+      threads: {min: 12, max: 40}
+      rssMiB: {min: 60, max: 60}
+  compare: [build, mapped, threads]
+  tolerance: {threads: 10%}
+  replaces: web-v1-7
+  keepReplaced: 72h"
+expect allow "a baseline at each limit" baseline alice s1 alice "$full"
+for id in gnu:3F2A gnu:3f2 gnu: "go:a b" go: sha256:abc "sha256:${digest}0" md5:3f2a; do
+	refuse "a bad build ID: $id" "spec.expected.build.id" baseline alice s2 alice "  expected: {build: {id: \"$id\"}}"
+done
+refuse "a bad build ID of a mapped file" "spec.expected.mapped[0].buildID" \
+	baseline alice s3 alice "  expected: {mapped: [{path: /lib/a.so, buildID: \"gnu:xyz\"}]}"
+refuse "a path over 300 characters" "spec.expected.mapped[0].path" \
+	baseline alice s4 alice "  expected: {mapped: [{path: ${path300}p}]}"
+refuse "more than 512 mapped files" "spec.expected.mapped: Too many" baseline alice s5 alice "  expected:
+    mapped:
+$(mapped 513 | sed 's/^/  /')"
+refuse "more than 20 sources" "spec.sources: Too many" baseline alice s6 alice "  sources:
+$(sources 21)"
+refuse "a source that is no crash ID and no live ID" "spec.sources[0]" baseline alice s7 alice "  sources: [../../etc]"
+refuse "a range with min over max" "min must not be over max" \
+	baseline alice s8 alice "  expected: {ranges: {threads: {min: 41, max: 40}}}"
+
+# The schema holds the rules that need no user name, so they apply with no policy.
+brules=$(k get crd inspectbaselines.corectx.dev -o go-template='{{range index (index .spec.versions 0).schema.openAPIV3Schema.properties.spec "x-kubernetes-validations"}}{{.rule}}{{"\n"}}{{end}}' 2>/dev/null || true)
+# shellcheck disable=SC2016
+bfields=$(k get crd inspectbaselines.corectx.dev -o go-template='{{range $k, $v := (index .spec.versions 0).schema.openAPIV3Schema.properties.spec.properties}}{{$k}} {{end}}' 2>/dev/null || true)
+bnames_field() { echo "$brules" | grep -qE "self\.$1 == oldSelf\.$1([^A-Za-z]|\$)"; }
+bfields_ok() { [ "$bfields" = "approval compare expected keepReplaced recorder replaces selector sources tolerance " ]; }
+expect allow "the schema has the spec fields of the design" bfields_ok
+for f in $bfields; do
+	[ "$f" = approval ] && continue
+	expect allow "the schema rule \"only spec.approval can change\" names spec.$f" bnames_field "$f"
+done
+refuse "an approver changes a field other than the approval" "only spec.approval can change" \
+	bpatch bob b4 '{"spec":{"expected":{"image":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}}}'
+k delete validatingadmissionpolicybinding corectx-inspectbaseline --ignore-not-found >/dev/null
+for _ in $(seq 30); do
+	if baseline alice policy-probe bob >/dev/null 2>&1; then break; fi
+	sleep 2
+done
+expect allow "with no policy, a user creates a baseline for another recorder" sh -c \
+	"kubectl --context kind-$CLUSTER -n demo get inspectbaseline policy-probe -o jsonpath='{.spec.recorder}' | grep -qx bob"
+refuse "with no policy, a baseline is created with an approval" "a new baseline cannot have an approval" \
+	baseline alice n1 alice "  approval: {by: bob, at: \"2026-12-14T09:00:00Z\"}"
+refuse "with no policy, a field other than the approval changes" "only spec.approval can change" \
+	bpatch bob b4 '{"spec":{"selector":{"name":"db"}}}'
+refuse "with no policy, an approval changes" "an approval cannot change" bapprove bob b1 dave
+refuse "with no policy, an approval is removed" "an approval cannot change" bpatch bob b1 '{"spec":{"approval":null}}'
+
+echo "== baseline-rbac"
+# verbs <user>: the verbs that the user has on InspectBaseline objects in demo.
+verbs() {
+	v=""
+	for verb in get list watch create update patch delete deletecollection; do
+		if as "$1" -n demo auth can-i "$verb" inspectbaselines.corectx.dev >/dev/null 2>&1; then v="$v $verb"; fi
+	done
+	echo "${v# }"
+}
+# has_verbs <user> <verbs>
+has_verbs() {
+	got=$(verbs "$1")
+	[ "$got" = "$2" ] || {
+		echo "has: ${got:-no verb}"
+		return 1
+	}
+}
+expect allow "corectx-baseline-reader: get, list, watch" has_verbs rita "get list watch"
+expect allow "corectx-baseline-recorder: the reader verbs, and create" has_verbs alice "get list watch create"
+expect allow "corectx-baseline-approver: the recorder verbs, and update and patch" has_verbs bob "get list watch create update patch"
+expect allow "corectx-baseline-admin: the reader verbs, and delete" has_verbs erin "get list watch delete"
+expect deny "an approver deletes a baseline" as bob -n demo delete inspectbaseline b1
+expect allow "an admin deletes a baseline" as erin -n demo delete inspectbaseline b1
 
 echo "== ping"
 docker build -q -t corectx:e2e . >/dev/null

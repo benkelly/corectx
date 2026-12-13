@@ -1,0 +1,320 @@
+{{- $b := .Values.baselines }}
+{{- range $k := list "enabled" "names" }}
+{{- if not (kindIs "bool" (get $b $k)) }}{{ fail (printf "baselines.%s must be true or false" $k) }}{{ end }}
+{{- end }}
+{{- $items := list "build" "mapped" "threads" "rss" "files" "names" "hotFunctions" "threadRoles" }}
+{{- if not (kindIs "slice" $b.compare) }}{{ fail "baselines.compare must be a list" }}{{ end }}
+{{- range $b.compare }}
+{{- if not (has . $items) }}{{ fail (printf "baselines.compare: %v is not one of %s" . (join ", " $items)) }}{{ end }}
+{{- end }}
+{{- if not (kindIs "slice" $b.show) }}{{ fail "baselines.show must be a list" }}{{ end }}
+{{- range $b.show }}
+{{- if not (has . (list "config" "version" "unknown")) }}{{ fail (printf "baselines.show: %v is not config, version, or unknown" .) }}{{ end }}
+{{- end }}
+{{- if not (kindIs "map" $b.tolerance) }}{{ fail "baselines.tolerance must be a map" }}{{ end }}
+{{- range $k, $v := $b.tolerance }}
+{{- if not (has $k (list "threads" "rss" "files")) }}{{ fail (printf "baselines.tolerance.%s is not threads, rss, or files" $k) }}{{ end }}
+{{- if not (regexMatch "^(0|[1-9][0-9]{0,2})%$" (toString $v)) }}{{ fail (printf "baselines.tolerance.%s must be a percent from 0%% to 999%%, such as 50%%" $k) }}{{ end }}
+{{- end }}
+{{- if not (and (regexMatch "^[0-9]+$" (toString $b.recordings)) (ge (int $b.recordings) 1) (le (int $b.recordings) 20)) }}
+{{- fail "baselines.recordings must be a whole number from 1 to 20" }}
+{{- end }}
+{{- if not (regexMatch "^([0-9]+(h|m|s))+$" (toString $b.keepReplaced)) }}
+{{- fail "baselines.keepReplaced must be a duration in h, m, and s, such as 168h" }}
+{{- end }}
+{{- if $b.enabled }}
+# InspectBaseline: the approved, expected state of one app. Every string comes from a
+# target or a person, so each has a pattern and a maximum length, and each list a maximum
+# count. The schema holds the approval rules that need no user name, so they apply when
+# the admission policy is missing. A new field of spec must go into the rule "only
+# spec.approval can change". scripts/e2e-kind checks that.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: inspectbaselines.corectx.dev
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+spec:
+  group: corectx.dev
+  scope: Namespaced
+  names:
+    kind: InspectBaseline
+    listKind: InspectBaselineList
+    plural: inspectbaselines
+    singular: inspectbaseline
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Kind, type: string, jsonPath: .spec.selector.kind}
+        - {name: Workload, type: string, jsonPath: .spec.selector.name}
+        - {name: Container, type: string, jsonPath: .spec.selector.container}
+        - {name: Recorder, type: string, jsonPath: .spec.recorder}
+        - {name: Approver, type: string, jsonPath: .spec.approval.by}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [selector, recorder, expected]
+              x-kubernetes-validations:
+                - rule: "oldSelf.hasValue() || !has(self.approval)"
+                  optionalOldSelf: true
+                  message: "a new baseline cannot have an approval"
+                - rule: >-
+                    self.selector == oldSelf.selector &&
+                    self.recorder == oldSelf.recorder &&
+                    self.expected == oldSelf.expected &&
+                    has(self.sources) == has(oldSelf.sources) && (!has(self.sources) || self.sources == oldSelf.sources) &&
+                    has(self.compare) == has(oldSelf.compare) && (!has(self.compare) || self.compare == oldSelf.compare) &&
+                    has(self.tolerance) == has(oldSelf.tolerance) && (!has(self.tolerance) || self.tolerance == oldSelf.tolerance) &&
+                    has(self.replaces) == has(oldSelf.replaces) && (!has(self.replaces) || self.replaces == oldSelf.replaces) &&
+                    has(self.keepReplaced) == has(oldSelf.keepReplaced) && (!has(self.keepReplaced) || self.keepReplaced == oldSelf.keepReplaced)
+                  message: "only spec.approval can change"
+                - rule: "!has(oldSelf.approval) || self == oldSelf"
+                  message: "an approval cannot change"
+              properties:
+                selector:
+                  type: object
+                  required: [kind, name, container]
+                  properties:
+                    kind:
+                      type: string
+                      maxLength: 63
+                      pattern: '^[A-Z][A-Za-z0-9]*$'
+                    name:
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                    container:
+                      type: string
+                      maxLength: 63
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                recorder:
+                  type: string
+                  minLength: 1
+                  maxLength: 512
+                  pattern: '^[^\p{Cc}\p{Cf}]+$'
+                sources:
+                  # Crash IDs and live IDs (live.IDPattern).
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    maxLength: 300
+                    pattern: '^([0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?|[0-9]{10}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
+                expected:
+                  type: object
+                  properties:
+                    image:
+                      type: string
+                      maxLength: 300
+                      pattern: '^([a-z0-9][a-z0-9._:/-]*@)?sha256:[0-9a-f]{64}$'
+                    build:
+                      type: object
+                      properties:
+                        id:
+                          {{- include "corectx.buildID" . | nindent 26 }}
+                        module:
+                          {{- include "corectx.baselineText" . | nindent 26 }}
+                        version:
+                          {{- include "corectx.baselineText" . | nindent 26 }}
+                        revision:
+                          {{- include "corectx.baselineText" . | nindent 26 }}
+                        modified:
+                          type: boolean
+                    mapped:
+                      type: array
+                      maxItems: 512
+                      items:
+                        type: object
+                        required: [path]
+                        properties:
+                          path:
+                            type: string
+                            maxLength: 300
+                            pattern: '^/[^\p{Cc}\p{Cf}]*$'
+                          buildID:
+                            {{- include "corectx.buildID" . | nindent 28 }}
+                    ranges:
+                      type: object
+                      properties:
+                        threads:
+                          {{- include "corectx.baselineRange" . | nindent 26 }}
+                        rssMiB:
+                          {{- include "corectx.baselineRange" . | nindent 26 }}
+                        files:
+                          {{- include "corectx.baselineRange" . | nindent 26 }}
+                compare:
+                  type: array
+                  maxItems: 8
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    enum: [build, mapped, threads, rss, files, names, hotFunctions, threadRoles]
+                tolerance:
+                  type: object
+                  properties:
+                    threads:
+                      {{- include "corectx.tolerance" . | nindent 22 }}
+                    rss:
+                      {{- include "corectx.tolerance" . | nindent 22 }}
+                    files:
+                      {{- include "corectx.tolerance" . | nindent 22 }}
+                replaces:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                keepReplaced:
+                  type: string
+                  maxLength: 20
+                  pattern: '^([0-9]+(h|m|s))+$'
+                approval:
+                  type: object
+                  required: [by, at]
+                  properties:
+                    by:
+                      type: string
+                      minLength: 1
+                      maxLength: 512
+                      pattern: '^[^\p{Cc}\p{Cf}]+$'
+                    at:
+                      type: string
+                      format: date-time
+                      maxLength: 64
+---
+# The approval rules that need the user name of the caller, and the metadata rules, as
+# for InspectRequest. A baseline has no break-glass: no baseline is urgent.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: corectx-inspectbaseline
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [corectx.dev]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [inspectbaselines]
+  variables:
+    - name: create
+      expression: "request.operation == 'CREATE'"
+    - name: approving
+      expression: "request.operation == 'UPDATE' && !has(oldObject.spec.approval) && has(object.spec.approval)"
+    - name: owners
+      expression: "object.metadata.?ownerReferences.orValue([])"
+    - name: finalizers
+      expression: "object.metadata.?finalizers.orValue([])"
+  validations:
+    - expression: "!variables.create || object.spec.recorder == request.userInfo.username"
+      message: "spec.recorder must be your own user name"
+    - expression: "!variables.create || !has(object.spec.approval)"
+      message: "a new baseline cannot have an approval"
+    - expression: >-
+        variables.create
+        ? variables.owners.size() == 0
+        : variables.owners == oldObject.metadata.?ownerReferences.orValue([])
+      message: "metadata.ownerReferences must be empty, and cannot change"
+    - expression: >-
+        variables.create
+        ? variables.finalizers.size() == 0
+        : variables.finalizers.all(f, f in oldObject.metadata.?finalizers.orValue([]))
+      message: "metadata.finalizers must be empty, and no finalizer can be added"
+    - expression: "!variables.approving || object.spec.approval.by == request.userInfo.username"
+      message: "spec.approval.by must be your own user name"
+    - expression: "!variables.approving || object.spec.approval.by != object.spec.recorder"
+      message: "the approver must not be the recorder. A baseline has no break-glass"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: corectx-inspectbaseline
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+spec:
+  policyName: corectx-inspectbaseline
+  validationActions: [Deny]
+---
+# Bind these roles in each namespace with apps. Only the admin can delete a baseline,
+# because a delete turns a comparison off. Give the approver role only to people.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: corectx-baseline-reader
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [corectx.dev]
+    resources: [inspectbaselines]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: corectx-baseline-recorder
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [corectx.dev]
+    resources: [inspectbaselines]
+    verbs: [get, list, watch, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: corectx-baseline-approver
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [corectx.dev]
+    resources: [inspectbaselines]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: corectx-baseline-admin
+  labels:
+    {{- include "corectx.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [corectx.dev]
+    resources: [inspectbaselines]
+    verbs: [get, list, watch, delete]
+{{- end }}
+
+{{- define "corectx.buildID" -}}
+# gnu:<hex>, go:<id>, or sha256:<hex>, as analyse.ReadBuild writes them.
+type: string
+maxLength: 300
+pattern: '^(gnu:([0-9a-f]{2}){1,64}|go:[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*|sha256:[0-9a-f]{64})$'
+{{- end }}
+
+{{- define "corectx.baselineText" -}}
+type: string
+maxLength: 300
+pattern: '^[^\p{Cc}\p{Cf}]+$'
+{{- end }}
+
+{{- define "corectx.baselineRange" -}}
+type: object
+required: [min, max]
+x-kubernetes-validations:
+  - rule: "self.min <= self.max"
+    message: "min must not be over max"
+properties:
+  min: {type: integer, minimum: 0}
+  max: {type: integer, minimum: 0}
+{{- end }}
+
+{{- define "corectx.tolerance" -}}
+type: string
+maxLength: 4
+pattern: '^(0|[1-9][0-9]{0,2})%$'
+{{- end }}

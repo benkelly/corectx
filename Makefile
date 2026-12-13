@@ -22,6 +22,14 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q CORECTX_MCP_TOKEN
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/live.yaml | grep -cE '^kind: (CustomResourceDefinition|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding|ClusterRole)$$')" = 5
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -qE 'inspectrequests|ValidatingAdmissionPolicy'
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true | grep -qE 'inspectbaselines|InspectBaseline|corectx-baseline'
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/baselines.yaml | grep -cE '^kind: (CustomResourceDefinition|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding|ClusterRole)$$')" = 7
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/baselines.yaml | grep -cE '^  name: (inspectbaselines.corectx.dev|corectx-inspectbaseline|corectx-baseline-(reader|recorder|approver|admin))$$')" = 7
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/mcp.yaml | grep -q 'serviceAccountName: t-mcp'
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/mcp.yaml | grep -B2 'name: t-mcp-baseline-reader$$' | grep -c '^kind: ClusterRoleBinding$$')" = 1
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -B2 'name: t-mcp-baseline-reader$$' | grep -c '^kind: RoleBinding$$')" = 2
+	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/mcp.yaml | grep -c '^  name: corectx-baseline-reader$$')" = 1
+	for v in baselines.enabled=yes 'baselines.compare={build,shell}' baselines.names=yes baselines.tolerance.rss=100 baselines.tolerance.rss=1000% baselines.tolerance.cpu=50% 'baselines.show={exploit}' baselines.recordings=0 baselines.recordings=21 baselines.keepReplaced=7d; do err=$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set "$$v" 2>&1 || true); printf '%s\n' "$$err" | grep -qF "$${v%%=*}" || { echo "not refused: $$v" >&2; exit 1; }; done
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/agent.yaml | grep -q "hostPID: true"
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -q 'kind: Deployment'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --show-only templates/controller.yaml | grep -q "hostPID: true"
@@ -91,7 +99,7 @@ e2e-live: ## Attach gdb and dlv to running processes, in a privileged container
 	docker build -t corectx .
 	docker run --rm --privileged corectx sh -c 'cd /src && go test -tags live -count=1 -v -run "TestLiveSnapshot|TestLiveProfile" ./internal/live'
 
-e2e-kind: ## Check the InspectRequest schema, admission policy, and RBAC in a kind cluster
+e2e-kind: ## Check the InspectRequest and InspectBaseline schemas, admission policies, and RBAC in a kind cluster
 	scripts/e2e-kind
 
 demo: ## Create the kind cluster, install the chart, crash two jobs, print the cards

@@ -115,6 +115,12 @@ variable "live_dump_rate" {
   default     = "128Mi"
 }
 
+variable "baselines_enabled" {
+  description = "Install the InspectBaseline resource, its admission policy, and the four baseline roles. The MCP server gets the reader role."
+  type        = bool
+  default     = false
+}
+
 variable "redaction_names" {
   description = "More secret names for the values that get_frame and get_locals return."
   type        = list(string)

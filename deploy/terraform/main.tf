@@ -40,6 +40,7 @@ resource "helm_release" "corectx" {
         maxCoreSize = var.live_max_core_size
         dumpRate    = var.live_dump_rate
       }
+      baselines = { enabled = var.baselines_enabled }
       redaction = { names = var.redaction_names, patterns = var.redaction_patterns, strict = var.redaction_strict }
     }),
     yamlencode(var.extra_values),

@@ -95,6 +95,25 @@ live:
   controller:
     resources: {}
 
+baselines:
+  # Install the InspectBaseline resource, its admission policy, and the roles
+  # corectx-baseline-reader, -recorder, -approver, and -admin. These are cluster-wide
+  # objects. The MCP server gets the reader role in live.namespaces, or in every namespace.
+  # It does not compare yet.
+  enabled: false
+  # Items to compare: build, mapped, threads, rss, files, names, hotFunctions, threadRoles.
+  compare: [build, mapped, threads, rss, files]
+  # Compare the names of environment variables and arguments. Off, because of the privacy risk.
+  names: false
+  # The recorded range is widened by this part on each side, from 0% to 999%.
+  tolerance: {threads: 50%, rss: 100%, files: 50%}
+  # Hint classes that a card shows: config, version, unknown. The tool always shows all.
+  show: [config, version, unknown]
+  # A proposal needs at least this many sources, from 1 to 20.
+  recordings: 5
+  # How long a replaced baseline stays active after its successor is approved.
+  keepReplaced: 168h
+
 redaction:
   # More secret names for the values that get_frame and get_locals return, for example
   # [pin, ssn]. A name matches any variable, field, or key that contains it, in any case.
