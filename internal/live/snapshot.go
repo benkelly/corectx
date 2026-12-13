@@ -3,7 +3,6 @@ package live
 import (
 	"bytes"
 	"context"
-	"debug/buildinfo"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -154,7 +153,7 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 			args = append(args, "-ex", c)
 		}
 		args = append(args, "-ex", "thread apply all bt 64", exe, "-p", strconv.Itoa(pid))
-		if _, err := buildinfo.ReadFile(exe); err == nil {
+		if analyse.IsGo(exe) {
 			// exit asks "Would you like to kill the process? [Y/n]", and the default is yes, so
 			// the answer n must follow. quit -c works only with an --accept-multiclient server.
 			rt, name, args, stdin = "go", "dlv", []string{"attach", strconv.Itoa(pid), exe, "--allow-non-terminal-interactive=true"},
@@ -166,6 +165,7 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 		return nil, "", err
 	}
 	before, note, pause, skipped := d.before, d.note, d.pause, d.skipped
+	m.Build = readBuild(ctx, copiedExe(proc, pid, o.Dir), o.Deadline)
 	stdout, stderr := splitStderr(d.out)
 	threads := analyse.ParseStacks(rt, stdout)
 	if len(threads) == 0 {
@@ -193,7 +193,7 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 		}
 	}
 	when, _ := time.Parse(time.RFC3339, m.Time)
-	c := &analyse.Crash{Runtime: rt, Process: before.Comm, Threads: threads, Time: when, Node: m.Node}
+	c := &analyse.Crash{Runtime: rt, Process: before.Comm, Threads: threads, Time: when, Node: m.Node, Build: m.Build}
 	if m.Pod != "" {
 		c.Pod = m.Namespace + "/" + m.Pod
 	}
@@ -290,12 +290,26 @@ func CopyFiles(pid int, dir string) (string, []Skip, error) {
 }
 
 // clip cleans text from the target, and cuts it to 300 runes.
-func clip(s string) string {
-	r := []rune(CleanName(s))
-	if len(r) > 300 {
-		return string(r[:299]) + "…"
+func clip(s string) string { return analyse.Clip(s) }
+
+// hashMargin is the time that a Job keeps after the hash of the executable, so it can
+// still upload and report.
+const hashMargin = 30 * time.Second
+
+// readBuild reads the build of the copy of the executable, after the debugger ended. The
+// hash stops hashMargin before the Job deadline.
+func readBuild(ctx context.Context, exe string, deadline time.Time) *analyse.Build {
+	if exe == "" {
+		return &analyse.Build{None: "no copy of the executable"}
 	}
-	return string(r)
+	if !deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadlineCause(ctx, deadline.Add(-hashMargin),
+			fmt.Errorf("the Job deadline is less than %d s away", int(hashMargin.Seconds())))
+		defer cancel()
+	}
+	b := analyse.ReadBuild(ctx, exe, analyse.DefaultHashLimits)
+	return &b
 }
 
 // ModuleOf names the file that maps addr in /proc/<pid>/maps, and the offset in that file.

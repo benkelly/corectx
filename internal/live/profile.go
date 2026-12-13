@@ -145,6 +145,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	}
 	stdout, _ := splitStderr(out)
 	p := ParsePerf(before.Comm, stdout)
+	m.Build = readBuild(ctx, copiedExe(proc, pid, sysroot), o.Deadline)
 
 	var b strings.Builder
 	b.WriteString("# corectx profile card\n\n```text\n")
@@ -152,6 +153,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	if m.Time != "" {
 		fmt.Fprintf(&b, "WHEN     %s\n", m.Time)
 	}
+	fmt.Fprintf(&b, "BUILD    %s\n", m.Build.Line())
 	fmt.Fprintf(&b, "SAMPLES  %d in %d s at 99 Hz\n", p.Samples, o.Seconds)
 	fmt.Fprintf(&b, "WHY      %s\n", reason)
 	if p.Samples == 0 {

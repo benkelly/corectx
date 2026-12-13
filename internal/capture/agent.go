@@ -259,14 +259,18 @@ func (a *Agent) enrich(ctx context.Context, m *Meta) {
 	}
 }
 
-// card returns the Markdown card, and the parsed crash if the analysis worked.
+// card returns the Markdown card, and the parsed crash if the analysis worked. It reads
+// the build of binary into m. The helper has ended, so the hash does not hold the crash.
 func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
+	b := analyse.ReadBuild(ctx, filepath.Join(dir, "binary"), analyse.DefaultHashLimits)
+	m.Build = &b
 	c, err := analyse.Run(filepath.Join(dir, "core"), filepath.Join(dir, "binary"), filepath.Join(dir, "root"))
 	if err != nil {
 		return fmt.Sprintf("# corectx crash card\n\nAnalysis failed: %v\n", err), nil
 	}
 	c.Time = m.Time
 	c.Node = m.Node
+	c.Build = m.Build
 	if m.Pod != "" {
 		c.Pod = fmt.Sprintf("%s/%s (container %s)", m.Namespace, m.Pod, m.Container)
 		c.Image = m.ImageID

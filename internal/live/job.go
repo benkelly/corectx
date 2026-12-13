@@ -207,7 +207,9 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 			corev1.EnvVar{Name: "CORECTX_LIVE_CONTAINER_ID", Value: id},
 			corev1.EnvVar{Name: "CORECTX_LIVE_PROCESS", Value: r.Spec.Process},
 			corev1.EnvVar{Name: "CORECTX_LIVE_SECONDS", Value: strconv.Itoa(seconds)},
-			corev1.EnvVar{Name: "CORECTX_LIVE_FULL", Value: strconv.FormatBool(r.Spec.Full)})
+			corev1.EnvVar{Name: "CORECTX_LIVE_FULL", Value: strconv.FormatBool(r.Spec.Full)},
+			// The Job starts after this time, so its real deadline is not earlier.
+			corev1.EnvVar{Name: "CORECTX_LIVE_DEADLINE", Value: c.Now().Add(time.Duration(deadline(r.Spec)) * time.Second).UTC().Format(time.RFC3339)})
 	}
 	if stops(r.Spec.Kind) {
 		env = append(env, corev1.EnvVar{Name: "CORECTX_LIVE_MAX_PAUSE", Value: c.MaxPause.String()})

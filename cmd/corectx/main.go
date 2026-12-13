@@ -60,6 +60,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "corectx:", err)
 			os.Exit(1)
 		}
+		b := analyse.ReadBuild(context.Background(), args[1], analyse.DefaultHashLimits)
+		c.Build = &b
 		fmt.Print(c.Card())
 	case cmd == "collect" && len(args) == 3:
 		collect(args)
@@ -139,7 +141,7 @@ func main() {
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			maxPause := envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second)
 			files, _, err := live.Snapshot(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
-				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot"}, m)
+				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot", Deadline: jobDeadline()}, m)
 			return files, err
 		})
 	case cmd == "inspect" && len(args) == 1 && args[0] == "core":
@@ -151,7 +153,7 @@ func main() {
 			if err != nil || budget < 0 {
 				return nil, fmt.Errorf("CORECTX_LIVE_LIVENESS_BUDGET %q is not a liveness budget", os.Getenv("CORECTX_LIVE_LIVENESS_BUDGET"))
 			}
-			o := live.SnapshotOptions{Copy: live.CopyFiles, Dir: "/tmp/core", Budget: budget,
+			o := live.SnapshotOptions{Copy: live.CopyFiles, Dir: "/tmp/core", Budget: budget, Deadline: jobDeadline(),
 				MaxCore: envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi"), DumpRate: envQuantity("CORECTX_LIVE_DUMP_RATE", "128Mi")}
 			if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 				return nil, err
@@ -175,7 +177,7 @@ func main() {
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			seconds, _ := strconv.Atoi(os.Getenv("CORECTX_LIVE_SECONDS"))
 			files, _, err := live.Profile(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
-				live.ProfileOptions{Seconds: seconds, Run: live.RunDebugger(time.Duration(seconds+30) * time.Second), Copy: live.CopyFiles, Dir: "/tmp/profile"}, m)
+				live.ProfileOptions{Seconds: seconds, Run: live.RunDebugger(time.Duration(seconds+30) * time.Second), Copy: live.CopyFiles, Dir: "/tmp/profile", Deadline: jobDeadline()}, m)
 			return files, err
 		})
 	case cmd == "inspect" && len(args) == 1 && args[0] == "stats":
@@ -188,6 +190,13 @@ func main() {
 	default:
 		fail(usage)
 	}
+}
+
+// jobDeadline is the end of the Job from the controller. A missing or bad value is zero:
+// no deadline.
+func jobDeadline() time.Time {
+	t, _ := time.Parse(time.RFC3339, os.Getenv("CORECTX_LIVE_DEADLINE"))
+	return t
 }
 
 // inspect runs one inspection Job: it builds the result, writes it to live/<id>/ in S3 if

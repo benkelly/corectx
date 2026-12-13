@@ -233,6 +233,9 @@ func (c *Crash) Card() string {
 	if c.Image != "" {
 		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
 	}
+	if c.Build != nil {
+		fmt.Fprintf(&b, "BUILD    %s\n", c.Build.Line())
+	}
 	fmt.Fprintf(&b, "WHERE    %s\n", c.Where())
 	waits, _, _ := c.deadlocked()
 	writeWaits(&b, waits)
@@ -290,6 +293,9 @@ func (c *Crash) SnapshotCard(pause time.Duration, notes []string) string {
 	}
 	if c.Image != "" {
 		fmt.Fprintf(&b, "IMAGE    %s\n", c.Image)
+	}
+	if c.Build != nil {
+		fmt.Fprintf(&b, "BUILD    %s\n", c.Build.Line())
 	}
 	fmt.Fprintf(&b, "PAUSE    %d ms\n", pause.Milliseconds())
 	for _, n := range notes {
