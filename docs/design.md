@@ -3030,11 +3030,11 @@ What BL3 built:
 | --- | --- | --- |
 | 1 | `corectx baseline record` builds the proposal from the sources: `build` and `image` from the sources, the union of mapped files, and the ranges of executable memory only (`noFile`, `deleted`, `memfd`), each from the lowest to the highest count. It writes no thread, resident memory, or open file range (BL5). `spec.sources` lists the IDs, and each text from a source is cleaned again | `TestRecordProposal` |
 | 2 | Sources with two build IDs, two image digests, two owners, or two containers, and a mapped path with two build IDs across sources, give an error that names the difference and the sources. A union of more than 512 mapped files gives an error with the count | `TestRecordRefusesMixed` |
-| 3 | An item that is not in every source has a mark in the printed proposal | `TestRecordMarksOutliers` |
+| 3 | An item that is not in every source has a mark in the printed proposal. A file with no build ID shows the reason from the source, cleaned | `TestRecordMarksOutliers` |
 | 4 | The created object has no approval, and the recorder of the kubeconfig from a `SelfSubjectReview`. `--dry-run` creates nothing. `--replaces` sets `spec.replaces`. A refusal of the API server shows as it is | `TestRecordCreates` |
 | 5 | Record, approve as a second user with `kubectl --as`, then `compare_baseline` on a crash of the demo gives no difference. A crash of a new image and build gives a `version` hint | `make e2e-kind`: `baseline-flow` |
 | 6 | The command refuses, before it reads S3 or calls the API server: a live ID, a bad crash ID, the same crash ID twice, more than 20 sources, and a bad `--namespace`, `--name`, or `--replaces`. It refuses, before it calls the API server: a `meta.json` whose `id` differs from the requested ID, a namespace that differs from `--namespace`, and a `meta.json` over the size limit | `TestRecordInputs` |
-| 7 | A source with no mapped list, no owner, no build ID, no image digest, or no count of executable memory gives an error that names the source and what is missing. A crash from before BL3 is such a source | `TestRecordIncompleteSource` |
+| 7 | A source with no mapped list, no owner, no build ID, no image digest, or no count of executable memory gives an error that names the source and what is missing. A crash from before BL3 is such a source. A source whose mapped list has the same path twice gives an error that names the source and the path | `TestRecordIncompleteSource` |
 | 8 | The admission policy refuses a create and an update of a baseline whose `spec.sources` has fewer entries than `baselines.recordings`. A baseline with no `spec.sources` is allowed. The API server refuses the same source twice. The rendered rule holds the chart value | `make e2e-kind`: `baseline-recordings`, `helm template` check in `make lint` |
 
 Criterion 1 said "the ranges". BL4 records only the ranges of executable memory, because
@@ -3043,7 +3043,9 @@ a crash has no thread count, resident memory, or open files before BL5. Criterio
 admission policy checks the count (criterion 8). Criterion 2 got the image digest and
 the mapped path with two build IDs, because a mixed proposal hides a version change.
 Criteria 6 to 8 are new: 6 and 7 for the inputs from S3 and the command line, and 8 for
-the count rule.
+the count rule. The review added the same path twice to 7, because BL3 lists a path with
+control characters cleaned, next to a real file with the same cleaned path. The review
+also added the reason of a file with no build ID to 3, because the approver needs it.
 
 What BL4 built:
 

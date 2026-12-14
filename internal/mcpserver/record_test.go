@@ -179,6 +179,12 @@ func TestRecordIncompleteSource(t *testing.T) {
 		{name: "an image ID with a bad digest", mut: func(f *recFix) { f.ImageID = "sha256:abc" }, want: []string{"no image digest"}},
 		{name: "no count of executable memory", mut: func(f *recFix) { f.ExecMemory = nil }, want: []string{"no count of executable memory"}},
 		{name: "a crash from before BL3", raw: preBL3, want: []string{"no mapped list", "no owner"}},
+		// BL3 lists /lib/x\x01.so as /lib/x?.so, next to a real /lib/x?.so.
+		{name: "a mapped list with the same path twice", mut: func(f *recFix) {
+			f.Mapped = append(f.Mapped,
+				analyse.Mapped{Path: "/lib/x?.so", None: "no build ID: the path has control characters, or is over 300 characters"},
+				analyse.Mapped{Path: "/lib/x?.so", ID: "gnu:33"})
+		}, want: []string{"/lib/x?.so", "twice"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			bad := recCrash(recIDs[1])
@@ -328,6 +334,34 @@ func TestRecordMarksOutliers(t *testing.T) {
 	if strings.ContainsRune(out, '\x1b') {
 		t.Errorf("the proposal holds an escape character:\n%q", out)
 	}
+
+	t.Run("the reason of a file with no build ID", func(t *testing.T) {
+		a, b := recCrash(recIDs[0]), recCrash(recIDs[1])
+		for _, s := range []*recFix{&a, &b} {
+			s.Mapped = append(s.Mapped, analyse.Mapped{Path: "/lib/up.so", None: `not copied: the path has a ".." part`},
+				analyse.Mapped{Path: "/lib/cc.so", None: "bad\x1b[2Jreason"})
+		}
+		e := newRecEnv(t, a, b)
+		o := recOpts(recIDs[0], recIDs[1])
+		o.DryRun = true
+		if err := e.run(o); err != nil {
+			t.Fatal(err)
+		}
+		for path, reason := range map[string]string{"/lib/up.so": `not copied: the path has a ".." part`, "/lib/cc.so": "bad?[2Jreason"} {
+			found := false
+			for l := range strings.Lines(e.out.String()) {
+				if strings.Contains(l, path+" ") {
+					found = true
+					if !strings.Contains(l, reason) || strings.ContainsRune(l, '\x1b') {
+						t.Errorf("line %q, want the reason %q, cleaned", l, reason)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("no line for %s in\n%s", path, e.out.String())
+			}
+		}
+	})
 }
 
 // TestRecordCreates: BL4 criterion 4.
