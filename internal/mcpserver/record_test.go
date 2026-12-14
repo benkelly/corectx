@@ -117,6 +117,7 @@ func TestRecordInputs(t *testing.T) {
 		{name: "a bad crash ID", o: recOpts(recIDs[0], "../../etc"), want: "bad crash ID", noS3: true},
 		{name: "more than 20 sources", o: recOpts(many...), want: "at most 20", noS3: true},
 		{name: "no source", o: recOpts(), want: "--from", noS3: true},
+		{name: "a source given twice", o: recOpts(recIDs[0], recIDs[0]), want: "twice", noS3: true, names: recIDs[0]},
 		{name: "a bad --namespace", o: RecordOptions{Namespace: "Shop", Name: "web-v1", From: recIDs[:2]}, want: "--namespace", noS3: true},
 		{name: "a bad --name", o: RecordOptions{Namespace: "shop", Name: "web_v1", From: recIDs[:2]}, want: "--name", noS3: true},
 		{name: "a --name over 253 characters", o: RecordOptions{Namespace: "shop", Name: strings.Repeat("a", 254), From: recIDs[:2]}, want: "--name", noS3: true},

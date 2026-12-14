@@ -1,16 +1,33 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"regexp"
+	"slices"
+	"strings"
 
+	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/benkelly/corectx/internal/live"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
-// maxMetaBytes bounds the read of one meta.json.
+// maxMetaBytes bounds the read of one meta.json. With 512 mapped files of 300 runes,
+// each escaped to 6 bytes at most, a meta.json holds about 1 MiB.
 const maxMetaBytes = 4 << 20
+
+// maxSources is the most sources of a baseline, the maxItems of spec.sources.
+const maxSources = 20
+
+var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // RecordOptions are the flags of corectx baseline record.
 type RecordOptions struct {
@@ -24,7 +41,318 @@ type SourceReader interface {
 	Open(ctx context.Context, id, name string) (io.ReadCloser, error)
 }
 
-// Record builds a proposed baseline from crashes, prints it, and creates it.
+// recordSource is the part of the meta.json of a crash that a recording reads.
+type recordSource struct {
+	ID string `json:"id"`
+	crashMeta
+}
+
+type proposedFile struct {
+	path, buildID string
+	in            int // the number of sources that map it
+}
+
+type proposal struct {
+	srcs   []*recordSource
+	mapped []proposedFile
+	exec   [3]countRange // no file, deleted, memfd
+}
+
+// Record builds a proposed baseline from crashes, prints it, and creates it with no
+// approval. Every input is checked before the call to the API server.
 func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kubernetes.Interface, dyn dynamic.Interface, out io.Writer) error {
-	return errors.New("not built")
+	if err := o.check(); err != nil {
+		return err
+	}
+	srcs := make([]*recordSource, len(o.From))
+	for i, id := range o.From {
+		s, err := readSource(ctx, src, id, o.Namespace)
+		if err != nil {
+			return err
+		}
+		srcs[i] = s
+	}
+	p, err := propose(srcs)
+	if err != nil {
+		return err
+	}
+	recorder, err := live.WhoAmI(ctx, kube)
+	if err != nil {
+		return err
+	}
+	if recorder == "" {
+		return errors.New("the API server gives no user name for this kubeconfig")
+	}
+	fmt.Fprint(out, p.text(o, recorder))
+	if o.DryRun {
+		fmt.Fprintln(out, "dry run: nothing created")
+		return nil
+	}
+	if _, err := dyn.Resource(BaselineResource).Namespace(o.Namespace).Create(ctx, p.object(o, recorder), metav1.CreateOptions{}); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "created %s/%s with no approval. Another person must approve it:\n"+
+		"  kubectl -n %s patch inspectbaseline %s --type merge -p '{\"spec\":{\"approval\":{\"by\":\"<user name>\",\"at\":\"<time>\"}}}'\n",
+		o.Namespace, o.Name, o.Namespace, o.Name)
+	return nil
+}
+
+func (o RecordOptions) check() error {
+	if !namespaceName.MatchString(o.Namespace) {
+		return fmt.Errorf("--namespace %q is not a namespace name", o.Namespace)
+	}
+	if errs := validation.IsDNS1123Subdomain(o.Name); len(errs) > 0 {
+		return fmt.Errorf("--name %q: %s", o.Name, strings.Join(errs, ", "))
+	}
+	if errs := validation.IsDNS1123Subdomain(o.Replaces); o.Replaces != "" && len(errs) > 0 {
+		return fmt.Errorf("--replaces %q: %s", o.Replaces, strings.Join(errs, ", "))
+	}
+	switch {
+	case len(o.From) == 0:
+		return errors.New("give at least one --from")
+	case len(o.From) > maxSources:
+		return fmt.Errorf("give at most %d --from, not %d", maxSources, len(o.From))
+	}
+	for i, id := range o.From {
+		switch {
+		case live.IDPattern.MatchString(id):
+			return fmt.Errorf("--from %s is a live result. A baseline from live results comes in BL6. Give crash IDs", id)
+		case !crashID.MatchString(id) || len(id) > 300:
+			return fmt.Errorf("--from %q: bad crash ID", id)
+		case slices.Contains(o.From[:i], id):
+			return fmt.Errorf("--from %s is given twice", id)
+		}
+	}
+	return nil
+}
+
+func readSource(ctx context.Context, src SourceReader, id, namespace string) (*recordSource, error) {
+	r, err := src.Open(ctx, id, "meta.json")
+	if err != nil {
+		return nil, fmt.Errorf("crash %s: %w", id, err)
+	}
+	defer r.Close()
+	raw, err := io.ReadAll(io.LimitReader(r, maxMetaBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("crash %s: %w", id, err)
+	}
+	if len(raw) > maxMetaBytes {
+		return nil, fmt.Errorf("crash %s: meta.json is over %d MiB", id, maxMetaBytes>>20)
+	}
+	var s recordSource
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
+	}
+	if s.ID != id {
+		return nil, fmt.Errorf("crash %s: meta.json has the id %q", id, analyse.Clip(s.ID))
+	}
+	if s.Namespace != namespace {
+		return nil, fmt.Errorf("crash %s is in namespace %q, not in %s", id, analyse.Clip(s.Namespace), namespace)
+	}
+	return &s, nil
+}
+
+// missing names the items that a source needs and does not have.
+func (s *recordSource) missing() []string {
+	var m []string
+	for _, c := range []struct {
+		bad  bool
+		what string
+	}{
+		{len(s.Mapped) == 0, "no mapped list"},
+		{s.Owner == nil || s.Owner.Kind == "" || s.Owner.Name == "", "no owner"},
+		{s.Container == "", "no container"},
+		{s.Build == nil || s.Build.ID == "", "no build ID"},
+		{!imageDigest.MatchString(digest(s.ImageID)), "no image digest"},
+		{s.ExecMemory == nil, "no count of executable memory"},
+	} {
+		if c.bad {
+			m = append(m, c.what)
+		}
+	}
+	return m
+}
+
+// differ returns an error if the sources have more than one value. ids and vals are
+// parallel. A source with no value is left out.
+func differ(what string, ids, vals []string) error {
+	by := map[string][]string{}
+	var order []string
+	for i, v := range vals {
+		if _, ok := by[v]; !ok {
+			order = append(order, v)
+		}
+		by[v] = append(by[v], ids[i])
+	}
+	if len(order) < 2 {
+		return nil
+	}
+	var parts []string
+	for _, v := range order {
+		parts = append(parts, v+" in "+strings.Join(by[v], ", "))
+	}
+	return fmt.Errorf("the sources differ in %s: %s. Record each version as its own baseline", what, strings.Join(parts, "; "))
+}
+
+func propose(srcs []*recordSource) (*proposal, error) {
+	for _, s := range srcs {
+		if m := s.missing(); len(m) > 0 {
+			return nil, fmt.Errorf("crash %s has %s. An older corectx captured it, or the node agent could not read it", s.ID, strings.Join(m, ", "))
+		}
+	}
+	ids := make([]string, len(srcs))
+	for i, s := range srcs {
+		ids[i] = s.ID
+	}
+	for _, d := range []struct {
+		what string
+		key  func(*recordSource) string
+	}{
+		{"the owner", func(s *recordSource) string { return analyse.Clip(s.Owner.Kind) + " " + analyse.Clip(s.Owner.Name) }},
+		{"the container", func(s *recordSource) string { return analyse.Clip(s.Container) }},
+		{"the build ID", func(s *recordSource) string { return analyse.Clip(s.Build.ID) }},
+		{"the image digest", func(s *recordSource) string { return digest(s.ImageID) }},
+	} {
+		vals := make([]string, len(srcs))
+		for i, s := range srcs {
+			vals[i] = d.key(s)
+		}
+		if err := differ(d.what, ids, vals); err != nil {
+			return nil, err
+		}
+	}
+
+	p := &proposal{srcs: srcs}
+	files := map[string]*proposedFile{}
+	type seen struct{ ids, vals []string }
+	builds := map[string]*seen{}
+	for i, s := range srcs {
+		in := map[string]bool{}
+		for _, e := range s.Mapped {
+			path, id := analyse.Clip(e.Path), analyse.Clip(e.ID)
+			f := files[path]
+			if f == nil {
+				f = &proposedFile{path: path}
+				files[path] = f
+			}
+			if !in[path] {
+				in[path] = true
+				f.in++
+			}
+			if id == "" {
+				continue
+			}
+			f.buildID = cmp.Or(f.buildID, id)
+			b := builds[path]
+			if b == nil {
+				b = &seen{}
+				builds[path] = b
+			}
+			if !slices.Contains(b.ids, ids[i]) {
+				b.ids, b.vals = append(b.ids, ids[i]), append(b.vals, id)
+			}
+		}
+		e := s.ExecMemory
+		for k, n := range []int{e.NoFile, e.Deleted, e.Memfd} {
+			if i == 0 || n < p.exec[k].Min {
+				p.exec[k].Min = n
+			}
+			p.exec[k].Max = max(p.exec[k].Max, n)
+		}
+	}
+	for _, f := range files {
+		p.mapped = append(p.mapped, *f)
+	}
+	slices.SortFunc(p.mapped, func(a, b proposedFile) int { return strings.Compare(a.path, b.path) })
+	for _, f := range p.mapped {
+		if b := builds[f.path]; b != nil {
+			if err := differ("the build ID of "+f.path, b.ids, b.vals); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(p.mapped) > analyse.MaxMapped {
+		return nil, fmt.Errorf("the sources map %d files together, more than %d. Record from fewer sources", len(p.mapped), analyse.MaxMapped)
+	}
+	return p, nil
+}
+
+func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstructured {
+	first := p.srcs[0]
+	build := map[string]any{"id": analyse.Clip(first.Build.ID)}
+	for k, v := range map[string]string{"module": first.Build.Module, "version": first.Build.Version, "revision": first.Build.Revision} {
+		if v != "" {
+			build[k] = analyse.Clip(v)
+		}
+	}
+	if first.Build.Modified {
+		build["modified"] = true
+	}
+	mapped := make([]any, 0, len(p.mapped))
+	for _, f := range p.mapped {
+		e := map[string]any{"path": f.path}
+		if f.buildID != "" {
+			e["buildID"] = f.buildID
+		}
+		mapped = append(mapped, e)
+	}
+	r := func(c countRange) map[string]any { return map[string]any{"min": int64(c.Min), "max": int64(c.Max)} }
+	sources := make([]any, len(p.srcs))
+	for i, s := range p.srcs {
+		sources[i] = s.ID
+	}
+	spec := map[string]any{
+		"selector": map[string]any{"kind": analyse.Clip(first.Owner.Kind), "name": analyse.Clip(first.Owner.Name),
+			"container": analyse.Clip(first.Container)},
+		"recorder": recorder,
+		"sources":  sources,
+		"expected": map[string]any{
+			"image":      digest(first.ImageID),
+			"build":      build,
+			"mapped":     mapped,
+			"execMemory": map[string]any{"noFile": r(p.exec[0]), "deleted": r(p.exec[1]), "memfd": r(p.exec[2])},
+		},
+	}
+	if o.Replaces != "" {
+		spec["replaces"] = o.Replaces
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": BaselineResource.Group + "/" + BaselineResource.Version, "kind": "InspectBaseline",
+		"metadata": map[string]any{"name": o.Name, "namespace": o.Namespace},
+		"spec":     spec,
+	}}
+}
+
+// text is the proposal for the approver. A file that is not in every source has a mark.
+func (p *proposal) text(o RecordOptions, recorder string) string {
+	first, n := p.srcs[0], len(p.srcs)
+	var b strings.Builder
+	ids := make([]string, n)
+	for i, s := range p.srcs {
+		ids[i] = s.ID
+	}
+	fmt.Fprintf(&b, "PROPOSAL %s/%s, recorded by %s, from %d crashes: %s\n", o.Namespace, o.Name, analyse.Clip(recorder), n, strings.Join(ids, ", "))
+	fmt.Fprintf(&b, "SELECTOR %s %s, container %s\n", analyse.Clip(first.Owner.Kind), analyse.Clip(first.Owner.Name), analyse.Clip(first.Container))
+	fmt.Fprintf(&b, "IMAGE    %s\n", digest(first.ImageID))
+	build := analyse.Clip(first.Build.ID)
+	for _, v := range []string{first.Build.Module, first.Build.Version, first.Build.Revision} {
+		if v != "" {
+			build += ", " + analyse.Clip(v)
+		}
+	}
+	fmt.Fprintf(&b, "BUILD    %s\n", build)
+	fmt.Fprintf(&b, "EXEC     regions with no file %d to %d, of a deleted file %d to %d, of a memfd %d to %d\n",
+		p.exec[0].Min, p.exec[0].Max, p.exec[1].Min, p.exec[1].Max, p.exec[2].Min, p.exec[2].Max)
+	if o.Replaces != "" {
+		fmt.Fprintf(&b, "REPLACES %s\n", o.Replaces)
+	}
+	fmt.Fprintf(&b, "MAPPED   %d files. A mark shows a file that is not in every source.\n", len(p.mapped))
+	for _, f := range p.mapped {
+		line := "  " + f.path + "  " + cmp.Or(f.buildID, "no build ID")
+		if f.in < n {
+			line += fmt.Sprintf("  in %d of %d sources", f.in, n)
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
 }

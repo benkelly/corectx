@@ -450,6 +450,8 @@ refuse "a new baseline with fewer sources than baselines.recordings" \
 	"spec.sources must list at least 2 sources (baselines.recordings)" baseline alice rc2 alice "$one"
 refuse "an update of a baseline with fewer sources than baselines.recordings" \
 	"spec.sources must list at least 2 sources (baselines.recordings)" bapprove bob rc1 bob
+refuse "a baseline with the same source twice" "Duplicate value" baseline alice rc5 alice \
+	"  sources: [1796653023-10255-node-a, 1796653023-10255-node-a]"
 expect allow "a baseline with no spec.sources" baseline alice rc3 alice
 expect allow "a baseline with baselines.recordings sources" baseline alice rc4 alice \
 	"  sources: [1796653023-10255-node-a, 1796653024-10256-node-a]"

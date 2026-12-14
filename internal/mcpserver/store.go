@@ -65,6 +65,12 @@ func (s S3Store) Get(ctx context.Context, id, name string) ([]byte, error) {
 	return io.ReadAll(o)
 }
 
+// Open reads one file of a crash. The caller limits the read.
+func (s S3Store) Open(ctx context.Context, id, name string) (io.ReadCloser, error) {
+	c, bucket := s.at(id)
+	return c.GetObject(ctx, bucket, id+"/"+name, minio.GetObjectOptions{})
+}
+
 func (s S3Store) Fetch(ctx context.Context, id, dir string) error {
 	c, bucket := s.at(id)
 	var lim *live.ExtentLimits
