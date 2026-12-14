@@ -26,10 +26,21 @@ server lets an agent dig deeper only when it needs to.
 
 ```mermaid
 flowchart LR
-    crash --> capture --> store --> analyse --> reduce --> card[crash card]
-    card --> agent[agent / ticket]
-    agent -. "MCP: drill down" .-> analyse
+    crash["a process<br/>crashes"]:::target --> capture["1. capture"]:::proc
+    capture --> store[("store")]:::store
+    store --> analyse["2. analyse"]:::proc
+    analyse --> reduce["3. reduce"]:::proc
+    reduce --> card["4. crash card"]:::store
+    card --> agent["agent or ticket"]:::ai
+    agent -. "5. MCP: drill down" .-> analyse
+    live["6. live mode:<br/>a running process"]:::target -. "stacks, profile,<br/>or core" .-> store
+    classDef proc fill:#dbeafe,stroke:#2563eb,color:#0b1f44
+    classDef store fill:#fef3c7,stroke:#d97706,color:#3b2500
+    classDef ai fill:#dcfce7,stroke:#16a34a,color:#0b2e17
+    classDef target fill:#fee2e2,stroke:#dc2626,color:#450a0a
 ```
+
+The numbers are the sections below.
 
 ### 1. Capture (Kubernetes)
 
@@ -326,14 +337,14 @@ Redaction in M3 had two rules: secret names at the start of a line, and runs of 
 more token characters. Lines stop at 200 characters and output stops at 100 lines. M4 R1
 replaces the rules with the ones in "R1: redaction" below.
 
-### 6. Live mode (later)
+### 6. Live mode
 
 For a live-locked or deadlocked process: take a `gcore` snapshot, then run the same
 pipeline. The process keeps running.
 
-"Next: live inspection (M5)" below turns this into a plan, and adds live stacks, CPU
-profiles, and process statistics. The pod annotation, the chart values, and the
-client's question before each call take the place of a separate approval step.
+M5 built this, and added live stacks, CPU profiles, and process statistics. Each
+request is a Kubernetes object. A person approves each request, except the kinds in
+`live.autoApprove`. Read "Next: live inspection (M5)" below.
 
 ## Demo
 
@@ -347,7 +358,8 @@ A `kind` cluster with four small programs that fail on purpose:
 `make demo` crashes each one, shows the crash card, and asks OpenCode to explain it
 using the MCP server.
 
-The demo runs programs 1 and 2. Programs 3 and 4 come with M4.
+The demo runs programs 1 and 2. Programs 3 and 4 are not built. JVM and Rust moved to a
+later milestone.
 
 ```mermaid
 graph TB
@@ -423,8 +435,10 @@ the card.
 
 This list shows what exists today:
 
-- One static Go binary for the CLI, the collect helper, the agent, and the MCP server.
-- gdb 16 and dlv in a Debian trixie image. lldb and jhsdb come with M4.
+- One static Go binary for the CLI, the collect helper, the agent, the MCP server, the
+  controller, and the inspection Jobs.
+- gdb 16 and dlv in a Debian trixie image. lldb and jhsdb come with JVM and Rust, in a
+  later milestone.
 - GitHub Actions: `make lint`, unit tests with golden cards, and the e2e crashes in Docker.
   The `release` workflow publishes the image and the chart for each `v*` tag.
 - `AGENTS.md`, so that OpenCode can work on the repository.
@@ -433,15 +447,19 @@ Code layout:
 
 ```mermaid
 graph LR
-    main["cmd/corectx<br/>analyse · collect · agent · mcp"]
+    main["cmd/corectx<br/>analyse · collect · agent · mcp<br/>controller · inspect"]
     analyse["internal/analyse<br/>Run, FrameVars, parseGDB, parseDLV,<br/>readCore, Groups, Card"]
     capture["internal/capture<br/>Collect, Agent, kube, S3FromEnv,<br/>Logging (JSON, OTLP)"]
-    mcpserver["internal/mcpserver<br/>six tools, Store, redact"]
+    mcpserver["internal/mcpserver<br/>crash tools, live tools, Store, redact"]
+    live["internal/live<br/>controller, Jobs, snapshot,<br/>profile, core, prune"]
     main --> analyse
     main --> capture
     main --> mcpserver
+    main --> live
     capture --> analyse
     mcpserver --> analyse
+    mcpserver --> live
+    live --> analyse
     capture --> minio["minio-go<br/>(any S3 store)"]
     mcpserver --> minio
     mcpserver --> sdk["MCP Go SDK"]
@@ -456,6 +474,7 @@ graph LR
     helm["helm install"] --> chart
     chart --> ds["DaemonSet corectx-agent"]
     chart --> dep["Deployment corectx-mcp"]
+    chart --> ctl["Deployment corectx-controller<br/>with live.enabled"]
     ds -- "core, binary, card" --> s3[(S3)]
     ds -- "JSON on stdout" --> logs["Loki, Datadog,<br/>CloudWatch, Elastic"]
     ds -- "OTLP/HTTP" --> otel["OpenTelemetry Collector"]
@@ -3238,7 +3257,7 @@ the reasons stay below, for the record.
      delete for the controller.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
-7. **M6 (design):** baselines. corectx compares a crash or a live result with the
+7. **M6 (in progress):** baselines. corectx compares a crash or a live result with the
    approved, expected state of its app, and gives each difference a hint. BL1 to BL4
    come first. Then a decision on BL5 to BL8, after use on the demo.
    - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the

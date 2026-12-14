@@ -6,20 +6,64 @@ corectx captures Linux core files from Kubernetes pods and writes a short Markdo
 "crash card" for each one. The card fits in an LLM context window. Read
 [docs/quickstart.md](docs/quickstart.md) to start.
 
+## Status
+
+The latest release is 0.14.2. It fixes a security hole in 0.10.0 to 0.14.1. Read
+[Security](#security).
+
+- Crash capture, crash cards, and the MCP server work for C and Go programs.
+- Live inspection of a running service is a preview. It is off by default
+  (`live.enabled`).
+- Baselines are in progress. With `baselines.enabled`, the MCP server compares the build
+  ID and the mapped files of a crash with an approved `InspectBaseline`. `get_card` and
+  the crash card resource add a `BASELINE` section, and the tool `compare_baseline` shows
+  each item as the same, different, or not compared. Each difference is a hint (`config`,
+  `version`, or `unknown`), not a verdict.
+- JVM and Rust support is not built.
+
+Read the [roadmap](#roadmap) for what comes next.
+
 ## How it works
 
 A crash becomes a card in seconds, and the core stays in S3 for a later drill-down:
 
 ```mermaid
-flowchart LR
-    crash["process crashes<br/>in a pod"] --> kernel["kernel<br/>core_pattern pipe"]
-    kernel --> collect["corectx collect<br/>core, binary, libraries"]
-    collect --> spool[("node spool")]
-    spool --> agent["corectx agent<br/>pod lookup, gdb or dlv, card"]
-    agent --> s3[("S3")]
-    agent --> logs["JSON logs<br/>and OTLP"]
-    s3 --> mcp["corectx mcp<br/>six read-only tools"]
-    mcp --> ai["Claude Code, OpenCode,<br/>or another agent"]
+flowchart TD
+    subgraph node["On each node"]
+        direction TB
+        crash["process crashes<br/>in a pod"]:::target --> kernel["kernel<br/>core_pattern pipe"]:::proc
+        kernel --> collect["corectx collect<br/>core, binary, libraries"]:::proc
+        collect --> spool[("node spool")]:::store
+        spool --> agent["corectx agent<br/>pod lookup, gdb or dlv, card"]:::proc
+    end
+    agent -- "core and card" --> s3[("S3")]:::store
+    agent -- "one event for each crash" --> logs["JSON logs<br/>and OTLP"]:::store
+    s3 --> mcp["corectx mcp<br/>crash tools,<br/>redacted values"]:::proc
+    mcp --> ai["Claude Code, OpenCode,<br/>or another agent"]:::ai
+    classDef proc fill:#dbeafe,stroke:#2563eb,color:#0b1f44
+    classDef store fill:#fef3c7,stroke:#d97706,color:#3b2500
+    classDef ai fill:#dcfce7,stroke:#16a34a,color:#0b2e17
+    classDef target fill:#fee2e2,stroke:#dc2626,color:#450a0a
+```
+
+Live inspection, a preview, looks at a process that still runs. By default, `ping` and
+`stats` run with no approval (`live.autoApprove`). Every other kind waits for a person:
+
+```mermaid
+flowchart TD
+    ai["agent"]:::ai -- "asks" --> mcp["corectx mcp"]:::proc
+    mcp -- "creates" --> req["InspectRequest"]:::store
+    person["a person"]:::person -- "approves stacks,<br/>profile, or core" --> req
+    req -- "watch event" --> ctl["corectx controller"]:::proc
+    ctl -- "starts" --> job["one short Job<br/>on the node of the pod"]:::proc
+    job -- "reads" --> target["running process"]:::target
+    job -- "card and result" --> s3[("S3")]:::store
+    s3 -- "card" --> mcp
+    classDef proc fill:#dbeafe,stroke:#2563eb,color:#0b1f44
+    classDef store fill:#fef3c7,stroke:#d97706,color:#3b2500
+    classDef ai fill:#dcfce7,stroke:#16a34a,color:#0b2e17
+    classDef person fill:#fce7f3,stroke:#db2777,color:#4a0d2b
+    classDef target fill:#fee2e2,stroke:#dc2626,color:#450a0a
 ```
 
 ## Analyse a core file
@@ -33,27 +77,33 @@ The binary must be the exact build that crashed. corectx uses `dlv` for Go binar
 an optional folder with the crashed program's shared libraries. The `Dockerfile` builds
 an image that contains corectx, `gdb`, and `dlv`.
 
-Example output for the C demo program in `testdata/crashers/uaf`, captured from a pod:
+Example card for the C demo program in `testdata/crashers/uaf`, in a pod. It is the
+golden file `internal/analyse/testdata/gdb-uaf-k8s.card.md`. The `BUILD` value is a test
+value:
 
 ```text
 CRASH    SIGSEGV in uaf (c)
-WHEN     2026-12-07 18:52:42 UTC
-POD      demo/uaf-ln22z (container uaf)
+WHEN     2026-12-07 14:27:29 UTC
+POD      demo/uaf-dcmtc (container uaf)
 NODE     corectx-control-plane
-IMAGE    sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559
+IMAGE    sha256:8a8b9b5e320e
+BUILD    gnu:3c4f2a9e...
 WHERE    uaf.c:34 apply_fill()
 THREADS  8 total → 4 unique stacks
   1     crashing               apply_fill → main  [ids: 1]
-  ×2    lock wait              pthread_mutex_lock → lock_waiter  [ids: 8 7]
-  ×4    other                  pause → idle_worker  [ids: 6 4 3 +1]
-  1     other                  pause → canceller  [ids: 5]
+  ×2    lock wait              pthread_mutex_lock → lock_waiter  [ids: 8 6]
+  ×4    other                  pause → idle_worker  [ids: 5 4 3 +1]
+  1     other                  pause → canceller  [ids: 7]
 ```
 
-The example is from a version before the `BUILD` line. A card now has a `BUILD` line
-after `IMAGE`, for example `BUILD    gnu:56100a8c...`. It names the build that crashed:
-the GNU build ID (`gnu:`), the Go build ID (`go:`) with the module, version, and VCS
-revision, or a SHA-256 of the file (`sha256:`). The card shows the first 12 characters of the ID. `meta.json` has the
-full value under `build`.
+The `BUILD` line names the build that crashed. It is one of three IDs:
+
+- `gnu:` is the GNU build ID.
+- `go:` is the Go build ID, with the module, the version, and the VCS revision.
+- `sha256:` is a SHA-256 of the file, for a binary with no build ID.
+
+The card shows the first 12 characters of the ID. `meta.json` has the full value under
+`build`.
 
 The card merges threads that have the same stack. It shows the crashing thread first,
 then threads that wait on a lock, then other threads, and runtime-only threads last.
@@ -122,6 +172,65 @@ In Claude Code, type `/mcp__corectx__explain_crash` to explain the newest crash.
   variables, and log outputs.
 - [Troubleshooting](docs/troubleshooting.md): known problems and their fixes.
 - [Design](docs/design.md): architecture, diagrams, and findings from each milestone.
+- [Agent guide](AGENTS.md): rules for an AI agent that works on this repository.
+
+## Roadmap
+
+Since M3.5, each milestone is built in small stages, test first. [docs/design.md](docs/design.md#milestones)
+has the full list, with the acceptance criteria of each stage.
+
+| Milestone | Result | Status |
+| --- | --- | --- |
+| M1 | `corectx analyse` for C and Go, and the crash card | done |
+| M2 | capture in Kubernetes, and the kind demo | done |
+| M3 | MCP server, Helm chart, Terraform module, and log outputs | done |
+| M3.5 | agent access: stdio, a bearer token for HTTP, and cards as resources | done, 0.7.0 |
+| M4 | redaction, Go deadlocks, C lock cycles, and one size budget | done, 0.13.0 |
+| M5 | live inspection: ping, statistics, stacks, CPU profile, and core | done, 0.14.0 |
+| M6 | baselines: compare a crash or a live result with the approved state of its app | in progress |
+
+M6 has eight stages:
+
+| Stage | Result | Status |
+| --- | --- | --- |
+| BL1 | the build ID on the cards and in `meta.json` | done |
+| BL2 | the `InspectBaseline` resource, its admission policy, and its roles | done |
+| BL3 | compare the build ID and the mapped files at a crash, with the tool `compare_baseline` | done |
+| BL4 | `corectx baseline record`, and the approval flow end to end | next |
+| BL5 | ranges for threads, resident memory, and open files | after a decision |
+| BL6 | compare at live results | after a decision |
+| BL7 | names of environment variables and arguments, off by default | after a decision |
+| BL8 | hot functions and thread roles | after a decision |
+
+BL1 to BL4 come first. After use on the demo, the maintainer decides on BL5 to BL8. A
+dashed arrow waits for that decision. Green is done, blue is next, and grey is later:
+
+```mermaid
+flowchart TD
+    bl1["BL1 (done)<br/>build ID"]:::done --> bl3["BL3 (done)<br/>compare at a crash"]:::done
+    bl2["BL2 (done)<br/>InspectBaseline"]:::done --> bl3
+    bl3 --> bl4["BL4 (next)<br/>record and approve"]:::next
+    bl4 --> stop{"decision,<br/>after use<br/>on the demo"}:::person
+    stop -.-> bl5["BL5<br/>ranges"]:::later
+    bl5 -.-> bl6["BL6<br/>live results"]:::later
+    bl6 -.-> bl7["BL7<br/>names"]:::later
+    bl6 -.-> bl8["BL8<br/>hot functions,<br/>thread roles"]:::later
+    classDef done fill:#dcfce7,stroke:#16a34a,color:#0b2e17
+    classDef next fill:#dbeafe,stroke:#2563eb,color:#0b1f44
+    classDef later fill:#e5e7eb,stroke:#6b7280,color:#1f2937
+    classDef person fill:#fce7f3,stroke:#db2777,color:#4a0d2b
+```
+
+Later, with no milestone yet:
+
+- JVM and Rust support.
+- An identity for each user of the HTTP MCP server, for example with OAuth.
+- The first card made in a pod without privileges.
+- Debug symbols for a stripped image, for example with debuginfod.
+
+Two criteria of M5 are proven on kind only, not on a real cluster node: the dump rate
+of a core for 1 GiB, and a CPU profile
+([issue #50](https://github.com/benkelly/corectx/issues/50)).
 
 ## Development
 
@@ -135,6 +244,8 @@ Run `make` to list the targets:
   test       Run go vet, unit tests, and the golden crash cards
   cover      Write coverage.out and print the total coverage
   e2e        Crash the demo programs in Docker and print their cards
+  e2e-live   Attach gdb and dlv to running processes, in a privileged container
+  e2e-kind   Check the InspectRequest and InspectBaseline schemas, admission policies, and RBAC in a kind cluster
   demo       Create the kind cluster, install the chart, crash two jobs, print the cards
   demo-mcp   Forward the MCP server to localhost:8080
   demo-ask   Ask OpenCode to explain the newest SIGSEGV, or Claude Code with AGENT=claude (uses a model)
@@ -143,14 +254,15 @@ Run `make` to list the targets:
 ```
 
 `make lint` needs `shellcheck`, `helm`, and `terraform`. `make e2e` needs
-`kernel.core_pattern=core`, so run `make demo-down` first. If you change the card format
-on purpose, run `go test ./internal/analyse -update` to rewrite the golden files.
+`kernel.core_pattern=core`, so run `make demo-down` first. `make e2e-kind` needs Docker,
+`kind`, `kubectl`, and `helm`. If you change the card format on purpose, run
+`go test ./internal/analyse -update` to rewrite the golden files.
 
 ## Release
 
-Push a tag such as `v0.4.0`. The `release` workflow builds the image for amd64 and arm64,
-pushes it to `ghcr.io/benkelly/corectx:0.4.0`, and pushes the chart to
-`oci://ghcr.io/benkelly/charts/corectx` with version `0.4.0`. Both packages are public, so
+Push a tag such as `v0.15.0`. The `release` workflow builds the image for amd64 and arm64,
+pushes it to `ghcr.io/benkelly/corectx:0.15.0`, and pushes the chart to
+`oci://ghcr.io/benkelly/charts/corectx` with version `0.15.0`. Both packages are public, so
 `helm install` and image pulls need no login.
 
 ## Security
