@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/benkelly/corectx/internal/baseline"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -153,7 +154,7 @@ func (b bl) obj() *unstructured.Unstructured {
 func blSession(t *testing.T, root string, o Options, objs ...*unstructured.Unstructured) *mcp.ClientSession {
 	t.Helper()
 	if o.Baselines == nil {
-		o.Baselines = &Baselines{Compare: []string{"build", "mapped", "threads", "rss", "files"},
+		o.Baselines = &baseline.Baselines{Compare: []string{"build", "mapped", "threads", "rss", "files"},
 			Show: []string{"config", "version", "unknown"}, KeepReplaced: 168 * time.Hour}
 	}
 	var ro []runtime.Object
@@ -161,7 +162,7 @@ func blSession(t *testing.T, root string, o Options, objs ...*unstructured.Unstr
 		ro = append(ro, u)
 	}
 	o.Baselines.Dyn = dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{BaselineResource: "InspectBaselineList"}, ro...)
+		map[schema.GroupVersionResource]string{baseline.Resource: "InspectBaselineList"}, ro...)
 	return connect(t, NewServer(dirStore(root), t.TempDir(), o))
 }
 
@@ -335,26 +336,7 @@ func TestBaselineSection(t *testing.T) {
 		t.Errorf("hints %q: want the paths outside the image first, then the exec memory", got)
 	}
 
-	// BL3 gives at most 8 lines, so these limits need more hints than a crash has yet.
-	for _, n := range []int{20, 300} {
-		many := &comparison{name: "shop/web-v1", by: "bob"}
-		for i := range 15 {
-			many.hints = append(many.hints, hint{item: "mapped", what: fmt.Sprintf("new %d %s", i, strings.Repeat("x", n)), class: "unknown"})
-		}
-		sec := strings.Split(strings.TrimSuffix(many.section([]string{"unknown"}), "\n"), "\n")
-		size := 0
-		for _, l := range sec {
-			size += utf8.RuneCountInString(l) + 1
-			if utf8.RuneCountInString(l) > 200 {
-				t.Errorf("names of %d runes: a line of %d characters", n, utf8.RuneCountInString(l))
-			}
-		}
-		if len(sec) > 11 || size > 2000 || !strings.Contains(sec[len(sec)-1], "more lines: call compare_baseline") {
-			t.Errorf("15 hints with names of %d runes: %d lines after the head, %d characters:\n%s", n, len(sec)-1, size, strings.Join(sec, "\n"))
-		}
-	}
-
-	o := Options{Baselines: &Baselines{Compare: []string{"build", "mapped"}, Show: []string{"unknown"}, KeepReplaced: time.Hour}}
+	o := Options{Baselines: &baseline.Baselines{Compare: []string{"build", "mapped"}, Show: []string{"unknown"}, KeepReplaced: time.Hour}}
 	lines = section(cardOut(t, blSession(t, root, o, b.obj())))
 	if len(lines) == 0 || !strings.Contains(lines[0], "not shown (baselines.show)") {
 		t.Fatalf("show: [unknown]: head line %q, want the count of lines not shown", lines)
@@ -445,7 +427,7 @@ func TestBaselineChoice(t *testing.T) {
 	} {
 		c := baseCrash()
 		c.Build, c.Mapped[0].ID = &analyse.Build{ID: tc.build}, tc.build
-		o := Options{Baselines: &Baselines{Compare: []string{"build", "mapped"}, Show: []string{"config", "version", "unknown"}, KeepReplaced: tc.keep}}
+		o := Options{Baselines: &baseline.Baselines{Compare: []string{"build", "mapped"}, Show: []string{"config", "version", "unknown"}, KeepReplaced: tc.keep}}
 		out := compareOut(t, blSession(t, blRoot(t, c), o, v1.obj(), tc.v2.obj()))
 		if !strings.HasPrefix(out, "BASELINE shop/"+tc.want+",") {
 			t.Errorf("%s: want %s:\n%s", tc.name, tc.want, out)

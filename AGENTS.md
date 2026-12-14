@@ -20,6 +20,7 @@
   Its section `baseline-flow` installs the node agent, which changes `kernel.core_pattern`
   of the Docker host. The script restores it at the exit, but not with `KEEP=1`.
 - Run `make lint` before a commit. It checks Go, shell scripts, the chart, and Terraform.
+- Baselines (M6): `internal/baseline`. The tool `compare_baseline` and the card section: `internal/mcpserver`.
 - MCP server and its tools: `internal/mcpserver`. `server_test.go` calls the tools through a
   real MCP client. Add a case there for each tool change.
 - Tool inputs come from a model. Check every crash ID, thread, and frame before it reaches

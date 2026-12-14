@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/benkelly/corectx/internal/baseline"
 	"github.com/benkelly/corectx/internal/capture"
 	"github.com/benkelly/corectx/internal/live"
 	"github.com/benkelly/corectx/internal/mcpserver"
@@ -207,7 +208,7 @@ func (s *sourcesFlag) Set(v string) error { *s = append(*s, v); return nil }
 // recordBaseline runs corectx baseline record. It reads S3 as stdio mode does, and
 // creates the baseline with the kubeconfig of the user, never in-cluster.
 func recordBaseline(args []string) {
-	var o mcpserver.RecordOptions
+	var o baseline.RecordOptions
 	fs := flag.NewFlagSet("corectx baseline record", flag.ContinueOnError)
 	fs.StringVar(&o.Namespace, "namespace", "", "namespace of the crashes and of the baseline")
 	fs.StringVar(&o.Name, "name", "", "name of the new baseline")
@@ -240,7 +241,7 @@ func recordBaseline(args []string) {
 	log.Printf("baseline record: %s, API server %s", where, cfg.Host)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := mcpserver.Record(ctx, o, mcpserver.S3Store{Client: client, Bucket: bucket}, kube, dyn, os.Stdout); err != nil {
+	if err := baseline.Record(ctx, o, mcpserver.S3Store{Client: client, Bucket: bucket}, kube, dyn, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "corectx:", err)
 		cancel()
 		os.Exit(1)
@@ -519,7 +520,7 @@ func newLive(stdio bool) (*mcpserver.Live, error) {
 
 // newBaselines reads the CORECTX_BASELINES_* variables, which the chart sets from
 // baselines.*, and connects to the Kubernetes API as newLive does.
-func newBaselines(stdio bool) (*mcpserver.Baselines, error) {
+func newBaselines(stdio bool) (*baseline.Baselines, error) {
 	var compare, show []string
 	if err := json.Unmarshal([]byte(envOr("CORECTX_BASELINES_COMPARE", `["build","mapped","threads","rss","files"]`)), &compare); err != nil {
 		return nil, fmt.Errorf("CORECTX_BASELINES_COMPARE: %w", err)
@@ -536,7 +537,7 @@ func newBaselines(stdio bool) (*mcpserver.Baselines, error) {
 		return nil, err
 	}
 	log.Printf("baselines: %s, API server %s", where, cfg.Host)
-	return &mcpserver.Baselines{Dyn: dyn, Compare: compare, Show: show, Names: os.Getenv("CORECTX_BASELINES_NAMES") == "true",
+	return &baseline.Baselines{Dyn: dyn, Compare: compare, Show: show, Names: os.Getenv("CORECTX_BASELINES_NAMES") == "true",
 		KeepReplaced: envDuration("CORECTX_BASELINES_KEEP_REPLACED", 168*time.Hour)}, nil
 }
 

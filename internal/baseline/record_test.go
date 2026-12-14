@@ -1,4 +1,4 @@
-package mcpserver
+package baseline
 
 import (
 	"bytes"
@@ -21,6 +21,32 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
+
+var (
+	digA = "sha256:" + strings.Repeat("a", 64)
+	digB = "sha256:" + strings.Repeat("b", 64)
+)
+
+// crashFix is the meta.json of a crash, as the node agent writes it.
+type crashFix struct {
+	Namespace  string              `json:"namespace"`
+	Pod        string              `json:"pod"`
+	Container  string              `json:"container"`
+	ImageID    string              `json:"image_id,omitempty"`
+	Owner      *analyse.Owner      `json:"owner,omitempty"`
+	Build      *analyse.Build      `json:"build,omitempty"`
+	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
+	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
+}
+
+// baseCrash is a complete crash of the Deployment web in the namespace shop.
+func baseCrash() crashFix {
+	return crashFix{Namespace: "shop", Pod: "web-7d9f8b6c4-x2xkq", Container: "app",
+		ImageID: "docker.io/library/web@" + digA, Owner: &analyse.Owner{Kind: "Deployment", Name: "web"},
+		Build:      &analyse.Build{ID: "go:aaaa"},
+		Mapped:     []analyse.Mapped{{Path: "/app", Exe: true, ID: "go:aaaa"}, {Path: "/lib/libc.so.6", ID: "gnu:11"}},
+		ExecMemory: &analyse.ExecMemory{}}
+}
 
 var recIDs = []string{"1796653001-101-node-a", "1796653002-102-node-a", "1796653003-103-node-b"}
 
@@ -59,7 +85,7 @@ func newRecEnv(t *testing.T, srcs ...recFix) *recEnv {
 	t.Helper()
 	e := &recEnv{src: &memSources{files: map[string][]byte{}}, kube: kubefake.NewClientset(),
 		dyn: dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-			map[schema.GroupVersionResource]string{BaselineResource: "InspectBaselineList"})}
+			map[schema.GroupVersionResource]string{Resource: "InspectBaselineList"})}
 	for _, s := range srcs {
 		b, err := json.Marshal(s)
 		if err != nil {
@@ -86,7 +112,7 @@ func (e *recEnv) apiCalls() int { return len(e.kube.Actions()) + len(e.dyn.Actio
 // created returns the spec of the baseline web-v1 in shop.
 func (e *recEnv) created(t *testing.T) map[string]any {
 	t.Helper()
-	u, err := e.dyn.Resource(BaselineResource).Namespace("shop").Get(context.Background(), "web-v1", metav1.GetOptions{})
+	u, err := e.dyn.Resource(Resource).Namespace("shop").Get(context.Background(), "web-v1", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("no baseline created: %v", err)
 	}

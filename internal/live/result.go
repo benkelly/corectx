@@ -23,6 +23,12 @@ import (
 // then its UID. Results are in live/<id>/ in S3.
 var IDPattern = regexp.MustCompile(`^[0-9]{10}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+// CrashIDPattern matches a crash ID: <unix time>-<pid>, then an optional node name (a DNS name).
+var CrashIDPattern = regexp.MustCompile(`^[0-9]+-[0-9]+(-[a-z0-9][a-z0-9.-]*)?$`)
+
+// NamespacePattern matches a Kubernetes namespace name.
+var NamespacePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
 // IDCreated returns the creation time in a live ID. A bad ID is not a time.
 func IDCreated(id string) (time.Time, bool) {
 	if !IDPattern.MatchString(id) {
