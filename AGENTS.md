@@ -3,7 +3,7 @@
 - Design, milestones, and the findings from M2 and M3: `docs/design.md`. Read the
   findings before you change capture or debugger code.
 - CLI entry point: `cmd/corectx`, with the subcommands `analyse`, `collect`, `agent`, `mcp`,
-  `controller`, and `inspect`.
+  `controller`, `inspect`, and `baseline record`.
 - Analysis, parsing, and card rendering: `internal/analyse`.
 - Kernel helper, node agent, pod lookup, and log outputs: `internal/capture`.
 - Live inspection, its controller, and the Jobs of `corectx inspect`: `internal/live`.
@@ -17,6 +17,8 @@
   Tests that need gdb, dlv, perf, or ptrace on a running process go in `make e2e-live`,
   which runs the container with `--privileged`.
   Tests of the M5 admission policy and controller run against kind in `make e2e-kind`.
+  Its section `baseline-flow` installs the node agent, which changes `kernel.core_pattern`
+  of the Docker host. The script restores it at the exit, but not with `KEEP=1`.
 - Run `make lint` before a commit. It checks Go, shell scripts, the chart, and Terraform.
 - MCP server and its tools: `internal/mcpserver`. `server_test.go` calls the tools through a
   real MCP client. Add a case there for each tool change.

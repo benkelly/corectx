@@ -18,7 +18,9 @@ The latest release is 0.14.2. It fixes a security hole in 0.10.0 to 0.14.1. Read
   ID and the mapped files of a crash with an approved `InspectBaseline`. `get_card` and
   the crash card resource add a `BASELINE` section, and the tool `compare_baseline` shows
   each item as the same, different, or not compared. Each difference is a hint (`config`,
-  `version`, or `unknown`), not a verdict.
+  `version`, or `unknown`), not a verdict. `corectx baseline record` proposes a baseline
+  from crashes, and a second person approves it with `kubectl`. Read
+  [Record and approve a baseline](docs/configuration.md#record-and-approve-a-baseline).
 - JVM and Rust support is not built.
 
 Read the [roadmap](#roadmap) for what comes next.
@@ -196,27 +198,27 @@ M6 has eight stages:
 | BL1 | the build ID on the cards and in `meta.json` | done |
 | BL2 | the `InspectBaseline` resource, its admission policy, and its roles | done |
 | BL3 | compare the build ID and the mapped files at a crash, with the tool `compare_baseline` | done |
-| BL4 | `corectx baseline record`, and the approval flow end to end | next |
+| BL4 | `corectx baseline record`, and the approval flow end to end | done |
 | BL5 | ranges for threads, resident memory, and open files | after a decision |
 | BL6 | compare at live results | after a decision |
 | BL7 | names of environment variables and arguments, off by default | after a decision |
 | BL8 | hot functions and thread roles | after a decision |
 
-BL1 to BL4 come first. After use on the demo, the maintainer decides on BL5 to BL8. A
-dashed arrow waits for that decision. Green is done, blue is next, and grey is later:
+BL1 to BL4 are built. After use on the demo, the maintainer decides on BL5 to BL8. A
+dashed arrow waits for that decision. Green is done, pink is the decision, and grey is
+later:
 
 ```mermaid
 flowchart TD
     bl1["BL1 (done)<br/>build ID"]:::done --> bl3["BL3 (done)<br/>compare at a crash"]:::done
     bl2["BL2 (done)<br/>InspectBaseline"]:::done --> bl3
-    bl3 --> bl4["BL4 (next)<br/>record and approve"]:::next
+    bl3 --> bl4["BL4 (done)<br/>record and approve"]:::done
     bl4 --> stop{"decision,<br/>after use<br/>on the demo"}:::person
     stop -.-> bl5["BL5<br/>ranges"]:::later
     bl5 -.-> bl6["BL6<br/>live results"]:::later
     bl6 -.-> bl7["BL7<br/>names"]:::later
     bl6 -.-> bl8["BL8<br/>hot functions,<br/>thread roles"]:::later
     classDef done fill:#dcfce7,stroke:#16a34a,color:#0b2e17
-    classDef next fill:#dbeafe,stroke:#2563eb,color:#0b1f44
     classDef later fill:#e5e7eb,stroke:#6b7280,color:#1f2937
     classDef person fill:#fce7f3,stroke:#db2777,color:#4a0d2b
 ```
@@ -255,7 +257,8 @@ Run `make` to list the targets:
 
 `make lint` needs `shellcheck`, `helm`, and `terraform`. `make e2e` needs
 `kernel.core_pattern=core`, so run `make demo-down` first. `make e2e-kind` needs Docker,
-`kind`, `kubectl`, and `helm`. If you change the card format on purpose, run
+`kind`, `kubectl`, `helm`, and Go. It installs the node agent, which changes
+`kernel.core_pattern` of the Docker host until the script exits. If you change the card format on purpose, run
 `go test ./internal/analyse -update` to rewrite the golden files.
 
 ## Release

@@ -2471,8 +2471,8 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1, BL2, and BL3 are built. No code exists yet for
-the other stages.
+This section is a proposal for review. BL1 to BL4 are built. No code exists yet for the
+other stages.
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -2695,11 +2695,13 @@ corectx baseline record --namespace shop --name checkout-v1-8 \
     --from 1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8 --from ...
 ```
 
-- It reads `meta.json` and `stats.json` of each source from S3, with the user's own
-  keys, as in stdio mode. It creates the object with the user's own kubeconfig.
-- All sources must have the same owner, the same container, and the same build ID.
-  Else it stops and names the difference, so that each version gets its own baseline.
-- It needs at least `baselines.recordings` sources, and takes 20 at most.
+- It reads `meta.json` of each source from S3, with the user's own keys, as in stdio
+  mode. BL5 adds `stats.json`. It creates the object with the user's own kubeconfig.
+- All sources must have the same owner, the same container, the same build ID, and the
+  same image digest, and each mapped path one build ID. Else it stops and names the
+  difference, so that each version gets its own baseline.
+- The admission policy needs at least `baselines.recordings` sources. The command takes
+  20 at most.
 - `build` and `image` come from the sources. `mapped` is the union of the files of all
   sources. A range is the lowest and the highest value of all sources, and of all
   samples of a `stats` result.
@@ -2883,7 +2885,8 @@ BL1 is useful alone: the card names the build that crashed. BL3 is useful with a
 baseline that a person writes and approves with `kubectl`, before the recorder exists.
 
 Stop point after BL4. We build BL1 to BL4 first, and use them on the demo. Then Ben
-decides on BL5 to BL8, from what the demo shows. BL8 is the stage most likely to give
+decides on BL5 to BL8, from what the demo shows. BL4 is built, so the stop point is
+reached. BL8 is the stage most likely to give
 false differences, because hot functions and thread roles move with load and traffic.
 
 ### BL1: the build ID
@@ -3041,6 +3044,34 @@ admission policy checks the count (criterion 8). Criterion 2 got the image diges
 the mapped path with two build IDs, because a mixed proposal hides a version change.
 Criteria 6 to 8 are new: 6 and 7 for the inputs from S3 and the command line, and 8 for
 the count rule.
+
+What BL4 built:
+
+- `corectx baseline record` in `cmd/corectx`, and `mcpserver.Record` in
+  `internal/mcpserver/record.go`. The command reads S3 with `capture.S3FromEnv`, as stdio
+  mode does, and the API server with `kubeConfig(true)`, in the context
+  `CORECTX_KUBE_CONTEXT` or the current context.
+- It checks every flag before it reads S3: the namespace, `--name` and `--replaces` as
+  DNS-1123 subdomains, each `--from` against the crash ID pattern, no live ID, no ID
+  twice, and 20 sources at most. It reads each `meta.json` with a limit of 4 MiB
+  (`maxMetaBytes`). A `meta.json` with 512 mapped files holds about 1 MiB.
+- It reads only `meta.json`, because a crash has no `stats.json`. The ranges of threads,
+  resident memory, and open files come in BL5.
+- `image` is the digest only, without the image name, because the schema pattern allows
+  no capital letters in a name. `build` comes from the first source. All sources have
+  its build ID.
+- The order of the checks: each source is complete, then the owner, the container, the
+  build ID, the image digest, and the build ID of each mapped path, then 512 mapped
+  files at most. The first failed check stops the command.
+- The recorder is the user name from a `SelfSubjectReview`. `--dry-run` also does the
+  review, so that the proposal names the recorder, but it creates nothing.
+- The admission policy refuses `spec.sources` with fewer entries than
+  `baselines.recordings`, on create and on update, except during a delete. The rule
+  stops a mistake. The approver is the real gate, because a baseline with no
+  `spec.sources` passes. `spec.sources` is a set (`x-kubernetes-list-type: set`), so no
+  source counts twice. In a set, the order of the sources can change after create.
+- `make e2e-kind` now installs the node agent in the section `baseline-flow`, so it
+  changes `kernel.core_pattern` of the host, and restores it at the exit.
 
 ### BL5: ranges
 
@@ -3270,13 +3301,15 @@ the reasons stay below, for the record.
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 7. **M6 (in progress):** baselines. corectx compares a crash or a live result with the
    approved, expected state of its app, and gives each difference a hint. BL1 to BL4
-   come first. Then a decision on BL5 to BL8, after use on the demo.
+   are built. Next is a decision on BL5 to BL8, after use on the demo.
    - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the
      cards and in `meta.json`.
    - **BL2 (done):** BL2 is built. The chart installs the `InspectBaseline` resource,
      its admission policy, and its four roles with `baselines.enabled`.
    - **BL3 (done):** BL3 is built. A crash card compares the build ID and the mapped
      files with an approved baseline, and `compare_baseline` shows each item.
+   - **BL4 (done):** BL4 is built. `corectx baseline record` proposes a baseline from
+     crashes, and a second person approves it with `kubectl`.
 
 ## Findings from M2
 
