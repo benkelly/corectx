@@ -99,7 +99,7 @@ baselines:
   # Install the InspectBaseline resource, its admission policy, and the roles
   # corectx-baseline-reader, -recorder, -approver, and -admin. These are cluster-wide
   # objects. The MCP server gets the reader role in live.namespaces, or in every namespace.
-  # It does not compare yet.
+  # The MCP server compares each crash with the approved baseline of its workload.
   enabled: false
   # Items to compare: build, mapped, threads, rss, files, names, hotFunctions, threadRoles.
   compare: [build, mapped, threads, rss, files]

@@ -80,7 +80,9 @@ The chart needs a Secret `corectx-s3` with the keys `access-key` and `secret-key
 `corectx mcp` is an MCP server for agents. It reads the crashes from S3 and runs without
 privileges. It has six read-only tools: `list_crashes`, `get_card`, `get_thread`,
 `get_frame`, `get_locals`, and `compare_crashes`. `get_frame` and `get_locals` run the
-debugger and redact the values.
+debugger and redact the values. With `baselines.enabled`, it also has `compare_baseline`,
+and a crash card gets a `BASELINE` section: the differences from the approved baseline of
+the workload. Each difference is a hint, not a verdict.
 
 > [!WARNING]
 > Without a token, the HTTP MCP server accepts every request. Anyone who can reach its

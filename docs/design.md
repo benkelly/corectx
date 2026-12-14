@@ -2452,8 +2452,8 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1 and BL2 are built. No code exists yet for the
-other stages.
+This section is a proposal for review. BL1, BL2, and BL3 are built. No code exists yet for
+the other stages.
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -2507,6 +2507,16 @@ digest stands in for the build ID in the comparison. The node agent hashes after
 helper ends. A live Job hashes after the debugger ends, so the hash never adds to the
 pause. It also stops the hash when the Job deadline is less than 30 s away, so the Job
 can still upload and report.
+
+A crash can map 512 files, so the limits of one file are not enough: 512 hashes of 10 s
+each take more than an hour. The hashes of all mapped files of one crash share a total
+limit of 1 GiB and 30 s (`MappedHashTotal`). 1 GiB is the copy limit of the helper for
+all mapped files (`maxMappedTotal`), so the byte limit only applies if that limit
+changes. At 100 MiB each second, 1 GiB takes about 10 s. A file with a build ID note needs
+no hash, so the total limit does not apply to it. A file over the total limit gets no
+build ID, and `meta.json` names the reason, for example `over the total hash limit of
+1024 MiB for all mapped files`. The executable keeps the limits of one file. So the
+hashes of one crash take 40 s at most.
 
 The items, where each one comes from today, and what M6 adds:
 
@@ -2594,7 +2604,7 @@ A baseline is a namespaced custom resource, `InspectBaseline` in the API group
 | `spec.selector.kind`, `spec.selector.name`, `spec.selector.container` | recorder | the owner workload, such as `Deployment` `checkout`, and the container name |
 | `spec.recorder` | recorder | the user name of the recorder. The policy checks it |
 | `spec.sources` | recorder | the crash IDs and live IDs that the proposal came from, 20 at most |
-| `spec.expected` | recorder | the items: `image`, `build`, `mapped`, `ranges`, `names`, `hotFunctions`, `threadRoles` |
+| `spec.expected` | recorder | the items: `image`, `build`, `mapped`, `execMemory`, `ranges`, `names`, `hotFunctions`, `threadRoles` |
 | `spec.compare`, `spec.tolerance` | recorder | a stricter list of items, or smaller tolerances, than the org default |
 | `spec.replaces`, `spec.keepReplaced` | recorder | the name of the baseline of the old version, and how long it stays active |
 | `spec.approval.by`, `spec.approval.at` | approver | who approved, and when |
@@ -2616,6 +2626,8 @@ spec:
     build: {id: "go:Xk3...", module: example.com/checkout, version: v1.8.2, revision: a1b2c3d}
     mapped:
       - {path: /usr/lib/x86_64-linux-gnu/libc.so.6, buildID: "gnu:3f2a9c0e..."}
+    execMemory:
+      noFile: {min: 0, max: 0}
     ranges:
       threads: {min: 12, max: 40}
       rssMiB: {min: 60, max: 180}
@@ -2683,6 +2695,16 @@ The approval follows the rules of `InspectRequest`, in a second admission policy
   No break-glass: no baseline is urgent.
 - The MCP server ignores a baseline with no approval. A baseline is never active before
   the approval.
+- The approval time is the time of the one `metadata.managedFields` entry that set
+  `spec.approval.at`. The API server writes that time. `spec.approval.at` is for people
+  only (issue 116).
+- A client can write `metadata.managedFields` in an update. The API server reverts a
+  change of the times only, but it keeps a change that also renames a manager. So the
+  policy refuses each update of an approved baseline, also of its metadata. A delete in
+  progress can still remove its finalizers. To change a baseline, record a new one.
+- The MCP server also ignores a baseline with no such entry or with two, with a time more
+  than 1 minute after its own clock, or with a time before `metadata.creationTimestamp`.
+  This rule applies when the policy is missing.
 
 Four roles:
 
@@ -2707,8 +2729,9 @@ change. A baseline that a person approves after a crash also applies to that cra
   namespace in `meta.json`, so a model cannot compare a result with the baseline of
   another namespace.
 - A baseline matches when its selector equals the owner and the container in
-  `meta.json`. If two approved baselines match, the newest approval wins, and a replaced
-  baseline still counts until its `keepReplaced` ends.
+  `meta.json`. If two approved baselines match, the one of the same build as the result
+  wins, and else the newest approval. A replaced baseline still counts until its
+  `keepReplaced` ends.
 
 ```mermaid
 flowchart TD
@@ -2795,7 +2818,10 @@ A new release has a new build ID, and often new libraries. The options are in de
 `spec.replaces` set to the old one. A person approves it. The old baseline stays active
 for `keepReplaced` (default 7 days) after that approval, so both versions match during a
 slow rollout. The MCP server ignores the old one after that time. No controller writes a
-status for this. The time comes from the two approval times.
+status for this. The time comes from the approval time of the successor, from
+`metadata.managedFields`. The shorter of `baselines.keepReplaced` and the
+`spec.keepReplaced` of the successor applies. While both count, the baseline of the same
+build as the result wins, and else the newest approval.
 
 Until a person approves the new baseline, each crash of the new version shows its build
 ID with the hint `version`. The image digest changed too.
@@ -2921,7 +2947,7 @@ passes the owner and the image digest to the live Job for `ResultMeta`.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
-| 1 | `meta.json` of a crash names the owner Deployment, through the ReplicaSet | `TestMetaOwner` |
+| 1 | `meta.json` of a crash names the owner Deployment, through the ReplicaSet. A read that hangs ends after 5 s. The controller passes the owner and the image digest to a live Job | `TestMetaOwner`, `TestJobOwner` |
 | 2 | `meta.json` lists each executable mapping once, with its build ID, and at most 512 | `TestMetaMapped` |
 | 3 | A baseline with no approval gives no section and no comparison | `TestBaselineNeedsApproval` |
 | 4 | A new build ID with a new image digest gives `version`. A new build ID or a new mapped file with the same image digest gives `unknown` | `TestBaselineHints` |
@@ -2933,6 +2959,42 @@ passes the owner and the image digest to the live Job for `ResultMeta`.
 | 10 | `meta.json` counts executable memory with no file, of a deleted file, and of a memfd. `[vdso]` and `[vsyscall]` do not count, and a deleted memfd counts as memfd only | `TestMetaExecNoFile` |
 | 11 | A count above the range of the baseline gives `unknown` with its fact line. A JIT fixture within its range gives no line | `TestBaselineExecNoFile` |
 | 12 | A new mapped file under `/tmp`, `/dev/shm`, or `/proc` gives `unknown`, also when the image digest changed | `TestBaselinePathOutsideImage` |
+| 13 | A baseline with an approval time in the future does not win over a newer real approval. The time comes from `metadata.managedFields`, not from `spec.approval.at`. A time before the creation does not count (issue 116) | `TestBaselineApprovalTime` |
+| 14 | The hashes of all mapped files of one crash stay within 1 GiB and 30 s. A file over the total gets no build ID and a reason. A file with a build ID note keeps its build ID | `TestMappedHashTotal` |
+| 15 | The API server writes the approval time. The policy refuses each update of an approved baseline, also of `metadata.managedFields`. Without the policy, a client can forge the time | `make e2e-kind`: `baseline-approval-time` |
+
+Criterion 1 got the controller part, because the stage text above asks for it. Criteria
+13 to 15 are new: 13 and 15 for issue 116, and 14 for the total hash limit.
+
+What BL3 built:
+
+- `analyse.ExecMaps` and `analyse.ReadBuildIDs` in `internal/analyse/maps.go`. The helper
+  writes `mapped` and `exec_memory` to `meta.json`. The node agent then reads each build
+  ID from the copy under `root/`, with the limits of BL1 for each file and the total
+  limit `MappedHashTotal`. It reads no Go build information of a mapped file, so
+  `debug/elf` never sees one.
+- `meta.json` lists a memfd only in the count, never in `mapped`. A path that `Clip`
+  changes gets no build ID, because the node agent finds the copy by the path in
+  `meta.json`. `exe: true` marks the executable, which has the build ID of `binary`.
+- The node agent gets `get` on ReplicaSets. It reads the owner with a limit of 5 s
+  (`kubeTimeout`). If the read fails, the owner is the ReplicaSet, and `meta.json` names
+  the error. A pod with no controller has the owner `Pod` and its own name.
+- The controller gets `get` on ReplicaSets. It passes `CORECTX_LIVE_OWNER_KIND`,
+  `CORECTX_LIVE_OWNER_NAME`, and `CORECTX_LIVE_IMAGE_ID` to the Job, and `ResultMeta`
+  has `owner`, `container`, and `imageID`.
+- The schema of BL2 had no place for the count range of executable memory. BL3 adds
+  `spec.expected.execMemory` with `noFile`, `deleted`, and `memfd`. A missing range means
+  0.
+- The MCP server lists `compare_baseline` only with `baselines.enabled`. It compares the
+  build, the mapped files, and, with the item `mapped`, the executable memory. Each other
+  item of the effective list is "not compared", with the reason. The chart passes
+  `baselines.compare`, `show`, `names`, and `keepReplaced`. BL4 and BL5 pass the other
+  values when they use them.
+- The section comes after the `WHERE` line. A name on the card keeps its last 40
+  characters, so that the line still shows the fact and the class. The tool shows every
+  name, the approval time, and a note for each matching baseline that does not count.
+- A crash of BL3 gives 8 lines of differences at most, so a direct test of the section
+  checks the limits of 10 lines and 2,000 characters.
 
 ### BL4: record and approve
 
@@ -3177,6 +3239,8 @@ the reasons stay below, for the record.
      cards and in `meta.json`.
    - **BL2 (done):** BL2 is built. The chart installs the `InspectBaseline` resource,
      its admission policy, and its four roles with `baselines.enabled`.
+   - **BL3 (done):** BL3 is built. A crash card compares the build ID and the mapped
+     files with an approved baseline, and `compare_baseline` shows each item.
 
 ## Findings from M2
 
