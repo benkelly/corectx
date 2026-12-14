@@ -74,7 +74,8 @@ func TestLiveSnapshotC(t *testing.T) {
 	if !strings.Contains(crash, `"File":"/src/testdata/crashers/spin/spin.c"`) {
 		t.Errorf("crash.json has no file and line for spin.c:\n%s", crash)
 	}
-	for _, want := range []string{"SNAPSHOT stacks of target (c)", "hot_inner", "PAUSE"} {
+	// The stop can land in hot_inner or in hot_loop. Both stacks end in hot_loop → main.
+	for _, want := range []string{"SNAPSHOT stacks of target (c)", "hot_loop → main", "PAUSE"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("card does not contain %q:\n%s", want, card)
 		}
@@ -421,7 +422,7 @@ func TestLiveSnapshotOtherUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("helper with %s: %v\n%s", set, err, out)
 	}
-	for _, want := range []string{`"Func":"hot_inner"`, `"Func":"hot_loop"`, `"Func":"main"`} {
+	for _, want := range []string{`"Func":"hot_loop"`, `"Func":"main"`} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("with the capabilities %s, crash.json has no %s:\n%s", set, want, out)
 		}
