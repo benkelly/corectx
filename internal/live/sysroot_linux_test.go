@@ -167,3 +167,38 @@ func TestCopyMappedFileGrows(t *testing.T) {
 		t.Error("a partial copy stayed")
 	}
 }
+
+// TestCopyMappedPaths: the copy skips a memfd, refuses a path with a ".." part, and never
+// writes through a link in the copy folder.
+func TestCopyMappedPaths(t *testing.T) {
+	root, sandbox := t.TempDir(), t.TempDir()
+	dir, outside := filepath.Join(sandbox, "copy"), filepath.Join(sandbox, "outside")
+	os.MkdirAll(dir, 0o755)
+	os.MkdirAll(outside, 0o755)
+	os.Symlink(outside, filepath.Join(dir, "usr"))
+	os.MkdirAll(filepath.Join(root, "lib"), 0o755)
+	os.MkdirAll(filepath.Join(root, "usr"), 0o755)
+	os.WriteFile(filepath.Join(root, "lib/a.so"), []byte("A"), 0o644)
+	os.WriteFile(filepath.Join(root, "usr/b.so"), []byte("B"), 0o644)
+	dots := mapOf(t, root, "/lib/a.so")
+	dots.Path = "/lib/../lib/a.so"
+	memfd := mapOf(t, root, "/lib/a.so")
+	memfd.Path = "/memfd:jit"
+	_, skipped, err := CopyMapped(root, []Mapping{dots, memfd, mapOf(t, root, "/usr/b.so")}, dir, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/lib/../lib/a.so": `".." part`, "/memfd:jit": "memfd", "/usr/b.so": ""}
+	for _, s := range skipped {
+		if w, ok := want[s.Path]; !ok || !strings.Contains(s.Reason, w) {
+			t.Errorf("skipped %s: %q; want a reason with %q", s.Path, s.Reason, w)
+		}
+		delete(want, s.Path)
+	}
+	for path := range want {
+		t.Errorf("%s was not skipped", path)
+	}
+	if es, _ := os.ReadDir(outside); len(es) != 0 {
+		t.Errorf("the copy wrote through a link: %v", es)
+	}
+}

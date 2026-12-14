@@ -2,6 +2,7 @@
 package testbin
 
 import (
+	"bufio"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,64 @@ const (
 	Module = "example.com/checkout"
 	Tag    = "v1.8.2"
 )
+
+// MemfdName is the name of the memfd that MemfdTarget maps.
+const MemfdName = "x/../../../../ESCAPE"
+
+const memfdSource = `#define _GNU_SOURCE
+#include <stdio.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+int main(void) {
+	int fd = memfd_create("` + MemfdName + `", 0);
+	if (fd < 0 || write(fd, "ESCAPE", 6) != 6 || ftruncate(fd, 4096) != 0) {
+		perror("memfd");
+		return 1;
+	}
+	if (mmap(0, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0) == MAP_FAILED) {
+		perror("mmap");
+		return 1;
+	}
+	puts("ready");
+	fflush(stdout);
+	pause();
+	return 0;
+}
+`
+
+// MemfdTarget builds and starts a C program with an executable mapping of a memfd named
+// MemfdName. It returns the PID when the mapping exists, and stops the program at the end
+// of the test. It needs gcc and Linux.
+func MemfdTarget(t testing.TB) int {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not on PATH")
+	}
+	dir := t.TempDir()
+	src, bin := filepath.Join(dir, "memfd.c"), filepath.Join(dir, "memfd")
+	if err := os.WriteFile(src, []byte(memfdSource), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("gcc", "-o", bin, src).CombinedOutput(); err != nil {
+		t.Fatalf("gcc: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || line != "ready\n" {
+		t.Fatalf("the memfd target did not start: %q, %v", line, err)
+	}
+	return cmd.Process.Pid
+}
 
 // Go builds a linux/amd64 Go binary from a git repository with the tag Tag and one
 // change after the commit, so the build information has a VCS revision and modified

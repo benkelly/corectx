@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,5 +136,92 @@ func TestMetaBuild(t *testing.T) {
 	sum := sha256.Sum256(bin)
 	if err := json.Unmarshal(b, &raw); err != nil || raw.Build.ID != "sha256:"+hex.EncodeToString(sum[:]) {
 		t.Errorf("meta.json %s: want build.id sha256:%x", b, sum)
+	}
+}
+
+// noEscape fails for each regular file under tree that is not under crash.
+func noEscape(t *testing.T, tree, crash string) {
+	t.Helper()
+	filepath.WalkDir(tree, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !strings.HasPrefix(p, crash+string(filepath.Separator)) {
+			t.Errorf("a file outside the crash folder: %s", p)
+		}
+		return nil
+	})
+}
+
+// TestCollectMappedPaths: the helper copies no memfd, and refuses a mapped path with a
+// ".." part. No file appears outside the crash folder.
+func TestCollectMappedPaths(t *testing.T) {
+	sandbox, proc := t.TempDir(), t.TempDir()
+	base := filepath.Join(sandbox, "a", "b", "c", "d", "base")
+	mf := filepath.Join(proc, "42", "map_files")
+	os.MkdirAll(mf, 0o755)
+	os.WriteFile(filepath.Join(mf, "a-b"), []byte("MEMFD"), 0o644)
+	os.WriteFile(filepath.Join(mf, "c-d"), []byte("DOTS"), 0o644)
+	os.WriteFile(filepath.Join(mf, "e-f"), []byte("LIBC"), 0o644)
+	os.WriteFile(filepath.Join(proc, "42", "maps"), []byte(
+		"a-b r-xp 00000000 00:01 9 /memfd:x/../../../../ESCAPE (deleted)\n"+
+			"c-d r-xp 00000000 00:1f 10 /lib/../../../../../ESCAPE\n"+
+			"e-f r-xp 00000000 00:1f 11 /lib/libc.so.6\n"), 0o644)
+	if err := Collect(base, proc, 42, 11, 1796648520, strings.NewReader("CORE")); err != nil {
+		t.Fatal(err)
+	}
+	crash := filepath.Join(base, "spool", "1796648520-42")
+	noEscape(t, sandbox, crash)
+	if b, _ := os.ReadFile(filepath.Join(crash, "root", "lib", "libc.so.6")); string(b) != "LIBC" {
+		t.Errorf("libc.so.6 = %q, want the copy", b)
+	}
+	filepath.WalkDir(filepath.Join(crash, "root"), func(p string, d fs.DirEntry, err error) error {
+		if b, _ := os.ReadFile(p); err == nil && !d.IsDir() && (string(b) == "MEMFD" || string(b) == "DOTS") {
+			t.Errorf("%s was copied", p)
+		}
+		return nil
+	})
+	m, err := readMeta(crash)
+	if err != nil || !strings.Contains(strings.Join(m.Errors, "\n"), `".." part`) {
+		t.Errorf("meta errors %q, %v: want the refused path", m.Errors, err)
+	}
+}
+
+// TestCopyMappedNoLinks: a link in the copy folder is never followed, and a copy never
+// overwrites a file.
+func TestCopyMappedNoLinks(t *testing.T) {
+	proc, root, outside := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(outside, []byte("KEEP"), 0o644)
+	os.MkdirAll(filepath.Join(root, "lib"), 0o700)
+	os.Symlink(outside, filepath.Join(root, "lib", "libc.so.6"))
+	os.Symlink(filepath.Dir(outside), filepath.Join(root, "usr"))
+	mf := filepath.Join(proc, "map_files")
+	os.MkdirAll(mf, 0o755)
+	os.WriteFile(filepath.Join(mf, "a-b"), []byte("LIBC"), 0o644)
+	os.WriteFile(filepath.Join(mf, "c-d"), []byte("LIBM"), 0o644)
+	os.WriteFile(filepath.Join(proc, "maps"), []byte(
+		"a-b r-xp 00000000 00:1f 1 /lib/libc.so.6\n"+
+			"c-d r-xp 00000000 00:1f 2 /usr/victim\n"), 0o644)
+	errs := copyMapped(proc, root)
+	if b, _ := os.ReadFile(outside); string(b) != "KEEP" {
+		t.Errorf("the copy wrote through a link: victim = %q", b)
+	}
+	if len(errs) != 2 {
+		t.Errorf("errors %q, want one for each link", errs)
+	}
+}
+
+// TestAgentChecksCopies: the node agent gives gdb the copy folder only if it holds
+// folders and regular files.
+func TestAgentChecksCopies(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "lib"), 0o700)
+	os.WriteFile(filepath.Join(root, "lib", "libc.so.6"), []byte("LIBC"), 0o600)
+	if err := checkCopies(root); err != nil {
+		t.Errorf("folders and regular files: %v", err)
+	}
+	os.Symlink("/etc", filepath.Join(root, "lib", "etc"))
+	if err := checkCopies(root); err == nil {
+		t.Error("a link in the copy folder gives no error")
+	}
+	if err := checkCopies(filepath.Join(root, "missing")); err != nil {
+		t.Errorf("no copy folder: %v", err)
 	}
 }

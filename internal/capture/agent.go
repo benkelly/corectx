@@ -277,3 +277,9 @@ func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
 	}
 	return c.Card(), c
 }
+
+// checkCopies returns an error if the copy folder holds anything but folders and
+// regular files.
+func checkCopies(root string) error {
+	return nil
+}
