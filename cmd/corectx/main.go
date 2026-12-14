@@ -217,6 +217,10 @@ func recordBaseline(args []string) {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		fail(usage)
 	}
+	if err := o.Check(); err != nil {
+		fmt.Fprintln(os.Stderr, "corectx:", err)
+		os.Exit(1)
+	}
 	client, bucket, err := capture.S3FromEnv()
 	if err != nil {
 		log.Fatal(err)
