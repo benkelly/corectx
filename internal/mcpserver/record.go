@@ -62,7 +62,7 @@ type proposal struct {
 // Record builds a proposed baseline from crashes, prints it, and creates it with no
 // approval. Every input is checked before the call to the API server.
 func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kubernetes.Interface, dyn dynamic.Interface, out io.Writer) error {
-	if err := o.check(); err != nil {
+	if err := o.Check(); err != nil {
 		return err
 	}
 	srcs := make([]*recordSource, len(o.From))
@@ -98,7 +98,8 @@ func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kuberne
 	return nil
 }
 
-func (o RecordOptions) check() error {
+// Check checks the flags. Record calls it too.
+func (o RecordOptions) Check() error {
 	if !namespaceName.MatchString(o.Namespace) {
 		return fmt.Errorf("--namespace %q is not a namespace name", o.Namespace)
 	}

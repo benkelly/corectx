@@ -424,3 +424,32 @@ func TestSnapshotCoreNeedsLiveBucket(t *testing.T) {
 		}
 	}
 }
+
+// TestBaselineRecordChecksFlagsFirst: a bad flag of baseline record gives the flag error,
+// also with no S3 and no kubeconfig.
+func TestBaselineRecordChecksFlagsFirst(t *testing.T) {
+	for _, k := range []string{"S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_SECURE", "CORECTX_KUBE_CONTEXT"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "missing"))
+	const crash = "1796653000-100-node-a"
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--namespace", "shop", "--name", "web_v1", "--from", crash}, `corectx: --name "web_v1"`},
+		{[]string{"--namespace", "shop", "--name", "web-v1", "--from", "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"}, "is a live result"},
+		{[]string{"--namespace", "shop", "--name", "web-v1", "--from", "../../etc"}, `corectx: --from "../../etc": bad crash ID`},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		cmd := exec.CommandContext(ctx, corectxBinary(t), append([]string{"baseline", "record"}, tc.args...)...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		cancel()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || !strings.Contains(stderr.String(), tc.want) || strings.Contains(stderr.String(), "S3_ENDPOINT") || strings.Contains(stderr.String(), "configuration") {
+			t.Errorf("%v: %v, stderr %q; want the flag error %q and no configuration error", tc.args, err, stderr.String(), tc.want)
+		}
+	}
+}
