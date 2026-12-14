@@ -2949,7 +2949,7 @@ passes the owner and the image digest to the live Job for `ResultMeta`.
 | --- | --- | --- |
 | 1 | `meta.json` of a crash names the owner Deployment, through the ReplicaSet. A read that hangs ends after 5 s. The controller passes the owner and the image digest to a live Job | `TestMetaOwner`, `TestJobOwner` |
 | 2 | `meta.json` lists each executable mapping once, with its build ID, and at most 512 | `TestMetaMapped` |
-| 3 | A baseline with no approval gives no section and no comparison | `TestBaselineNeedsApproval` |
+| 3 | A baseline with no approval gives no section and no comparison, also with a `managedFields` entry that claims `spec.approval.at` | `TestBaselineNeedsApproval` |
 | 4 | A new build ID with a new image digest gives `version`. A new build ID or a new mapped file with the same image digest gives `unknown` | `TestBaselineHints` |
 | 5 | The card section has the head line with "a hint, not a verdict", at most 10 lines, and at most 2,000 characters | `TestBaselineSection` |
 | 6 | `compare_baseline` refuses a bad ID, and a namespace that differs from `meta.json` | `TestCompareBaselineInputs` |
@@ -2959,12 +2959,13 @@ passes the owner and the image digest to the live Job for `ResultMeta`.
 | 10 | `meta.json` counts executable memory with no file, of a deleted file, and of a memfd. `[vdso]` and `[vsyscall]` do not count, and a deleted memfd counts as memfd only | `TestMetaExecNoFile` |
 | 11 | A count above the range of the baseline gives `unknown` with its fact line. A JIT fixture within its range gives no line | `TestBaselineExecNoFile` |
 | 12 | A new mapped file under `/tmp`, `/dev/shm`, or `/proc` gives `unknown`, also when the image digest changed | `TestBaselinePathOutsideImage` |
-| 13 | A baseline with an approval time in the future does not win over a newer real approval. The time comes from `metadata.managedFields`, not from `spec.approval.at`. A time before the creation does not count (issue 116) | `TestBaselineApprovalTime` |
+| 13 | A baseline with an approval time in the future does not win over a newer real approval. The time comes from `metadata.managedFields`, not from `spec.approval.at`. A time before the creation does not count, and two entries that set `spec.approval.at` do not count (issue 116) | `TestBaselineApprovalTime` |
 | 14 | The hashes of all mapped files of one crash stay within 1 GiB and 30 s. A file over the total gets no build ID and a reason. A file with a build ID note keeps its build ID | `TestMappedHashTotal` |
-| 15 | The API server writes the approval time. The policy refuses each update of an approved baseline, also of `metadata.managedFields`. Without the policy, a client can forge the time | `make e2e-kind`: `baseline-approval-time` |
+| 15 | The API server writes the approval time. The policy refuses each update of an approved baseline, also of `metadata.managedFields`. Without the policy, a client can forge the time. An approval that carries a forged entry in the same update, and a planted entry at create before a real approval, each give one entry with the time of the API server, or a baseline that the MCP server ignores | `make e2e-kind`: `baseline-approval-time` |
 
 Criterion 1 got the controller part, because the stage text above asks for it. Criteria
-13 to 15 are new: 13 and 15 for issue 116, and 14 for the total hash limit.
+13 to 15 are new: 13 and 15 for issue 116, and 14 for the total hash limit. The review of
+the PR added the planted entry to 3, the two entries to 13, and the two kind checks to 15.
 
 What BL3 built:
 
@@ -2973,9 +2974,14 @@ What BL3 built:
   ID from the copy under `root/`, with the limits of BL1 for each file and the total
   limit `MappedHashTotal`. It reads no Go build information of a mapped file, so
   `debug/elf` never sees one.
-- `meta.json` lists a memfd only in the count, never in `mapped`. A path that `Clip`
-  changes gets no build ID, because the node agent finds the copy by the path in
-  `meta.json`. `exe: true` marks the executable, which has the build ID of `binary`.
+- BL3 sits on the fix of 0.14.2 (GHSA-483w-jg46-2mm4). The helper copies through
+  `analyse.CopyPath` and `analyse.CreateCopy`. The node agent finds each copy only through
+  `analyse.CopyPath` and an `os.Root` handle on `root/`, opens it with `O_NOFOLLOW`, and
+  reads no build ID if `checkCopies` refuses the folder.
+- `meta.json` lists a memfd only in the count, never in `mapped`, and the helper copies no
+  memfd. A path that `Clip` changes gets no build ID, because the node agent finds the
+  copy by the path in `meta.json`. `exe: true` marks the executable, which has the build ID
+  of `binary`.
 - The node agent gets `get` on ReplicaSets. It reads the owner with a limit of 5 s
   (`kubeTimeout`). If the read fails, the owner is the ReplicaSet, and `meta.json` names
   the error. A pod with no controller has the owner `Pod` and its own name.
