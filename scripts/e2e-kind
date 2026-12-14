@@ -777,7 +777,7 @@ EOF
 # crashes <tag>: the IDs of the crashes of Deployment crashy with corectx-crashers:<tag>.
 crashes() {
 	# shellcheck disable=SC2016
-	k -n corectx exec deploy/s3 -- sh -c 'for m in /data/corectx/*/meta.json; do [ -f "$m" ] && tr -d " \n" <"$m" && echo; done' |
+	k -n corectx exec deploy/s3 -- sh -c 'for m in /data/corectx/*/meta.json; do [ -f "$m" ] || continue; tr -d " \n" <"$m"; echo; done' |
 		grep '"owner":{"kind":"Deployment","name":"crashy"}' | grep "\"image\":\"[^\"]*corectx-crashers:$1\"" |
 		sed 's/^{"id":"\([^"]*\)".*/\1/'
 }
