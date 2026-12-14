@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,7 +45,9 @@ const usage = `usage:
   corectx inspect copy <pid> <dir>         copy the files that a process maps, for a debugger
   corectx inspect stacks                   inspection Job: the stacks of one process of a container
   corectx inspect core                     inspection Job: a core of one process of a container, to S3
-  corectx inspect profile                  inspection Job: a CPU profile of one process of a container`
+  corectx inspect profile                  inspection Job: a CPU profile of one process of a container
+  corectx baseline record --namespace NS --name NAME --from ID [--from ID ...] [--replaces NAME] [--dry-run]
+                                           propose a baseline from crashes, with your S3 keys and kubeconfig`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -187,8 +191,55 @@ func main() {
 				live.StatsOptions{Seconds: seconds, Full: os.Getenv("CORECTX_LIVE_FULL") == "true", Sleep: time.Sleep}, m)
 			return files, err
 		})
+	case cmd == "baseline" && len(args) > 0 && args[0] == "record":
+		recordBaseline(args[1:])
 	default:
 		fail(usage)
+	}
+}
+
+// sourcesFlag collects each --from.
+type sourcesFlag []string
+
+func (s *sourcesFlag) String() string     { return strings.Join(*s, ",") }
+func (s *sourcesFlag) Set(v string) error { *s = append(*s, v); return nil }
+
+// recordBaseline runs corectx baseline record. It reads S3 as stdio mode does, and
+// creates the baseline with the kubeconfig of the user, never in-cluster.
+func recordBaseline(args []string) {
+	var o mcpserver.RecordOptions
+	fs := flag.NewFlagSet("corectx baseline record", flag.ContinueOnError)
+	fs.StringVar(&o.Namespace, "namespace", "", "namespace of the crashes and of the baseline")
+	fs.StringVar(&o.Name, "name", "", "name of the new baseline")
+	fs.Var((*sourcesFlag)(&o.From), "from", "crash ID of a source; repeat it for each source, at most 20")
+	fs.StringVar(&o.Replaces, "replaces", "", "name of the baseline of the old version")
+	fs.BoolVar(&o.DryRun, "dry-run", false, "print the proposal, and create nothing")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		fail(usage)
+	}
+	client, bucket, err := capture.S3FromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg, where, err := kubeConfig(true)
+	if err != nil {
+		log.Fatal(err)
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("baseline record: %s, API server %s", where, cfg.Host)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := mcpserver.Record(ctx, o, mcpserver.S3Store{Client: client, Bucket: bucket}, kube, dyn, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "corectx:", err)
+		cancel()
+		os.Exit(1)
 	}
 }
 

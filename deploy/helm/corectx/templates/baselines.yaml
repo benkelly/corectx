@@ -103,6 +103,8 @@ spec:
                   # Crash IDs and live IDs (live.IDPattern).
                   type: array
                   maxItems: 20
+                  # No source counts twice toward baselines.recordings.
+                  x-kubernetes-list-type: set
                   items:
                     type: string
                     maxLength: 300
@@ -238,6 +240,12 @@ spec:
         ? variables.finalizers.size() == 0
         : variables.finalizers.all(f, f in oldObject.metadata.?finalizers.orValue([]))
       message: "metadata.finalizers must be empty, and no finalizer can be added"
+    # This rule stops a recording from too few sources by mistake. The approver is the
+    # real gate: a baseline with no spec.sources, written with kubectl, passes.
+    - expression: >-
+        !has(object.spec.sources) || object.spec.sources.size() >= {{ int $b.recordings }} ||
+        object.metadata.?deletionTimestamp.hasValue()
+      message: "spec.sources must list at least {{ int $b.recordings }} sources (baselines.recordings)"
     - expression: "!variables.approving || object.spec.approval.by == request.userInfo.username"
       message: "spec.approval.by must be your own user name"
     - expression: "!variables.approving || object.spec.approval.by != object.spec.recorder"

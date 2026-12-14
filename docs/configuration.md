@@ -48,7 +48,7 @@ from chart values. The Terraform module sets the chart values.
 | `baselines.names` | `false` | compare the names of environment variables and arguments. Off by default, because of the privacy risk |
 | `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. A baseline can set a smaller value, never a larger one |
 | `baselines.show` | `[config, version, unknown]` | the hint classes that a card shows. The tool always shows all of them |
-| `baselines.recordings` | `5` | the number of sources that a proposal needs, from 1 to 20 |
+| `baselines.recordings` | `5` | the number of sources that a baseline needs, from 1 to 20. The admission policy refuses a create or an update of a baseline whose `spec.sources` has fewer entries. A baseline with no `spec.sources` passes |
 | `baselines.keepReplaced` | `168h` | how long a replaced baseline stays active after its successor is approved, in `h`, `m`, and `s` |
 | `redaction.names` | `[]` | more secret names for the values of `get_frame` and `get_locals`. A name matches any variable, field, or key that contains it, in any case |
 | `redaction.strict` | `false` | show no string, array, or map value of a crash core, only numbers, pointers, names, and types. Live cores always use it |
@@ -186,6 +186,10 @@ An admission policy and the schema enforce these rules:
 - A baseline cannot get an owner reference or a new finalizer.
 - An approved baseline cannot change, also not its labels or `metadata.managedFields`.
   To change it, record a new baseline. A delete still works.
+- If `spec.sources` is set, it must have at least `baselines.recordings` entries, on
+  create and on update. No source can be in the list twice. This rule stops a recording
+  from too few crashes by mistake. The approver is the real gate, because a baseline with
+  no `spec.sources`, written with `kubectl`, passes.
 
 The approval time is the time that the API server wrote into `metadata.managedFields`
 when the approver set `spec.approval`. `spec.approval.at` is for people only. The MCP
@@ -210,6 +214,46 @@ kubectl -n shop create rolebinding corectx-baseline-approvers --clusterrole core
 
 If you set `baselines.enabled` to `false`, or uninstall the chart, Helm deletes the
 resource type. Kubernetes then deletes every `InspectBaseline` object in the cluster.
+
+## Record and approve a baseline
+
+`corectx baseline record` proposes a baseline from crashes of one workload. It reads
+`meta.json` of each crash from S3 with your own keys, as `corectx mcp --stdio` does. It
+creates the `InspectBaseline` object with your own kubeconfig, in the context
+`CORECTX_KUBE_CONTEXT` or the current context. You need the role
+`corectx-baseline-recorder` in the namespace.
+
+The command takes 20 crash IDs at most, and no live ID. All crashes must have the same
+owner, container, build ID, and image digest, and each mapped file must have one build
+ID. A crash that an older corectx captured has no owner and no mapped list, so the
+command refuses it. The proposal holds the image digest, the build, the union of the
+mapped files, and the lowest and the highest count of executable memory with no file,
+of a deleted file, and of a memfd.
+
+1. Find the crash IDs of the workload with `list_crashes`.
+2. Show the proposal, and create nothing:
+
+   ```sh
+   corectx baseline record --namespace shop --name checkout-v1-8 \
+       --from 1796653023-10255-node-a --from 1796653101-10301-node-b --dry-run
+   ```
+
+3. Read the proposal. A mark such as `in 1 of 2 sources` shows a mapped file that is not
+   in every crash. If you do not know why a file is there, do not record.
+4. Run the same command without `--dry-run`. For a new version of the app, add
+   `--replaces` with the name of the old baseline.
+5. Ask a second person with the role `corectx-baseline-approver` to approve.
+
+The approver reads the object, then approves it as their own user:
+
+```sh
+kubectl -n shop get inspectbaseline checkout-v1-8 -o yaml
+kubectl -n shop patch inspectbaseline checkout-v1-8 --type merge -p "{\"spec\":{\"approval\":{\"by\":\"$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')\",\"at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}}"
+```
+
+If the API server refuses the object, the command shows its message as it is. For
+example, with fewer crashes than `baselines.recordings`, the message is `spec.sources
+must list at least 5 sources (baselines.recordings)`.
 
 ## Terraform variables
 
@@ -265,12 +309,12 @@ clusters, this is one more lookup when the process starts.
 
 | Variable | Used by | Default | Meaning |
 | --- | --- | --- | --- |
-| `S3_ENDPOINT` | agent, mcp | none (required) | S3 host and port |
-| `S3_BUCKET` | agent, mcp | `corectx` | bucket |
-| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | agent, mcp | none | S3 credentials. If they are not set, the AWS sources below apply |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | agent, mcp | none | S3 credentials, second in the chain |
-| `AWS_SHARED_CREDENTIALS_FILE`, `AWS_PROFILE` | agent, mcp | `~/.aws/credentials`, `default` | the AWS credentials file, third in the chain. An IAM role comes last |
-| `S3_SECURE` | agent, mcp | `false` | `true` for HTTPS |
+| `S3_ENDPOINT` | agent, mcp, record | none (required) | S3 host and port |
+| `S3_BUCKET` | agent, mcp, record | `corectx` | bucket |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | agent, mcp, record | none | S3 credentials. If they are not set, the AWS sources below apply |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | agent, mcp, record | none | S3 credentials, second in the chain |
+| `AWS_SHARED_CREDENTIALS_FILE`, `AWS_PROFILE` | agent, mcp, record | `~/.aws/credentials`, `default` | the AWS credentials file, third in the chain. An IAM role comes last |
+| `S3_SECURE` | agent, mcp, record | `false` | `true` for HTTPS |
 | `CORECTX_LOG_FORMAT` | agent, mcp | text | `json` for one JSON object per line |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | agent, mcp | empty | OTLP/HTTP endpoint. Empty turns OTLP off |
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | agent, mcp | empty | full URL for logs only, such as `http://collector:4318/v1/logs` |
@@ -301,7 +345,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_ALLOW_CORE` | controller, mcp | not set | `live.allowCore`. `true` lets the controller accept a `core` request, and the MCP server list `snapshot_core`, only with `CORECTX_LIVE_BUCKET`. Without a live bucket, the MCP server warns and lists no `snapshot_core` |
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
-| `CORECTX_KUBE_CONTEXT` | mcp | current context | in stdio mode, the kubeconfig context for the live tools and the baselines |
+| `CORECTX_KUBE_CONTEXT` | mcp, record | current context | in stdio mode and for `corectx baseline record`, the kubeconfig context for the live tools and the baselines |
 | `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards, and lists `compare_baseline`. `baselines.enabled` |
 | `CORECTX_BASELINES_COMPARE` | mcp | `["build","mapped","threads","rss","files"]` | `baselines.compare`, as a JSON list. A value that is not a JSON list turns the comparison off |
 | `CORECTX_BASELINES_SHOW` | mcp | `["config","version","unknown"]` | `baselines.show`, as a JSON list |

@@ -1,0 +1,16 @@
+{
+  "id": "1796653002-102-node-a",
+  "time": "2026-12-08T10:30:02Z",
+  "pid": 102,
+  "signal": 11,
+  "container_id": "0f4c1e7a9b2d3c5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6",
+  "node": "node-a",
+  "namespace": "shop",
+  "pod": "web-7d9f8b6c4-x2xkq",
+  "container": "app",
+  "image": "docker.io/library/web:1.8.2",
+  "image_id": "docker.io/library/web@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "build": {
+    "id": "go:aaaa"
+  }
+}

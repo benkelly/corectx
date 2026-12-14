@@ -1,11 +1,15 @@
 #!/bin/sh
 # Check the InspectRequest and InspectBaseline schemas, admission policies, and RBAC roles
-# in kind. It applies only the live.enabled and baselines.enabled objects of the chart,
-# never the node agent, so it
-# does not change kernel settings. KEEP=1 keeps the cluster for the next run.
+# in kind. It applies the live.enabled and baselines.enabled objects of the chart. The
+# section baseline-flow also applies the node agent, which changes kernel.core_pattern and
+# kernel.core_pipe_limit of the host. The exit restores them. KEEP=1 keeps the cluster for
+# the next run, and keeps the kernel settings. Delete a kept cluster from before BL4: it
+# has no mount for the node agent.
 set -eu
 cd "$(dirname "$0")/.."
 CLUSTER=corectx-e2e
+# The kernel runs the crash helper from this folder of the host, as in scripts/demo.
+HOST_DIR=$PWD/.e2e-kind
 k() { kubectl --context "kind-$CLUSTER" "$@"; }
 fails=0
 
@@ -68,15 +72,33 @@ patch() {
 long=system:serviceaccount:$(printf '%63s' '' | tr ' ' n):$(printf '%253s' '' | tr ' ' s)
 name512=$(printf '%512s' '' | tr ' ' u)
 
-kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --wait 120s
-[ "${KEEP:-}" = 1 ] || trap 'kind delete cluster --name "$CLUSTER"' EXIT
+restore_kernel() {
+	for name in core_pattern core_pipe_limit; do
+		[ -f "$HOST_DIR/$name.orig" ] || continue
+		docker run --rm --privileged -v "$HOST_DIR:/d:ro" debian:bookworm-slim \
+			sh -c "cat /d/$name.orig > /proc/sys/kernel/$name"
+	done
+}
+
+mkdir -p "$HOST_DIR"
+kind get clusters 2>/dev/null | grep -qx "$CLUSTER" || kind create cluster --name "$CLUSTER" --wait 120s --config - <<EOF
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: $HOST_DIR
+        containerPath: /var/lib/corectx
+EOF
+[ "${KEEP:-}" = 1 ] || trap 'kind delete cluster --name "$CLUSTER"; restore_kernel' EXIT
 
 helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 \
 	--set live.enabled=true --show-only templates/live.yaml | k apply -f -
 k wait --for condition=established crd/inspectrequests.corectx.dev --timeout=60s
+# baselines.recordings is 2, so that baseline-flow needs only two crashes.
 baselines_installed() {
 	helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 \
-		--set baselines.enabled=true --show-only templates/baselines.yaml | k apply -f - &&
+		--set baselines.enabled=true --set baselines.recordings=2 --show-only templates/baselines.yaml | k apply -f - &&
 		k wait --for condition=established crd/inspectbaselines.corectx.dev --timeout=60s
 }
 expect allow "the chart installs InspectBaseline, its policy, and its roles with baselines.enabled" baselines_installed
@@ -414,6 +436,26 @@ refuse "with no policy, an approval is removed" "an approval cannot change" bpat
 # the future and a time before the creation (TestBaselineApprovalTime).
 expect allow "with no policy, an approver writes the approval time into metadata.managedFields" forge bob b1
 
+echo "== baseline-recordings"
+# The policy counts spec.sources on each create and update. baselines.recordings is 2.
+one="  sources: [1796653023-10255-node-a]"
+expect allow "with no policy, a baseline with one source" baseline alice rc1 alice "$one"
+expect allow "the chart installs the policy again" baselines_installed
+for _ in $(seq 30); do
+	if ! baseline alice policy-probe-rc bob >/dev/null 2>&1; then break; fi
+	k -n demo delete inspectbaseline policy-probe-rc >/dev/null
+	sleep 2
+done
+refuse "a new baseline with fewer sources than baselines.recordings" \
+	"spec.sources must list at least 2 sources (baselines.recordings)" baseline alice rc2 alice "$one"
+refuse "an update of a baseline with fewer sources than baselines.recordings" \
+	"spec.sources must list at least 2 sources (baselines.recordings)" bapprove bob rc1 bob
+refuse "a baseline with the same source twice" "Duplicate value" baseline alice rc5 alice \
+	"  sources: [1796653023-10255-node-a, 1796653023-10255-node-a]"
+expect allow "a baseline with no spec.sources" baseline alice rc3 alice
+expect allow "a baseline with baselines.recordings sources" baseline alice rc4 alice \
+	"  sources: [1796653023-10255-node-a, 1796653024-10256-node-a]"
+
 echo "== baseline-rbac"
 # verbs <user>: the verbs that the user has on InspectBaseline objects in demo.
 verbs() {
@@ -595,7 +637,7 @@ mcp_call() {
 	} | KUBECONFIG=$tmp/kubeconfig CORECTX_LIVE_ENABLED=true S3_ENDPOINT=127.0.0.1:17070 \
 		S3_ACCESS_KEY=corectx-agent S3_SECRET_KEY=corectx-agent-secret CORECTX_LIVE_WAIT=60s \
 		CORECTX_LIVE_BUCKET=corectx-live CORECTX_LIVE_S3_ACCESS_KEY=corectx-mcp CORECTX_LIVE_S3_SECRET_KEY=corectx-mcp-secret \
-		CORECTX_LIVE_ALLOW_CORE=true CORECTX_CACHE="$tmp/cache" \
+		CORECTX_LIVE_ALLOW_CORE=true CORECTX_CACHE="$tmp/cache" CORECTX_BASELINES_ENABLED=true \
 		"$tmp/corectx" mcp --stdio >"$out" 2>"$tmp/err"
 	grep '"id":2' "$out"
 }
@@ -705,6 +747,73 @@ expect allow "hold still runs after the core, with no restart" running hold
 # shellcheck disable=SC2016
 live_ok() { mcp_call list_live '{}' | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}  [^\\]*ping[^\\]*' | head -2; }
 expect allow "list_live lists the ping results" live_ok
+
+echo "== baseline-flow"
+# A second image of the crashers: uaf with another build ID, as a new release.
+docker build -q -t corectx-crashers:e2e-v2 -f - testdata/crashers >/dev/null <<'EOF'
+FROM golang:1.27-bookworm AS build
+COPY uaf /src/uaf
+RUN gcc -g -O0 -pthread -Wl,--build-id=0x00000000000000000000000000000000000000b4 -o /uaf /src/uaf/uaf.c
+FROM corectx-crashers:e2e
+COPY --from=build /uaf /usr/local/bin/uaf
+EOF
+kind load docker-image --name "$CLUSTER" corectx-crashers:e2e-v2 >/dev/null
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 \
+	--set agent.kernelDir="$HOST_DIR" --set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
+	--show-only templates/agent.yaml | k -n corectx apply -f - >/dev/null
+k -n corectx rollout status ds/corectx-agent --timeout=120s >/dev/null
+k apply -f - >/dev/null <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: crashy, namespace: demo}
+spec:
+  selector: {matchLabels: {app: crashy}}
+  template:
+    metadata: {labels: {app: crashy}}
+    spec:
+      containers:
+        - {name: app, image: "corectx-crashers:e2e", imagePullPolicy: Never, command: [uaf]}
+EOF
+# crashes <tag>: the IDs of the crashes of Deployment crashy with corectx-crashers:<tag>.
+crashes() {
+	# shellcheck disable=SC2016
+	k -n corectx exec deploy/s3 -- sh -c 'for m in /data/corectx/*/meta.json; do [ -f "$m" ] || continue; tr -d " \n" <"$m"; echo; done' |
+		grep '"owner":{"kind":"Deployment","name":"crashy"}' | grep "\"image\":\"[^\"]*corectx-crashers:$1\"" |
+		sed 's/^{"id":"\([^"]*\)".*/\1/'
+}
+# wait_crashes <tag> <count>
+wait_crashes() {
+	for _ in $(seq 60); do
+		[ "$(crashes "$1" | grep -c .)" -ge "$2" ] && return 0
+		sleep 3
+	done
+	k -n corectx logs ds/corectx-agent --tail 20
+	return 1
+}
+expect allow "the node agent uploads two crashes of Deployment crashy" wait_crashes e2e 2
+c1=$(crashes e2e | sed -n 1p)
+c2=$(crashes e2e | sed -n 2p)
+record() {
+	KUBECONFIG=$tmp/kubeconfig S3_ENDPOINT=127.0.0.1:17070 S3_ACCESS_KEY=corectx-agent S3_SECRET_KEY=corectx-agent-secret \
+		"$tmp/corectx" baseline record --namespace demo --name crashy-v1 --from "$c1" --from "$c2"
+}
+expect allow "the kind admin records a baseline from two crashes with the CLI" record
+expect allow "the baseline has the kind admin as recorder, and no approval" sh -c \
+	"kubectl --context kind-$CLUSTER -n demo get inspectbaseline crashy-v1 -o jsonpath='{.spec.recorder}{.spec.approval}' | grep -qx kubernetes-admin"
+expect allow "bob approves the baseline with kubectl --as" bapprove bob crashy-v1 bob "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# compared <id> <text>: compare_baseline on a crash in demo gives the text.
+compared() {
+	ans=$(mcp_call compare_baseline "{\"namespace\":\"demo\",\"id\":\"$1\"}")
+	echo "$ans" | grep -o 'BASELINE [^\\]*' | head -1
+	echo "$ans" | grep -o '  build  [^\\]*' | head -1
+	echo "$ans" | grep -q -- "$2"
+}
+expect allow "compare_baseline on a recorded crash gives no difference" compared "$c1" "No differences."
+k -n demo set image deploy/crashy app=corectx-crashers:e2e-v2 >/dev/null
+expect allow "the node agent uploads a crash of the new image" wait_crashes e2e-v2 1
+expect allow "compare_baseline on a crash of the new image and build gives a version hint" \
+	compared "$(crashes e2e-v2 | sed -n 1p)" "   version"
+k -n demo delete deployment crashy --wait=false >/dev/null
 
 kill "$pf"
 wait "$pf" 2>/dev/null || true
