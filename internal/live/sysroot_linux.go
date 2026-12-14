@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
+	"github.com/benkelly/corectx/internal/analyse"
 	"golang.org/x/sys/unix"
 )
 
@@ -15,19 +15,31 @@ import (
 // an absolute symlink resolves inside the container, never on the node. A file must be
 // regular, have an executable mapping, fit the limits, and have the device and inode of
 // /proc/<pid>/maps. Only then does the copy open it for reading. Else it skips the file:
-// the path can hold another file than the one that the process maps.
+// the path can hold another file than the one that the process maps. The copy goes
+// through analyse.CopyPath and analyse.CreateCopy, so it stays in dir.
 func CopyMapped(root string, maps []Mapping, dir string, limits Limits) ([]string, []Skip, error) {
 	rootFD, err := unix.Open(root, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %s: %w", root, err)
 	}
 	defer unix.Close(rootFD)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	out, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer out.Close()
 	var copied []string
 	var skipped []Skip
 	var total int64
 	for _, m := range maps {
 		reason := ""
+		rel, err := analyse.CopyPath(m.Path)
 		switch {
+		case err != nil:
+			reason = err.Error()
 		case m.Deleted:
 			reason = "deleted: the file is gone from its path"
 		case !m.Exec:
@@ -36,7 +48,7 @@ func CopyMapped(root string, maps []Mapping, dir string, limits Limits) ([]strin
 			reason = fmt.Sprintf("over the limit of %d files", limits.Files)
 		}
 		if reason == "" {
-			n, err := copyOne(rootFD, m, dir, limits, total)
+			n, err := copyOne(rootFD, m, out, rel, limits, total)
 			if err == nil {
 				total += n
 				copied = append(copied, m.Path)
@@ -57,7 +69,8 @@ func sameFile(st *unix.Stat_t, m Mapping) bool {
 }
 
 // copyOne copies one file, and returns its size. used is the size of the files before it.
-func copyOne(rootFD int, m Mapping, dir string, limits Limits, used int64) (int64, error) {
+// rel is the path in out from analyse.CopyPath.
+func copyOne(rootFD int, m Mapping, out *os.Root, rel string, limits Limits, used int64) (int64, error) {
 	// O_PATH opens nothing for reading, so a device node or a FIFO has no side effect.
 	pfd, err := unix.Openat2(rootFD, m.Path, &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_CLOEXEC,
@@ -94,26 +107,21 @@ func copyOne(rootFD int, m Mapping, dir string, limits Limits, used int64) (int6
 	if err := unix.Fstat(fd, &st); err != nil || !sameFile(&st, m) {
 		return 0, errors.New("the file changed between the check and the read")
 	}
-	// The path comes from the target, so Clean keeps the copy inside dir.
-	dst := filepath.Join(dir, filepath.Clean("/"+m.Path))
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return 0, err
-	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	dst, err := analyse.CreateCopy(out, rel)
 	if err != nil {
 		return 0, err
 	}
 	// A file can grow after the check, so the limit holds during the copy too.
 	room := min(limits.File, limits.Total-used)
-	n, err := io.Copy(out, io.LimitReader(src, room+1))
-	if cerr := out.Close(); err == nil {
+	n, err := io.Copy(dst, io.LimitReader(src, room+1))
+	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil && n > room {
 		err = fmt.Errorf("grew over the limit of %d bytes while it was copied", room)
 	}
 	if err != nil {
-		os.Remove(dst)
+		out.Remove(rel)
 		return 0, err
 	}
 	return n, nil

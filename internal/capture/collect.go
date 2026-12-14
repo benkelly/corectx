@@ -89,6 +89,14 @@ func copyMapped(proc, root string) (errs []string) {
 	if err != nil {
 		return []string{err.Error()}
 	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return []string{err.Error()}
+	}
+	dst, err := os.OpenRoot(root)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	defer dst.Close()
 	exe, _ := os.Readlink(filepath.Join(proc, "exe"))
 	seen := map[string]bool{strings.TrimSuffix(exe, " (deleted)"): true}
 	var total int64
@@ -103,6 +111,14 @@ func copyMapped(proc, root string) (errs []string) {
 			continue
 		}
 		seen[path] = true
+		if strings.HasPrefix(path, "/memfd:") {
+			continue
+		}
+		rel, err := analyse.CopyPath(path)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("skipped %q: %v", analyse.Clip(path), err))
+			continue
+		}
 		// map_files opens the mapped file itself. A path under /proc/<pid>/root could
 		// follow a symlink in the container to a file on the host.
 		src := filepath.Join(proc, "map_files", f[0])
@@ -112,19 +128,33 @@ func copyMapped(proc, root string) (errs []string) {
 			continue
 		}
 		if st.Size() > maxMappedFile || total+st.Size() > maxMappedTotal {
-			errs = append(errs, fmt.Sprintf("skipped %s: %d bytes is over the copy limit", path, st.Size()))
+			errs = append(errs, fmt.Sprintf("skipped %q: %d bytes is over the copy limit", analyse.Clip(path), st.Size()))
 			continue
 		}
 		total += st.Size()
-		dst := filepath.Join(root, path)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return append(errs, err.Error())
-		}
-		if err := copyFile(src, dst); err != nil {
+		if err := copyInto(dst, rel, src); err != nil {
 			errs = append(errs, err.Error())
 		}
 	}
 	return errs
+}
+
+// copyInto copies the file src to rel in root, through CreateCopy.
+func copyInto(root *os.Root, rel, src string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := analyse.CreateCopy(root, rel)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 func copyFile(src, dst string) error {

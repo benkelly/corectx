@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"os"
@@ -259,12 +260,20 @@ func (a *Agent) enrich(ctx context.Context, m *Meta) {
 	}
 }
 
+// analyseRun is analyse.Run. Tests replace it to see the sysroot.
+var analyseRun = analyse.Run
+
 // card returns the Markdown card, and the parsed crash if the analysis worked. It reads
 // the build of binary into m. The helper has ended, so the hash does not hold the crash.
 func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
 	b := analyse.ReadBuild(ctx, filepath.Join(dir, "binary"), analyse.DefaultHashLimits)
 	m.Build = &b
-	c, err := analyse.Run(filepath.Join(dir, "core"), filepath.Join(dir, "binary"), filepath.Join(dir, "root"))
+	sysroot := filepath.Join(dir, "root")
+	if err := checkCopies(sysroot); err != nil {
+		m.Errors = append(m.Errors, "the copies are not used: "+err.Error())
+		sysroot = ""
+	}
+	c, err := analyseRun(filepath.Join(dir, "core"), filepath.Join(dir, "binary"), sysroot)
 	if err != nil {
 		return fmt.Sprintf("# corectx crash card\n\nAnalysis failed: %v\n", err), nil
 	}
@@ -276,4 +285,19 @@ func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
 		c.Image = m.ImageID
 	}
 	return c.Card(), c
+}
+
+// checkCopies returns an error if the copy folder holds anything but folders and
+// regular files. A missing folder is no error.
+func checkCopies(root string) error {
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !d.Type().IsRegular() {
+			err = fmt.Errorf("%s is not a folder or a regular file", p)
+		}
+		return err
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
