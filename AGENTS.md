@@ -42,5 +42,8 @@
   match `/proc/<pid>/maps`.
 - Never merge a PR or push a release tag while any CI check is red, also a check that
   failed once and passed on a rerun. Stop, find the cause, and report it first.
+- Fix a security hole only in the temporary private fork of a draft advisory. Until a fixed
+  release is out, put nothing about the hole in a public branch, pull request, issue,
+  commit message, or CI log. `SECURITY.md` says how people report a hole.
 - Test fixtures hold only documented fake secrets, such as `AKIAIOSFODNN7EXAMPLE` or the
   test card number `4111 1111 1111 1111`, so that no reader or secret scanner is in doubt.
