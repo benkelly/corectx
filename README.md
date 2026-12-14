@@ -151,6 +151,18 @@ pushes it to `ghcr.io/benkelly/corectx:0.4.0`, and pushes the chart to
 `oci://ghcr.io/benkelly/charts/corectx` with version `0.4.0`. Both packages are public, so
 `helm install` and image pulls need no login.
 
+## Security
+
+Report a security hole through GitHub's private reporting: open the
+[Security tab](https://github.com/benkelly/corectx/security) and select "Report a
+vulnerability". Do not open a public issue or pull request for it.
+
+Published advisories:
+
+- [GHSA-483w-jg46-2mm4](https://github.com/benkelly/corectx/security/advisories/GHSA-483w-jg46-2mm4):
+  in versions 0.10.0 to 0.14.1, a crashing process could make the collect helper write a
+  file anywhere on the node. Version 0.14.2 fixes it.
+
 ## Limits
 
 - Linux 64-bit core files only.
