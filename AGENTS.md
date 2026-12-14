@@ -2,9 +2,13 @@
 
 - Design, milestones, and the findings from M2 and M3: `docs/design.md`. Read the
   findings before you change capture or debugger code.
-- CLI entry point: `cmd/corectx`, with the subcommands `analyse`, `collect`, `agent`, and `mcp`.
+- CLI entry point: `cmd/corectx`, with the subcommands `analyse`, `collect`, `agent`, `mcp`,
+  `controller`, and `inspect`.
 - Analysis, parsing, and card rendering: `internal/analyse`.
 - Kernel helper, node agent, pod lookup, and log outputs: `internal/capture`.
+- Live inspection, its controller, and the Jobs of `corectx inspect`: `internal/live`.
+- The README has a "Status" section and a "Roadmap" section. Keep both in step with
+  "Milestones" in `docs/design.md` when a stage or a release is done.
 - Install: the Helm chart in `deploy/helm/corectx` and the Terraform module in `deploy/terraform`.
   The kind demo installs the chart. Keep chart values, Terraform variables, and
   `docs/configuration.md` in step.
