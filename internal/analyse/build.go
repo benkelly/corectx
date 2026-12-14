@@ -68,9 +68,8 @@ func ReadBuild(ctx context.Context, path string, limits HashLimits) Build {
 		return Build{None: Clip(err.Error())}
 	}
 	defer f.Close()
-	var b Build
-	if h, err := checkHeader(f, st.Size()); err == nil {
-		goID, gnuID := h.notes(f)
+	b := Build{ID: noteID(f, st.Size())}
+	if _, err := checkHeader(f, st.Size()); err == nil {
 		if info, err := readGoInfo(&budgetReader{f, maxGoInfoBytes}); err == nil {
 			b.Module, b.Version = Clip(info.Main.Path), Clip(info.Main.Version)
 			for _, s := range info.Settings {
@@ -82,17 +81,27 @@ func ReadBuild(ctx context.Context, path string, limits HashLimits) Build {
 				}
 			}
 		}
-		switch {
-		case goID != "":
-			b.ID = Clip("go:" + goID)
-		case gnuID != nil:
-			b.ID = Clip("gnu:" + hex.EncodeToString(gnuID))
-		}
 	}
 	if b.ID == "" {
 		b.ID, b.None = hashFile(ctx, f, st.Size(), limits)
 	}
 	return b
+}
+
+// noteID returns the build ID from the notes after the header check, or "". A Go build
+// ID comes before a GNU build ID.
+func noteID(f io.ReaderAt, size int64) string {
+	h, err := checkHeader(f, size)
+	if err != nil {
+		return ""
+	}
+	switch goID, gnuID := h.notes(f); {
+	case goID != "":
+		return Clip("go:" + goID)
+	case gnuID != nil:
+		return Clip("gnu:" + hex.EncodeToString(gnuID))
+	}
+	return ""
 }
 
 // IsGo reports whether the file at path is a Go executable. It checks the ELF header

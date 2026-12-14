@@ -23,6 +23,10 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get]
+  # The owner of a target pod: the Deployment of its ReplicaSet, for the result.
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get]
   # An Event on the target pod for each break-glass request.
   - apiGroups: [""]
     resources: [events]

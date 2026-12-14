@@ -47,6 +47,7 @@ type handlers struct {
 	store     Store
 	cache     string
 	live      *Live
+	baselines *Baselines
 	redactor  *Redactor
 	strict    bool
 	events    *slog.Logger
@@ -67,10 +68,11 @@ func New(store Store, cache string) *mcp.Server {
 
 // Options are the optional parts of a server.
 type Options struct {
-	Live   *Live        // the live inspection tools, or nil
-	Redact *Redactor    // the redaction rules, or nil for the built-in ones
-	Strict bool         // strict mode for every result of get_frame and get_locals
-	Events *slog.Logger // the "values read" events, or nil for slog.Default()
+	Live      *Live        // the live inspection tools, or nil
+	Baselines *Baselines   // the comparison with approved baselines, or nil
+	Redact    *Redactor    // the redaction rules, or nil for the built-in ones
+	Strict    bool         // strict mode for every result of get_frame and get_locals
+	Events    *slog.Logger // the "values read" events, or nil for slog.Default()
 
 	MaxResult int             // the budget of each tool result and resource read in characters, or 0 for DefaultMaxResult
 	KeepCores time.Duration   // drop a cached live core after this. 0 drops none
@@ -83,7 +85,7 @@ type Options struct {
 func NewServer(store Store, cache string, o Options) *mcp.Server {
 	h := &handlers{store: store, cache: cache, redactor: cmp.Or(o.Redact, defaultRedactor),
 		strict: o.Strict, events: cmp.Or(o.Events, slog.Default()), maxResult: cmp.Or(o.MaxResult, DefaultMaxResult),
-		keepCores: o.KeepCores, frameVars: o.frameVars}
+		keepCores: o.KeepCores, frameVars: o.frameVars, baselines: o.Baselines}
 	if h.frameVars == nil {
 		h.frameVars = analyse.FrameVars
 	}
@@ -117,6 +119,11 @@ func (h *handlers) server(l *Live) *mcp.Server {
 		"Get the local variable values of one frame. Runs the debugger, so the first call on a crash is slow."), h.getLocals)
 	mcp.AddTool(s, tool("compare_crashes", "Compare two crashes",
 		"Compare two crashes: same crash site or not, and which thread stacks they share."), h.compareCrashes)
+	if h.baselines != nil {
+		mcp.AddTool(s, tool("compare_baseline", "Compare with a baseline",
+			"Compare one crash with the approved baseline of its workload: the build ID, the mapped files, and executable memory with no file. "+
+				"Each item is the same, different, or not compared. Each difference is a hint, not a verdict."), h.compareBaseline)
+	}
 	h.addPrompts(s)
 	h.addResources(s)
 	s.AddReceivingMiddleware(h.keepBudget)
@@ -271,7 +278,7 @@ func (h *handlers) getCard(ctx context.Context, _ *mcp.CallToolRequest, a idArgs
 	if err != nil {
 		return nil, nil, err
 	}
-	return text(string(card)), nil, nil
+	return text(h.withBaseline(ctx, a.ID, string(card))), nil, nil
 }
 
 func (h *handlers) crash(ctx context.Context, id string) (*analyse.Crash, error) {

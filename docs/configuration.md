@@ -43,7 +43,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.dumpRate` | `128Mi` | bytes each second for the core pause estimate. The estimate uses the resident size plus swap. gdb can hold the target for twice the estimate plus 1 s, and never later than 270 seconds, 30 s under the core Job deadline. The Job refuses a dump when that time is over the liveness budget |
 | `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The MCP server drops a cached live core after the same time. The chart and the controller refuse a shorter value than the longest Job deadline plus the shortest prune gap |
 | `live.controller.resources` | `{}` | controller resources |
-| `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. Preview: this version installs the resource only, and compares nothing |
+| `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. The MCP server then compares each crash with the approved baseline of its workload: the card gets a `BASELINE` section, and the tool `compare_baseline` shows each item. Live results come in a later version |
 | `baselines.compare` | `[build, mapped, threads, rss, files]` | the items to compare: `build`, `mapped`, `threads`, `rss`, `files`, `names`, `hotFunctions`, `threadRoles`. A baseline can add items, never remove them |
 | `baselines.names` | `false` | compare the names of environment variables and arguments. Off by default, because of the privacy risk |
 | `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. A baseline can set a smaller value, never a larger one |
@@ -184,11 +184,24 @@ An admission policy and the schema enforce these rules:
 - Only `spec.approval` can change after create, and an approval cannot change. The
   schema holds this rule, so it also applies when the policy is missing.
 - A baseline cannot get an owner reference or a new finalizer.
+- An approved baseline cannot change, also not its labels or `metadata.managedFields`.
+  To change it, record a new baseline. A delete still works.
+
+The approval time is the time that the API server wrote into `metadata.managedFields`
+when the approver set `spec.approval`. `spec.approval.at` is for people only. The MCP
+server ignores a baseline with an approval time more than 1 minute in the future, or
+before its creation.
 
 Each string has a pattern and a maximum length. A build ID is `gnu:<hex>`, `go:<id>`, or
 `sha256:<hex>`. A path has 300 characters at most. A baseline lists 512 mapped files and
 20 sources at most. A source is a crash ID or a live ID. A range with `min` over `max` is
-refused.
+refused. `spec.expected.execMemory` holds the ranges of executable memory with no file
+(`noFile`), of a deleted file (`deleted`), and of a memfd (`memfd`). A missing range
+means 0.
+
+To name the owner of a pod, the node agent and the controller can get ReplicaSets in
+every namespace. The chart gives both roles this right, also without
+`baselines.enabled`.
 
 ```sh
 kubectl -n shop create rolebinding corectx-baseline-recorders --clusterrole corectx-baseline-recorder --group dev-team
@@ -277,6 +290,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_MAX_PAUSE` | controller | `5s` | `live.maxPause` |
 | `CORECTX_LIVE_MAX_CORE_SIZE` | controller, mcp | `2Gi` | `live.maxCoreSize`, the limit on the data of a core. The controller sets the scratch folder of a core Job from it, and passes the value to the Job. The MCP server refuses a live core with more data |
 | `CORECTX_LIVE_DUMP_RATE` | controller | `128Mi` | `live.dumpRate`. The estimate uses the resident size plus swap. The controller passes it to a core Job, which refuses when twice the estimate plus 1 s is over the liveness budget |
+| `CORECTX_LIVE_OWNER_KIND`, `CORECTX_LIVE_OWNER_NAME`, `CORECTX_LIVE_IMAGE_ID` | all Jobs | not set | the owner workload of the pod and the image digest of the container, for `meta.json`. The controller sets them. A `ping` Job gets no image digest |
 | `CORECTX_LIVE_DEADLINE` | stats, stacks, core, and profile Jobs | not set | the end of the Job, in RFC 3339. The controller sets it. A Job stops the hash of an executable with no build ID note 30 s before this time. Not set means no stop |
 | `CORECTX_LIVE_LIVENESS_BUDGET` | core Job | `0` | the liveness budget of the chosen container. The controller sets it on the Job. `0` means no probe. A value that is not a duration is a refusal |
 | `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `live.s3.existingSecret` with a live bucket, and `s3.existingSecret` without |
@@ -287,7 +301,12 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_ALLOW_CORE` | controller, mcp | not set | `live.allowCore`. `true` lets the controller accept a `core` request, and the MCP server list `snapshot_core`, only with `CORECTX_LIVE_BUCKET`. Without a live bucket, the MCP server warns and lists no `snapshot_core` |
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
-| `CORECTX_KUBE_CONTEXT` | mcp | current context | in stdio mode, the kubeconfig context for the live tools |
+| `CORECTX_KUBE_CONTEXT` | mcp | current context | in stdio mode, the kubeconfig context for the live tools and the baselines |
+| `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards, and lists `compare_baseline`. `baselines.enabled` |
+| `CORECTX_BASELINES_COMPARE` | mcp | `["build","mapped","threads","rss","files"]` | `baselines.compare`, as a JSON list. A value that is not a JSON list turns the comparison off |
+| `CORECTX_BASELINES_SHOW` | mcp | `["config","version","unknown"]` | `baselines.show`, as a JSON list |
+| `CORECTX_BASELINES_NAMES` | mcp | not set | `baselines.names` |
+| `CORECTX_BASELINES_KEEP_REPLACED` | mcp | `168h` | `baselines.keepReplaced`. A value that is not a positive duration stops the server |
 | `CORECTX_LIVE_WAIT` | mcp | `30s` | how long `ping_pod` waits for a result before it returns the live ID |
 | `CORECTX_REDACT_NAMES` | mcp | `[]` | `redaction.names`, as a JSON array of strings. A bad list stops the server |
 | `CORECTX_REDACT_STRICT` | mcp | not set | `true` turns strict mode on for crash cores. Another value than `true`, `false`, or empty stops the server. `redaction.strict` |

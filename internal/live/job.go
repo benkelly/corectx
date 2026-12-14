@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/benkelly/corectx/internal/analyse"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -97,7 +98,7 @@ func deadline(s Spec) int64 {
 
 // job returns the Job for one request on the node of pod. Its name comes from the UID of
 // the request, so a second create after a restart fails instead of running twice.
-func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
+func (c *Controller) job(r *Request, pod *corev1.Pod, owner analyse.Owner) *batchv1.Job {
 	no, yes := false, true
 	zero, ttl, dl := int32(0), int32(3600), deadline(r.Spec)
 	disk := scratchSize
@@ -141,7 +142,7 @@ func (c *Controller) job(r *Request, pod *corev1.Pod) *batchv1.Job {
 						Name:  "inspect",
 						Image: c.Image,
 						Args:  []string{"corectx", "inspect", r.Spec.Kind},
-						Env:   c.jobEnv(r, pod),
+						Env:   c.jobEnv(r, pod, owner),
 						SecurityContext: &corev1.SecurityContext{
 							Privileged:               &no,
 							AllowPrivilegeEscalation: &no,
@@ -184,13 +185,15 @@ func badCoreBudget(j *batchv1.Job) string {
 }
 
 // jobEnv tells the Job where to write its result.
-func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
+func (c *Controller) jobEnv(r *Request, pod *corev1.Pod, owner analyse.Owner) []corev1.EnvVar {
 	env := []corev1.EnvVar{
 		{Name: "NODE_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}},
 		{Name: "CORECTX_LIVE_ID", Value: ResultID(r)},
 		{Name: "CORECTX_LIVE_NAMESPACE", Value: r.Namespace},
 		{Name: "CORECTX_LIVE_POD", Value: r.Spec.Pod},
 		{Name: "CORECTX_LIVE_REQUEST", Value: r.Name},
+		{Name: "CORECTX_LIVE_OWNER_KIND", Value: owner.Kind},
+		{Name: "CORECTX_LIVE_OWNER_NAME", Value: owner.Name},
 	}
 	var name, id string
 	var pickErr error
@@ -205,6 +208,7 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod) []corev1.EnvVar {
 		env = append(env,
 			corev1.EnvVar{Name: "CORECTX_LIVE_CONTAINER", Value: name},
 			corev1.EnvVar{Name: "CORECTX_LIVE_CONTAINER_ID", Value: id},
+			corev1.EnvVar{Name: "CORECTX_LIVE_IMAGE_ID", Value: imageID(pod, name)},
 			corev1.EnvVar{Name: "CORECTX_LIVE_PROCESS", Value: r.Spec.Process},
 			corev1.EnvVar{Name: "CORECTX_LIVE_SECONDS", Value: strconv.Itoa(seconds)},
 			corev1.EnvVar{Name: "CORECTX_LIVE_FULL", Value: strconv.FormatBool(r.Spec.Full)},

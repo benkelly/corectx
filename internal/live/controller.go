@@ -208,7 +208,7 @@ func (c *Controller) one(ctx context.Context, r *Request, jobs *[]batchv1.Job, r
 	if msg := c.overLimit(*jobs, pod, r); msg != "" {
 		return left, c.pending(ctx, r, "waiting: "+msg)
 	}
-	spec := c.job(r, pod)
+	spec := c.job(r, pod, c.owner(ctx, pod))
 	if bad := badCoreBudget(spec); bad != "" {
 		return 0, c.finish(ctx, r, Refused, "cannot read the liveness budget of the container: "+bad)
 	}

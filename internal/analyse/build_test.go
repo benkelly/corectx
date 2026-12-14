@@ -392,3 +392,98 @@ func TestBuildIDHashLimits(t *testing.T) {
 }
 
 var errDeadlineForTest = errors.New("the Job deadline is less than 30 s away")
+
+// TestMappedHashTotal: the hashes of all mapped files of one crash share one limit of time
+// and bytes. A file over it gets no build ID and a reason. The limits of each file stay,
+// and a file with a note needs no hash, so it keeps its build ID.
+func TestMappedHashTotal(t *testing.T) {
+	if MappedHashTotal != (HashLimits{Size: 1 << 30, Time: 30 * time.Second}) {
+		t.Errorf("MappedHashTotal %+v, want 1 GiB and 30 s", MappedHashTotal)
+	}
+	old := readGoInfo
+	readGoInfo = func(io.ReaderAt) (*buildinfo.BuildInfo, error) {
+		t.Error("debug/elf read a mapped file")
+		return nil, errors.New("no")
+	}
+	t.Cleanup(func() { readGoInfo = old })
+	dir := t.TempDir()
+	file := func(name string, b []byte, size int64) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if size > 0 {
+			os.Truncate(p, size)
+		}
+		return p
+	}
+	withNote := file("note.so", elf64(1, 0, note("GNU", 3, gnuID)), 0)
+	first := file("first.so", nil, 1<<20)
+	second := file("second.so", []byte("x"), 1<<20)
+	big := file("big.so", nil, 3<<20)
+	fifo := filepath.Join(dir, "fifo.so")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	rel := func(paths ...string) []string {
+		var r []string
+		for _, p := range paths {
+			if p != "" {
+				p = filepath.Base(p)
+			}
+			r = append(r, p)
+		}
+		return r
+	}
+	each := HashLimits{Size: 2 << 20, Time: 10 * time.Second}
+	got := ReadBuildIDs(t.Context(), root, rel(first, second, withNote, big, "", fifo),
+		each, HashLimits{Size: 3 << 19, Time: 10 * time.Second})
+	want := []struct{ id, none string }{
+		{sha256Of(t, first), ""},
+		{"", "over the total hash limit of 1 MiB for all mapped files"},
+		{"gnu:" + hex.EncodeToString(gnuID), ""},
+		{"", "file over 2 MiB"},
+		{"", ""},
+		{"", "not a regular file"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%d builds, want %d", len(got), len(want))
+	}
+	for i, w := range want {
+		if got[i].ID != w.id || !strings.Contains(got[i].None, w.none) || (w.none == "") != (got[i].None == "") {
+			t.Errorf("file %d: build %+v, want ID %q and reason %q", i, got[i], w.id, w.none)
+		}
+	}
+	got = ReadBuildIDs(t.Context(), root, rel(first, withNote), each, HashLimits{Size: 1 << 30, Time: time.Nanosecond})
+	if got[0].ID != "" || !strings.Contains(got[0].None, "hash over the total limit of 1ns for all mapped files") {
+		t.Errorf("over the total time: build %+v, want no ID and the reason", got[0])
+	}
+	if got[1].ID != "gnu:"+hex.EncodeToString(gnuID) {
+		t.Errorf("a note after the total time: build %+v, want the GNU build ID", got[1])
+	}
+}
+
+// TestReadBuildIDsLinks: ReadBuildIDs never follows a link in the folder, also a link
+// that stays inside it.
+func TestReadBuildIDsLinks(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "real.so"), []byte("REAL"), 0o600)
+	os.Symlink("real.so", filepath.Join(dir, "link.so"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	got := ReadBuildIDs(t.Context(), root, []string{"link.so", "real.so"}, DefaultHashLimits, MappedHashTotal)
+	if got[0].ID != "" || got[0].None == "" {
+		t.Errorf("a link: build %+v, want a reason and no build ID", got[0])
+	}
+	if got[1].ID != sha256Of(t, filepath.Join(dir, "real.so")) {
+		t.Errorf("the file: build %+v, want its hash", got[1])
+	}
+}

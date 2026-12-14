@@ -17,19 +17,22 @@ import (
 
 // Meta describes one captured crash. It is stored next to the core as meta.json.
 type Meta struct {
-	ID          string         `json:"id"`
-	Time        time.Time      `json:"time"`
-	PID         int            `json:"pid"`
-	Signal      int            `json:"signal"`
-	ContainerID string         `json:"container_id,omitempty"`
-	Node        string         `json:"node,omitempty"`
-	Namespace   string         `json:"namespace,omitempty"`
-	Pod         string         `json:"pod,omitempty"`
-	Container   string         `json:"container,omitempty"`
-	Image       string         `json:"image,omitempty"`
-	ImageID     string         `json:"image_id,omitempty"`
-	Build       *analyse.Build `json:"build,omitempty"`
-	Errors      []string       `json:"errors,omitempty"`
+	ID          string              `json:"id"`
+	Time        time.Time           `json:"time"`
+	PID         int                 `json:"pid"`
+	Signal      int                 `json:"signal"`
+	ContainerID string              `json:"container_id,omitempty"`
+	Node        string              `json:"node,omitempty"`
+	Namespace   string              `json:"namespace,omitempty"`
+	Pod         string              `json:"pod,omitempty"`
+	Container   string              `json:"container,omitempty"`
+	Image       string              `json:"image,omitempty"`
+	ImageID     string              `json:"image_id,omitempty"`
+	Owner       *analyse.Owner      `json:"owner,omitempty"`
+	Build       *analyse.Build      `json:"build,omitempty"`
+	Mapped      []analyse.Mapped    `json:"mapped,omitempty"`
+	ExecMemory  *analyse.ExecMemory `json:"exec_memory,omitempty"`
+	Errors      []string            `json:"errors,omitempty"`
 }
 
 var containerIDRe = regexp.MustCompile(`[0-9a-f]{64}`)
@@ -66,7 +69,9 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 	if err := copyFile(filepath.Join(proc, "exe"), filepath.Join(tmp, "binary")); err != nil {
 		m.Errors = append(m.Errors, "binary: "+err.Error())
 	}
-	m.Errors = append(m.Errors, copyMapped(proc, filepath.Join(tmp, "root"))...)
+	var errs []string
+	m.Mapped, m.ExecMemory, errs = copyMapped(proc, filepath.Join(tmp, "root"))
+	m.Errors = append(m.Errors, errs...)
 	if err := writeFile(filepath.Join(tmp, "core"), core); err != nil {
 		return err
 	}
@@ -83,60 +88,77 @@ const (
 
 // copyMapped copies the shared libraries that the process mapped, so that gdb can use
 // the container's own files as its sysroot. The executable is already in "binary".
-// Only executable mappings count, so a large mapped data file is never copied.
-func copyMapped(proc, root string) (errs []string) {
+// Only executable mappings count, so a large mapped data file is never copied. It returns
+// the list for meta.json, with no memfd, and the count of executable memory.
+func copyMapped(proc, root string) (mapped []analyse.Mapped, mem *analyse.ExecMemory, errs []string) {
 	maps, err := os.ReadFile(filepath.Join(proc, "maps"))
 	if err != nil {
-		return []string{err.Error()}
+		return nil, nil, []string{err.Error()}
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return []string{err.Error()}
+		return nil, nil, []string{err.Error()}
 	}
 	dst, err := os.OpenRoot(root)
 	if err != nil {
-		return []string{err.Error()}
+		return nil, nil, []string{err.Error()}
 	}
 	defer dst.Close()
+	files, count := analyse.ExecMaps(string(maps))
 	exe, _ := os.Readlink(filepath.Join(proc, "exe"))
-	seen := map[string]bool{strings.TrimSuffix(exe, " (deleted)"): true}
+	exe = strings.TrimSuffix(exe, " (deleted)")
 	var total int64
-	for _, line := range strings.Split(string(maps), "\n") {
-		f := strings.Fields(line)
-		i := strings.Index(line, " /") // the path is the rest of the line, and can contain spaces
-		if len(f) < 6 || !strings.Contains(f[1], "x") || i < 0 {
+	more := 0
+	for _, e := range files {
+		if e.Memfd {
 			continue
 		}
-		path := strings.TrimSuffix(strings.TrimSpace(line[i:]), " (deleted)")
-		if seen[path] {
+		none := ""
+		if e.Path != exe {
+			if rel, err := analyse.CopyPath(e.Path); err != nil {
+				errs = append(errs, fmt.Sprintf("skipped %q: %v", analyse.Clip(e.Path), err))
+				none = "not copied: " + err.Error()
+			} else {
+				none, errs = copyOne(proc, dst, rel, e, &total, errs)
+			}
+		}
+		if len(mapped) == analyse.MaxMapped {
+			more++
 			continue
 		}
-		seen[path] = true
-		if strings.HasPrefix(path, "/memfd:") {
-			continue
+		m := analyse.Mapped{Path: analyse.Clip(e.Path), Exe: e.Path == exe, None: none}
+		if m.Path != e.Path && !m.Exe && m.None == "" {
+			// The agent finds the copy by the path in meta.json, so only an unchanged path works.
+			m.None = "no build ID: the path has control characters, or is over 300 characters"
 		}
-		rel, err := analyse.CopyPath(path)
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("skipped %q: %v", analyse.Clip(path), err))
-			continue
-		}
-		// map_files opens the mapped file itself. A path under /proc/<pid>/root could
-		// follow a symlink in the container to a file on the host.
-		src := filepath.Join(proc, "map_files", f[0])
-		// Only regular files: a mapped device such as /dev/zero never ends.
-		st, err := os.Stat(src)
-		if err != nil || !st.Mode().IsRegular() {
-			continue
-		}
-		if st.Size() > maxMappedFile || total+st.Size() > maxMappedTotal {
-			errs = append(errs, fmt.Sprintf("skipped %q: %d bytes is over the copy limit", analyse.Clip(path), st.Size()))
-			continue
-		}
-		total += st.Size()
-		if err := copyInto(dst, rel, src); err != nil {
-			errs = append(errs, err.Error())
-		}
+		mapped = append(mapped, m)
 	}
-	return errs
+	if more > 0 {
+		errs = append(errs, fmt.Sprintf("mapped: %d more files over the limit of %d are not listed", more, analyse.MaxMapped))
+	}
+	return mapped, &count, errs
+}
+
+// copyOne copies one mapped file to rel in root, and returns why it did not, or "".
+func copyOne(proc string, root *os.Root, rel string, e analyse.MapsEntry, total *int64, errs []string) (string, []string) {
+	// map_files opens the mapped file itself. A path under /proc/<pid>/root could
+	// follow a symlink in the container to a file on the host.
+	src := filepath.Join(proc, "map_files", e.Range)
+	// Only regular files: a mapped device such as /dev/zero never ends.
+	st, err := os.Stat(src)
+	if err != nil {
+		return "not copied", errs
+	}
+	if !st.Mode().IsRegular() {
+		return "not a regular file", errs
+	}
+	if st.Size() > maxMappedFile || *total+st.Size() > maxMappedTotal {
+		return "not copied: over the copy limit", append(errs, fmt.Sprintf("skipped %q: %d bytes is over the copy limit", analyse.Clip(e.Path), st.Size()))
+	}
+	*total += st.Size()
+	if err := copyInto(root, rel, src); err != nil {
+		return "not copied", append(errs, err.Error())
+	}
+	return "", errs
 }
 
 // copyInto copies the file src to rel in root, through CreateCopy.

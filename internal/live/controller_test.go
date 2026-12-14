@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/benkelly/corectx/internal/analyse"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -409,7 +411,7 @@ func TestControllerJobSpec(t *testing.T) {
 	} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"}, Spec: tt.spec}
 		r.Spec.Pod = "web-0"
-		j := e.c.job(r, p)
+		j := e.c.job(r, p, analyse.Owner{})
 		ps := j.Spec.Template.Spec
 		var problems []string
 		check := func(ok bool, what string) {
@@ -451,7 +453,7 @@ func TestControllerJobSpec(t *testing.T) {
 func TestJobLabelsLongNodeName(t *testing.T) {
 	e := newEnv(t, nil)
 	long := strings.Repeat("n", 100)
-	j := e.c.job(&Request{ObjectMeta: metav1.ObjectMeta{UID: "uid-r1"}, Spec: Spec{Kind: "ping"}}, pod("web-0", long, "u1", true))
+	j := e.c.job(&Request{ObjectMeta: metav1.ObjectMeta{UID: "uid-r1"}, Spec: Spec{Kind: "ping"}}, pod("web-0", long, "u1", true), analyse.Owner{})
 	for k, v := range j.Labels {
 		if len(v) > 63 {
 			t.Errorf("label %s has %d characters, the limit is 63", k, len(v))
@@ -648,6 +650,37 @@ func TestProcessStatsFull(t *testing.T) {
 	}
 }
 
+// TestJobOwner: the controller passes the owner of the pod, through its ReplicaSet, and
+// the image digest of the chosen container to the Job, for ResultMeta.
+func TestJobOwner(t *testing.T) {
+	yes := true
+	p := pod("web-7d9f8b6c4-x2xkq", "n1", "u1", true)
+	p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-7d9f8b6c4", Controller: &yes}}
+	p.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", ContainerID: "containerd://" + cid,
+		ImageID: "docker.io/library/web@sha256:5891155db791a361caa77749d09687b1ae2edd24474c6d9ab818ae0038494559"}}
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "web-7d9f8b6c4", Namespace: "shop",
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: "web", Controller: &yes}}}}
+	bare := pod("bare-0", "n1", "u2", true)
+	e := newEnv(t, withPolicy(p, rs, bare), req("r1", p.Name, "stats"), req("r2", "bare-0", "ping"))
+	e.reconcile(t)
+	env := func(name string) map[string]string {
+		m := map[string]string{}
+		if j := e.jobFor(t, name); j != nil {
+			for _, v := range j.Spec.Template.Spec.Containers[0].Env {
+				m[v.Name] = v.Value
+			}
+		}
+		return m
+	}
+	if got := env("r1"); got["CORECTX_LIVE_OWNER_KIND"] != "Deployment" || got["CORECTX_LIVE_OWNER_NAME"] != "web" ||
+		got["CORECTX_LIVE_IMAGE_ID"] != p.Status.ContainerStatuses[0].ImageID {
+		t.Errorf("stats Job env %v: want the owner Deployment web and the image digest", got)
+	}
+	if got := env("r2"); got["CORECTX_LIVE_OWNER_KIND"] != "Pod" || got["CORECTX_LIVE_OWNER_NAME"] != "bare-0" {
+		t.Errorf("ping Job of a bare pod, env %v: want the owner Pod bare-0", got)
+	}
+}
+
 // TestControllerRefusesUnclearContainer: a pod with two containers and no choice.
 func TestControllerRefusesUnclearContainer(t *testing.T) {
 	p := pod("web-0", "n1", "u1", true)
@@ -831,7 +864,7 @@ func TestCoreJobScratch(t *testing.T) {
 		c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img", MaxCoreSize: maxCore}
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 			Spec: Spec{Kind: "core", Pod: "web-0", Requester: "alice", Container: "app"}}
-		j := c.job(r, pod)
+		j := c.job(r, pod, analyse.Owner{})
 		ps := j.Spec.Template.Spec
 		configured := maxCore
 		if configured <= 0 {
@@ -857,7 +890,7 @@ func TestCoreJobScratch(t *testing.T) {
 	c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img", MaxCoreSize: 2 << 30}
 	r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 		Spec: Spec{Kind: "stacks", Pod: "web-0", Requester: "alice"}}
-	j := c.job(r, pod)
+	j := c.job(r, pod, analyse.Owner{})
 	if got := j.Spec.Template.Spec.Volumes[0].EmptyDir.SizeLimit; got == nil || got.Cmp(scratchSize) != 0 {
 		t.Errorf("stacks volume %v; want %s", got, scratchSize.String())
 	}
@@ -972,7 +1005,7 @@ func TestSnapshotCoreProbeBudget(t *testing.T) {
 	}
 	sj := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(&Request{
 		ObjectMeta: metav1.ObjectMeta{Name: "s1", Namespace: "shop", UID: "uid-s1"},
-		Spec:       Spec{Kind: "stacks", Pod: "web-1", Requester: "alice"}}, stackPod("web-1", "n1", "u2", nil))
+		Spec:       Spec{Kind: "stacks", Pod: "web-1", Requester: "alice"}}, stackPod("web-1", "n1", "u2", nil), analyse.Owner{})
 	for _, v := range sj.Spec.Template.Spec.Containers[0].Env {
 		if v.Name == "CORECTX_LIVE_DUMP_RATE" {
 			t.Errorf("stacks has %s", v.Name)
@@ -988,7 +1021,7 @@ func TestCoreBudgetPickError(t *testing.T) {
 	c := &Controller{Now: time.Now, Namespace: "corectx", Image: "img"}
 	r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 		Spec: Spec{Kind: "core", Pod: "web-0", Requester: "alice"}}
-	j := c.job(r, pod)
+	j := c.job(r, pod, analyse.Owner{})
 	for _, v := range j.Spec.Template.Spec.Containers[0].Env {
 		if v.Name == "CORECTX_LIVE_LIVENESS_BUDGET" && v.Value == "0" {
 			t.Fatalf("budget %q; a failed container choice must not look like no probe", v.Value)
@@ -1116,7 +1149,7 @@ func TestCoreJobCleanUp(t *testing.T) {
 	for kind, want := range map[string]int32{"core": 60, "stacks": 3600} {
 		r := &Request{ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: "shop", UID: "uid-r1"},
 			Spec: Spec{Kind: kind, Pod: "web-0", Requester: "alice", Container: "app"}}
-		if ttl := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(r, pod).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
+		if ttl := (&Controller{Now: time.Now, Namespace: "corectx", Image: "img"}).job(r, pod, analyse.Owner{}).Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != want {
 			t.Errorf("%s: ttlSecondsAfterFinished %d; want %d", kind, *cmp.Or(ttl, new(int32)), want)
 		}
 	}

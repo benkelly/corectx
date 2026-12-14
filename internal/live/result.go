@@ -54,6 +54,10 @@ type ResultMeta struct {
 	CoreLength int64  `json:"coreLength,omitempty"`
 	// Build names the build of the executable, or says why there is no build.
 	Build *analyse.Build `json:"build,omitempty"`
+	// The owner workload, the container, and its image digest, for a baseline.
+	Owner     *analyse.Owner `json:"owner,omitempty"`
+	Container string         `json:"container,omitempty"`
+	ImageID   string         `json:"imageID,omitempty"`
 }
 
 // PingResult returns the files of a ping result: card.md and meta.json.
