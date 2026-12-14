@@ -71,6 +71,7 @@ type bl struct {
 	Compare  []string
 	Replaces string
 	Keep     string
+	Planted  []time.Time // more managedFields entries that claim spec.approval.at
 }
 
 func ago(d time.Duration) time.Time { return time.Now().Add(-d).UTC().Truncate(time.Second) }
@@ -133,6 +134,10 @@ func (b bl) obj() *unstructured.Unstructured {
 		}
 		spec["approval"] = map[string]any{"by": "bob", "at": at}
 		managed = append(managed, entry("kubectl-patch", b.Approved, map[string]any{"f:spec": map[string]any{
+			"f:approval": map[string]any{".": map[string]any{}, "f:at": map[string]any{}, "f:by": map[string]any{}}}}))
+	}
+	for i, at := range b.Planted {
+		managed = append(managed, entry(fmt.Sprintf("planted-%d", i), at, map[string]any{"f:spec": map[string]any{
 			"f:approval": map[string]any{".": map[string]any{}, "f:at": map[string]any{}, "f:by": map[string]any{}}}}))
 	}
 	return &unstructured.Unstructured{Object: map[string]any{
@@ -238,6 +243,16 @@ func TestBaselineNeedsApproval(t *testing.T) {
 	approved := blSession(t, root, Options{}, baseBaseline().obj())
 	if card := cardOut(t, approved); !strings.Contains(card, "BASELINE shop/web-v1, approved by bob.") {
 		t.Errorf("the same baseline with an approval gives no section:\n%s", card)
+	}
+	// Before the approval, a client can write managedFields. An entry that claims
+	// spec.approval.at does not make a baseline with no spec.approval active.
+	b.Planted = []time.Time{ago(time.Hour)}
+	planted := blSession(t, root, Options{}, b.obj())
+	if card := cardOut(t, planted); strings.Contains(card, "BASELINE") {
+		t.Errorf("no spec.approval, and a managedFields entry that claims it, gives a section:\n%s", card)
+	}
+	if out := compareOut(t, planted); !strings.Contains(out, "No approved baseline") {
+		t.Errorf("no spec.approval, and a managedFields entry that claims it:\n%s", out)
 	}
 }
 
@@ -518,5 +533,12 @@ func TestBaselineApprovalTime(t *testing.T) {
 	}
 	if card := cardOut(t, cs); !strings.Contains(card, "BASELINE shop/web-real,") {
 		t.Errorf("card: want web-real:\n%s", card)
+	}
+	// Two entries that set spec.approval.at: the server cannot tell the real one.
+	two := baseBaseline()
+	two.Planted = []time.Time{ago(2 * time.Hour)}
+	out = compareOut(t, blSession(t, blRoot(t, c), Options{}, two.obj()))
+	if !strings.Contains(out, "No approved baseline") || !strings.Contains(out, "2 entries of metadata.managedFields set spec.approval") {
+		t.Errorf("two entries that set spec.approval.at: want no active baseline and the note:\n%s", out)
 	}
 }

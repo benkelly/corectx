@@ -248,6 +248,50 @@ forge() {
 		[ "$(approval_times "$2")" = 2099-01-01T00:00:00Z ]
 }
 
+# claim <manager> <time>: a managedFields entry, as JSON, that claims spec.approval.
+claim() {
+	printf '{"manager":"%s","operation":"Update","apiVersion":"corectx.dev/v1alpha1","time":"%s","fieldsType":"FieldsV1","fieldsV1":{"f:spec":{"f:approval":{".":{},"f:at":{},"f:by":{}}}}}' "$1" "$2"
+}
+
+# forge_approve <name>: bob approves, and the same update carries a forged entry.
+forge_approve() {
+	mf=$(k -n demo get inspectbaseline "$1" -o jsonpath='{.metadata.managedFields}')
+	mf="${mf%]},$(claim forger 2099-01-01T00:00:00Z)]"
+	as bob -n demo patch inspectbaseline "$1" --type merge \
+		-p "{\"metadata\":{\"managedFields\":$mf},\"spec\":{\"approval\":{\"by\":\"bob\",\"at\":\"2026-12-14T09:00:00Z\"}}}"
+}
+
+# plant <name>: alice creates a baseline with an entry that claims spec.approval.
+plant() {
+	printf 'apiVersion: corectx.dev/v1alpha1\nkind: InspectBaseline\nmetadata:\n  name: %s\n  managedFields: [%s]\nspec:\n  recorder: alice\n  selector: {kind: Deployment, name: web, container: app}\n  expected: {image: "sha256:%s"}\n' \
+		"$1" "$(claim planted 2000-01-01T00:00:00Z)" "$digest" | as alice -n demo create -f -
+}
+
+# approval_outcome <name>: one entry with the time of the API server, or a baseline that
+# the MCP server ignores: not one entry, a time in the future, or a time before the
+# creation. It prints which.
+approval_outcome() {
+	t=$(approval_times "$1")
+	n=$(printf '%s' "$t" | grep -c .)
+	if [ "$n" != 1 ]; then
+		echo "$n entries set spec.approval.at: not active"
+		return 0
+	fi
+	s=$(date -u -d "$t" +%s)
+	now=$(date -u +%s)
+	c=$(date -u -d "$(k -n demo get inspectbaseline "$1" -o jsonpath='{.metadata.creationTimestamp}')" +%s)
+	if [ "$s" -gt $((now + 60)) ]; then
+		echo "the API server kept the forged time $t, in the future: not active"
+	elif [ "$s" -lt "$c" ]; then
+		echo "the API server kept the forged time $t, before the creation: not active"
+	elif [ "$s" -ge $((now - 600)) ]; then
+		echo "one entry, with the time $t of the API server"
+	else
+		echo "one entry with the time $t, after the creation and not now: the MCP server takes it"
+		return 1
+	fi
+}
+
 k -n demo delete inspectbaselines --all >/dev/null 2>&1 || true
 k -n demo create rolebinding baseline-readers --clusterrole corectx-baseline-reader \
 	--user rita --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -287,6 +331,12 @@ baseline alice bfg alice >/dev/null 2>&1 || true
 bapprove bob bfg bob >/dev/null 2>&1 || true
 expect allow "the cluster admin deletes an approved baseline, foreground" \
 	k -n demo delete inspectbaseline bfg --cascade=foreground --timeout=30s
+baseline alice bfa alice >/dev/null 2>&1 || true
+expect allow "an approval that carries a forged managedFields entry in the same update" forge_approve bfa
+expect allow "after an approval with a forged entry: one entry with the time of the API server, or not active" approval_outcome bfa
+expect allow "a recorder creates a baseline with an entry that claims spec.approval" plant bpl
+bapprove bob bpl bob >/dev/null 2>&1 || true
+expect allow "after a planted entry and a real approval: one entry with the time of the API server, or not active" approval_outcome bpl
 owner='ownerReferences: [{apiVersion: v1, kind: ConfigMap, name: gone, uid: 00000000-0000-0000-0000-000000000000}]'
 refuse "a baseline is created with an owner reference" "metadata.ownerReferences must be empty" baseline alice "bm1, $owner" alice
 refuse "an approver adds an owner reference" "metadata.ownerReferences must be empty" bpatch bob b4 \
