@@ -3308,9 +3308,9 @@ the reasons stay below, for the record.
      cards and in `meta.json`.
    - **BL2 (done):** BL2 is built. The chart installs the `InspectBaseline` resource,
      its admission policy, and its four roles with `baselines.enabled`.
-   - **BL3 (done):** BL3 is built. A crash card compares the build ID and the mapped
+   - **BL3 (done, 0.15.0):** BL3 is built. A crash card compares the build ID and the mapped
      files with an approved baseline, and `compare_baseline` shows each item.
-   - **BL4 (done):** BL4 is built. `corectx baseline record` proposes a baseline from
+   - **BL4 (done, 0.15.0):** BL4 is built. `corectx baseline record` proposes a baseline from
      crashes, and a second person approves it with `kubectl`.
 
 ## Findings from M2
