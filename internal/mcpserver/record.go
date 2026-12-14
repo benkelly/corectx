@@ -49,7 +49,8 @@ type recordSource struct {
 
 type proposedFile struct {
 	path, buildID string
-	in            int // the number of sources that map it
+	none          string // the reason for no build ID, from the first source that gives one
+	in            int    // the number of sources that map it
 }
 
 type proposal struct {
@@ -235,10 +236,12 @@ func propose(srcs []*recordSource) (*proposal, error) {
 				f = &proposedFile{path: path}
 				files[path] = f
 			}
-			if !in[path] {
-				in[path] = true
-				f.in++
+			if in[path] {
+				return nil, fmt.Errorf("crash %s lists the mapped path %s twice. Record from other crashes", ids[i], path)
 			}
+			in[path] = true
+			f.in++
+			f.none = cmp.Or(f.none, analyse.Clip(e.None))
 			if id == "" {
 				continue
 			}
@@ -348,7 +351,7 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 	}
 	fmt.Fprintf(&b, "MAPPED   %d files. A mark shows a file that is not in every source.\n", len(p.mapped))
 	for _, f := range p.mapped {
-		line := "  " + f.path + "  " + cmp.Or(f.buildID, "no build ID")
+		line := "  " + f.path + "  " + cmp.Or(f.buildID, f.none, "no build ID")
 		if f.in < n {
 			line += fmt.Sprintf("  in %d of %d sources", f.in, n)
 		}
