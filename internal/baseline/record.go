@@ -1,4 +1,4 @@
-package mcpserver
+package baseline
 
 import (
 	"cmp"
@@ -44,7 +44,7 @@ type SourceReader interface {
 // recordSource is the part of the meta.json of a crash that a recording reads.
 type recordSource struct {
 	ID string `json:"id"`
-	crashMeta
+	CrashMeta
 }
 
 type proposedFile struct {
@@ -89,7 +89,7 @@ func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kuberne
 		fmt.Fprintln(out, "dry run: nothing created")
 		return nil
 	}
-	if _, err := dyn.Resource(BaselineResource).Namespace(o.Namespace).Create(ctx, p.object(o, recorder), metav1.CreateOptions{}); err != nil {
+	if _, err := dyn.Resource(Resource).Namespace(o.Namespace).Create(ctx, p.object(o, recorder), metav1.CreateOptions{}); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "created %s/%s with no approval. Another person must approve it:\n"+
@@ -100,7 +100,7 @@ func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kuberne
 
 // Check checks the flags. Record calls it too.
 func (o RecordOptions) Check() error {
-	if !namespaceName.MatchString(o.Namespace) {
+	if !live.NamespacePattern.MatchString(o.Namespace) {
 		return fmt.Errorf("--namespace %q is not a namespace name", o.Namespace)
 	}
 	if errs := validation.IsDNS1123Subdomain(o.Name); len(errs) > 0 {
@@ -119,7 +119,7 @@ func (o RecordOptions) Check() error {
 		switch {
 		case live.IDPattern.MatchString(id):
 			return fmt.Errorf("--from %s is a live result. A baseline from live results comes in BL6. Give crash IDs", id)
-		case !crashID.MatchString(id) || len(id) > 300:
+		case !live.CrashIDPattern.MatchString(id) || len(id) > 300:
 			return fmt.Errorf("--from %q: bad crash ID", id)
 		case slices.Contains(o.From[:i], id):
 			return fmt.Errorf("--from %s is given twice", id)
@@ -321,7 +321,7 @@ func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstru
 		spec["replaces"] = o.Replaces
 	}
 	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": BaselineResource.Group + "/" + BaselineResource.Version, "kind": "InspectBaseline",
+		"apiVersion": Resource.Group + "/" + Resource.Version, "kind": "InspectBaseline",
 		"metadata": map[string]any{"name": o.Name, "namespace": o.Namespace},
 		"spec":     spec,
 	}}

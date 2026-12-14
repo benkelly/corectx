@@ -1,10 +1,9 @@
-package mcpserver
+package baseline
 
 import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/benkelly/corectx/internal/analyse"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -27,8 +25,8 @@ type Baselines struct {
 	KeepReplaced time.Duration // baselines.keepReplaced
 }
 
-// BaselineResource is the InspectBaseline resource.
-var BaselineResource = schema.GroupVersionResource{Group: "corectx.dev", Version: "v1alpha1", Resource: "inspectbaselines"}
+// Resource is the InspectBaseline resource.
+var Resource = schema.GroupVersionResource{Group: "corectx.dev", Version: "v1alpha1", Resource: "inspectbaselines"}
 
 // The limits of the BASELINE section of a card. A name on the card keeps its last
 // cardNameRunes runes, so that the line still shows the fact and the class.
@@ -45,8 +43,8 @@ const (
 // baselineItems are the items of a baseline, in the order of a result.
 var baselineItems = []string{"build", "mapped", "threads", "rss", "files", "names", "hotFunctions", "threadRoles"}
 
-// crashMeta is the part of the meta.json of a crash that a comparison reads.
-type crashMeta struct {
+// CrashMeta is the part of the meta.json of a crash that a comparison reads.
+type CrashMeta struct {
 	Namespace  string              `json:"namespace"`
 	Container  string              `json:"container"`
 	ImageID    string              `json:"image_id"`
@@ -115,7 +113,7 @@ func approvalTime(b *baseline, now time.Time) (time.Time, error) {
 	return times[0], nil
 }
 
-func (b *baseline) matches(m *crashMeta) bool {
+func (b *baseline) matches(m *CrashMeta) bool {
 	s := b.Spec.Selector
 	return m.Owner != nil && s.Kind == m.Owner.Kind && s.Name == m.Owner.Name && s.Container == m.Container
 }
@@ -129,7 +127,7 @@ func digest(image string) string {
 }
 
 // sameBuild compares the build IDs, or the image digests if one has no build ID.
-func (b *baseline) sameBuild(m *crashMeta) (same, compared bool) {
+func (b *baseline) sameBuild(m *CrashMeta) (same, compared bool) {
 	seen, want := "", b.Spec.Expected.Build.ID
 	if m.Build != nil {
 		seen = m.Build.ID
@@ -148,7 +146,7 @@ func (b *baseline) sameBuild(m *crashMeta) (same, compared bool) {
 // of the same build, else the newest approval. A replaced baseline counts until the
 // stricter keepReplaced after the approval of its successor. notes say why a matching
 // baseline does not count.
-func (o *Baselines) choose(list []baseline, m *crashMeta, now time.Time) (*approvedBaseline, []string) {
+func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*approvedBaseline, []string) {
 	var notes []string
 	approved := map[string]approvedBaseline{}
 	for i := range list {
@@ -191,6 +189,27 @@ func (o *Baselines) choose(list []baseline, m *crashMeta, now time.Time) (*appro
 	return &active[0], notes
 }
 
+// CompareCrash compares m with its active baseline. It returns nil if no approved
+// baseline matches.
+func (o *Baselines) CompareCrash(ctx context.Context, m *CrashMeta, now time.Time) (*Comparison, []string, error) {
+	list, err := o.Dyn.Resource(Resource).Namespace(m.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	bs := make([]baseline, 0, len(list.Items))
+	for _, u := range list.Items {
+		var b baseline
+		if raw, err := u.MarshalJSON(); err == nil && json.Unmarshal(raw, &b) == nil {
+			bs = append(bs, b)
+		}
+	}
+	a, notes := o.choose(bs, m, now)
+	if a == nil {
+		return nil, notes, nil
+	}
+	return o.compare(a, m), notes, nil
+}
+
 // replacedEnd returns the earliest end of keepReplaced of the approved successors of name.
 func (o *Baselines) replacedEnd(name string, approved map[string]approvedBaseline) (end time.Time, ok bool) {
 	for _, s := range approved {
@@ -220,8 +239,8 @@ type hint struct {
 
 type itemState struct{ name, state string }
 
-type comparison struct {
-	name, by, specAt string
+type Comparison struct {
+	Name, by, specAt string
 	at               time.Time
 	items            []itemState
 	hints            []hint
@@ -230,9 +249,9 @@ type comparison struct {
 
 // compare compares m with the chosen baseline. BL3 compares the build, the mapped
 // files, and the executable memory. The other items are "not compared".
-func (o *Baselines) compare(a *approvedBaseline, m *crashMeta) *comparison {
+func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 	b := a.b
-	c := &comparison{name: m.Namespace + "/" + b.Metadata.Name, by: b.Spec.Approval.By, specAt: b.Spec.Approval.At, at: a.at}
+	c := &Comparison{Name: m.Namespace + "/" + b.Metadata.Name, by: b.Spec.Approval.By, specAt: b.Spec.Approval.At, at: a.at}
 	items := slices.Clone(o.Compare)
 	items = append(items, b.Spec.Compare...) // a baseline can add items, never remove them
 	img, wantImg := digest(m.ImageID), digest(b.Spec.Expected.Image)
@@ -282,7 +301,7 @@ func shortID(id string) string {
 	return id
 }
 
-func (c *comparison) compareBuild(b *baseline, m *crashMeta, same, compared bool, h hint) {
+func (c *Comparison) compareBuild(b *baseline, m *CrashMeta, same, compared bool, h hint) {
 	seen, want := "", b.Spec.Expected.Build.ID
 	if m.Build != nil {
 		seen = m.Build.ID
@@ -315,7 +334,7 @@ func outsideImage(path string) bool {
 	return false
 }
 
-func (c *comparison) compareMapped(b *baseline, m *crashMeta, h hint) {
+func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
 	if len(m.Mapped) == 0 || len(b.Spec.Expected.Mapped) == 0 {
 		c.items = append(c.items, itemState{"mapped", "not compared: no mapped files in the result or the baseline"})
 		return
@@ -368,7 +387,7 @@ func (c *comparison) compareMapped(b *baseline, m *crashMeta, h hint) {
 	c.items = append(c.items, itemState{"mapped", state})
 }
 
-func (c *comparison) compareExec(b *baseline, m *crashMeta) {
+func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {
 	if m.ExecMemory == nil {
 		c.items = append(c.items, itemState{"exec memory", "not compared: the result has no count"})
 		return
@@ -399,8 +418,8 @@ func (c *comparison) compareExec(b *baseline, m *crashMeta) {
 	c.items = append(c.items, itemState{"exec memory", state})
 }
 
-// counts returns the number of hints of each class.
-func (c *comparison) counts() map[string]int {
+// Counts returns the number of hints of each class.
+func (c *Comparison) Counts() map[string]int {
 	n := map[string]int{"config": 0, "version": 0, "unknown": 0}
 	for _, h := range c.hints {
 		n[h.class]++
@@ -423,7 +442,7 @@ func cutHead(s string, n int) string {
 	return s
 }
 
-func (c *comparison) head(hidden int) string {
+func (c *Comparison) head(hidden int) string {
 	differ, compared, notCompared := 0, 0, 0
 	for _, it := range c.items {
 		switch {
@@ -436,7 +455,7 @@ func (c *comparison) head(hidden int) string {
 			compared++
 		}
 	}
-	s := fmt.Sprintf("BASELINE %s, approved by %s. %d of %d items differ", cutRunes(c.name, 80),
+	s := fmt.Sprintf("BASELINE %s, approved by %s. %d of %d items differ", cutRunes(c.Name, 80),
 		cutRunes(analyse.Clip(c.by), 40), differ, compared)
 	if notCompared > 0 {
 		s += fmt.Sprintf(", %d not compared", notCompared)
@@ -471,9 +490,9 @@ func hintLine(item, text, class string) string {
 	return fmt.Sprintf("  %-12s %s   %s", item, text, class)
 }
 
-// section returns the BASELINE section of a card. A class that show leaves out is
+// Section returns the BASELINE section of a card. A class that show leaves out is
 // counted in the head line.
-func (c *comparison) section(show []string) string {
+func (c *Comparison) Section(show []string) string {
 	var shown []hint
 	for _, h := range c.hints {
 		if slices.Contains(show, h.class) {
@@ -500,8 +519,8 @@ func (c *comparison) section(show []string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// full returns the text of compare_baseline: every item, and every name.
-func (c *comparison) full(notes []string) string {
+// Full returns the text of compare_baseline: every item, and every name.
+func (c *Comparison) Full(notes []string) string {
 	var b strings.Builder
 	b.WriteString(c.head(0) + "\n")
 	fmt.Fprintf(&b, "APPROVED %s, the time of the API server. spec.approval.at is %s.\n", c.at.Format(time.RFC3339),
@@ -523,120 +542,15 @@ func (c *comparison) full(notes []string) string {
 			}
 		}
 	}
-	writeNotes(&b, notes)
+	WriteNotes(&b, notes)
 	return b.String()
 }
 
-func writeNotes(b *strings.Builder, notes []string) {
+func WriteNotes(b *strings.Builder, notes []string) {
 	if len(notes) > 0 {
 		b.WriteString("NOTES\n")
 	}
 	for _, n := range notes {
 		b.WriteString("  " + n + "\n")
 	}
-}
-
-func (h *handlers) crashMeta(ctx context.Context, id string) (*crashMeta, error) {
-	raw, err := h.store.Get(ctx, id, "meta.json")
-	if err != nil {
-		return nil, fmt.Errorf("crash %s has no meta.json: %w", id, err)
-	}
-	var m crashMeta
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
-	}
-	return &m, nil
-}
-
-// compareCrash compares a crash with its active baseline, and logs the result. It
-// returns nil if no approved baseline matches.
-func (h *handlers) compareCrash(ctx context.Context, id string, m *crashMeta) (*comparison, []string, error) {
-	if m.Owner == nil || !namespaceName.MatchString(m.Namespace) {
-		return nil, []string{"the crash has no owner or no namespace in meta.json. An older corectx captured it"}, nil
-	}
-	list, err := h.baselines.Dyn.Resource(BaselineResource).Namespace(m.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, nil, err
-	}
-	bs := make([]baseline, 0, len(list.Items))
-	for _, u := range list.Items {
-		var b baseline
-		if raw, err := u.MarshalJSON(); err == nil && json.Unmarshal(raw, &b) == nil {
-			bs = append(bs, b)
-		}
-	}
-	a, notes := h.baselines.choose(bs, m, h.clock())
-	if a == nil {
-		return nil, notes, nil
-	}
-	c := h.baselines.compare(a, m)
-	n := c.counts()
-	// Counts only: a comparison reads no values, and a log line holds no path.
-	h.events.Info("baseline compared", "id", id, "baseline", c.name, "unknown", n["unknown"], "version", n["version"], "config", n["config"])
-	return c, notes, nil
-}
-
-// withBaseline adds the BASELINE section after the WHERE line of a card. A failed
-// comparison leaves the card as it is.
-func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
-	if h.baselines == nil {
-		return card
-	}
-	m, err := h.crashMeta(ctx, id)
-	if err != nil {
-		return card
-	}
-	c, _, err := h.compareCrash(ctx, id, m)
-	if err != nil {
-		h.events.Warn("baseline: compare", "id", id, "error", clean(err.Error(), 300))
-		return card
-	}
-	if c == nil {
-		return card
-	}
-	sec := c.section(h.baselines.Show)
-	if i := strings.Index(card, "\nWHERE "); i >= 0 {
-		end := i + 1 + strings.IndexByte(card[i+1:], '\n') + 1
-		if end > i+1 {
-			return card[:end] + sec + card[end:]
-		}
-	}
-	return card + "\n```text\n" + sec + "```\n"
-}
-
-type compareBaselineArgs struct {
-	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the crash, from list_crashes"`
-	ID        string `json:"id" jsonschema:"crash ID from list_crashes, such as 1796653023-10255"`
-}
-
-func (h *handlers) compareBaseline(ctx context.Context, _ *mcp.CallToolRequest, a compareBaselineArgs) (*mcp.CallToolResult, any, error) {
-	if err := checkID(a.ID); err != nil {
-		return nil, nil, err
-	}
-	if !namespaceName.MatchString(a.Namespace) {
-		return nil, nil, fmt.Errorf("bad namespace %q", a.Namespace)
-	}
-	m, err := h.crashMeta(ctx, a.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	// A model must not compare a crash with the baselines of another namespace.
-	if m.Namespace != a.Namespace {
-		return nil, nil, fmt.Errorf("namespace %q differs from the namespace of crash %s", a.Namespace, a.ID)
-	}
-	c, notes, err := h.compareCrash(ctx, a.ID, m)
-	if err != nil {
-		return nil, nil, errors.New(clean(err.Error(), 300))
-	}
-	if c == nil {
-		var b strings.Builder
-		owner := "no owner"
-		if m.Owner != nil {
-			owner = analyse.Clip(m.Owner.Kind) + " " + analyse.Clip(m.Owner.Name)
-		}
-		fmt.Fprintf(&b, "No approved baseline matches %s, container %s, in namespace %s.\n", owner, analyse.Clip(m.Container), a.Namespace)
-		writeNotes(&b, notes)
-		return text(b.String()), nil, nil
-	}
-	return text(c.full(notes)), nil, nil
 }

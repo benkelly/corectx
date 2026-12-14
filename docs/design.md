@@ -452,13 +452,18 @@ graph LR
     capture["internal/capture<br/>Collect, Agent, kube, S3FromEnv,<br/>Logging (JSON, OTLP)"]
     mcpserver["internal/mcpserver<br/>crash tools, live tools, Store, redact"]
     live["internal/live<br/>controller, Jobs, snapshot,<br/>profile, core, prune"]
+    baseline["internal/baseline<br/>Baselines, CompareCrash, Record,<br/>BASELINE section text"]
     main --> analyse
     main --> capture
     main --> mcpserver
     main --> live
+    main --> baseline
     capture --> analyse
     mcpserver --> analyse
     mcpserver --> live
+    mcpserver --> baseline
+    baseline --> analyse
+    baseline --> live
     live --> analyse
     capture --> minio["minio-go<br/>(any S3 store)"]
     mcpserver --> minio
@@ -2973,7 +2978,7 @@ passes the owner and the image digest to the live Job for `ResultMeta`.
 | 2 | `meta.json` lists each executable mapping once, with its build ID, and at most 512 | `TestMetaMapped` |
 | 3 | A baseline with no approval gives no section and no comparison, also with a `managedFields` entry that claims `spec.approval.at` | `TestBaselineNeedsApproval` |
 | 4 | A new build ID with a new image digest gives `version`. A new build ID or a new mapped file with the same image digest gives `unknown` | `TestBaselineHints` |
-| 5 | The card section has the head line with "a hint, not a verdict", at most 10 lines, and at most 2,000 characters | `TestBaselineSection` |
+| 5 | The card section has the head line with "a hint, not a verdict", at most 10 lines, and at most 2,000 characters | `TestBaselineSection`, `TestBaselineSectionLimits` |
 | 6 | `compare_baseline` refuses a bad ID, and a namespace that differs from `meta.json` | `TestCompareBaselineInputs` |
 | 7 | `compare_baseline` shows each item as the same, different, or not compared, within the B1 budget | `TestCompareBaseline` in `server_test.go` |
 | 8 | A path with control characters, from a fixture, shows cleaned on the card and in the tool | `TestBaselineCleansNames` |
@@ -3013,6 +3018,8 @@ What BL3 built:
 - The schema of BL2 had no place for the count range of executable memory. BL3 adds
   `spec.expected.execMemory` with `noFile`, `deleted`, and `memfd`. A missing range means
   0.
+- The baseline types, the comparison, and the recorder of BL4 are in `internal/baseline`.
+  The tool `compare_baseline` and the card section are in `internal/mcpserver/compare.go`.
 - The MCP server lists `compare_baseline` only with `baselines.enabled`. It compares the
   build, the mapped files, and, with the item `mapped`, the executable memory. Each other
   item of the effective list is "not compared", with the reason. The chart passes
@@ -3021,8 +3028,9 @@ What BL3 built:
 - The section comes after the `WHERE` line. A name on the card keeps its last 40
   characters, so that the line still shows the fact and the class. The tool shows every
   name, the approval time, and a note for each matching baseline that does not count.
-- A crash of BL3 gives 8 lines of differences at most, so a direct test of the section
-  checks the limits of 10 lines and 2,000 characters.
+- A crash of BL3 gives 8 lines of differences at most, so a direct test of the section,
+  `TestBaselineSectionLimits` in `internal/baseline`, checks the limits of 10 lines and
+  2,000 characters.
 
 ### BL4: record and approve
 
@@ -3049,8 +3057,8 @@ also added the reason of a file with no build ID to 3, because the approver need
 
 What BL4 built:
 
-- `corectx baseline record` in `cmd/corectx`, and `mcpserver.Record` in
-  `internal/mcpserver/record.go`. The command reads S3 with `capture.S3FromEnv`, as stdio
+- `corectx baseline record` in `cmd/corectx`, and `baseline.Record` in
+  `internal/baseline/record.go`. The command reads S3 with `capture.S3FromEnv`, as stdio
   mode does, and the API server with `kubeConfig(true)`, in the context
   `CORECTX_KUBE_CONTEXT` or the current context.
 - It checks every flag before it reads S3: the namespace, `--name` and `--replaces` as
