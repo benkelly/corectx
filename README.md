@@ -8,18 +8,19 @@ corectx captures Linux core files from Kubernetes pods and writes a short Markdo
 
 ## Status
 
-The latest release is 0.14.2. It fixes a security hole in 0.10.0 to 0.14.1. Read
-[Security](#security).
+The latest release is 0.15.0. Version 0.14.2 fixed a security hole in 0.10.0 to 0.14.1.
+Read [Security](#security).
 
 - Crash capture, crash cards, and the MCP server work for C and Go programs.
 - Live inspection of a running service is a preview. It is off by default
   (`live.enabled`).
-- Baselines are in progress. With `baselines.enabled`, the MCP server compares the build
-  ID and the mapped files of a crash with an approved `InspectBaseline`. `get_card` and
-  the crash card resource add a `BASELINE` section, and the tool `compare_baseline` shows
-  each item as the same, different, or not compared. Each difference is a hint (`config`,
-  `version`, or `unknown`), not a verdict. `corectx baseline record` proposes a baseline
-  from crashes, and a second person approves it with `kubectl`. Read
+- Baselines are a preview since 0.15.0. They are off by default (`baselines.enabled`).
+  The MCP server then compares the build ID and the mapped files of a crash with an
+  approved `InspectBaseline`. `get_card` and the crash card resource add a `BASELINE`
+  section, and the tool `compare_baseline` shows each item as the same, different, or not
+  compared. Each difference is a hint (`config`, `version`, or `unknown`), not a verdict.
+  `corectx baseline record` proposes a baseline from crashes, and a second person
+  approves it with `kubectl`. Read
   [Record and approve a baseline](docs/configuration.md#record-and-approve-a-baseline).
 - JVM and Rust support is not built.
 
@@ -118,7 +119,7 @@ When a process crashes, the kernel gives the core to the helper. The agent then 
 the pod metadata, writes the card, and uploads everything to S3.
 
 ```sh
-helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.14.2 \
+helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.15.0 \
   -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
 ```
 
@@ -197,8 +198,8 @@ M6 has eight stages:
 | --- | --- | --- |
 | BL1 | the build ID on the cards and in `meta.json` | done |
 | BL2 | the `InspectBaseline` resource, its admission policy, and its roles | done |
-| BL3 | compare the build ID and the mapped files at a crash, with the tool `compare_baseline` | done |
-| BL4 | `corectx baseline record`, and the approval flow end to end | done |
+| BL3 | compare the build ID and the mapped files at a crash, with the tool `compare_baseline` | done, 0.15.0 |
+| BL4 | `corectx baseline record`, and the approval flow end to end | done, 0.15.0 |
 | BL5 | ranges for threads, resident memory, and open files | after a decision |
 | BL6 | compare at live results | after a decision |
 | BL7 | names of environment variables and arguments, off by default | after a decision |
@@ -210,9 +211,9 @@ later:
 
 ```mermaid
 flowchart TD
-    bl1["BL1 (done)<br/>build ID"]:::done --> bl3["BL3 (done)<br/>compare at a crash"]:::done
+    bl1["BL1 (done)<br/>build ID"]:::done --> bl3["BL3 (done, 0.15.0)<br/>compare at a crash"]:::done
     bl2["BL2 (done)<br/>InspectBaseline"]:::done --> bl3
-    bl3 --> bl4["BL4 (done)<br/>record and approve"]:::done
+    bl3 --> bl4["BL4 (done, 0.15.0)<br/>record and approve"]:::done
     bl4 --> stop{"decision,<br/>after use<br/>on the demo"}:::person
     stop -.-> bl5["BL5<br/>ranges"]:::later
     bl5 -.-> bl6["BL6<br/>live results"]:::later
