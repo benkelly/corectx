@@ -108,7 +108,7 @@ e2e-live: ## Attach gdb and dlv to running processes, in a privileged container
 	docker build -t corectx .
 	docker run --rm --privileged corectx sh -c 'cd /src && go test -tags live -count=1 -v -run "TestLiveSnapshot|TestLiveProfile|TestLiveMemfdPath" ./internal/live ./internal/capture'
 
-e2e-kind: ## Check the InspectRequest and InspectBaseline schemas, admission policies, and RBAC in a kind cluster
+e2e-kind: ## Check the InspectRequest and InspectBaseline schemas, policies, and RBAC in kind. Changes kernel.core_pattern of the Docker host until it exits
 	scripts/e2e-kind
 
 demo: ## Create the kind cluster, install the chart, crash two jobs, print the cards

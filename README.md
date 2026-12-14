@@ -247,7 +247,7 @@ Run `make` to list the targets:
   cover      Write coverage.out and print the total coverage
   e2e        Crash the demo programs in Docker and print their cards
   e2e-live   Attach gdb and dlv to running processes, in a privileged container
-  e2e-kind   Check the InspectRequest and InspectBaseline schemas, admission policies, and RBAC in a kind cluster
+  e2e-kind   Check the InspectRequest and InspectBaseline schemas, policies, and RBAC in kind. Changes kernel.core_pattern of the Docker host until it exits
   demo       Create the kind cluster, install the chart, crash two jobs, print the cards
   demo-mcp   Forward the MCP server to localhost:8080
   demo-ask   Ask OpenCode to explain the newest SIGSEGV, or Claude Code with AGENT=claude (uses a model)
