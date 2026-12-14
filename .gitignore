@@ -5,3 +5,4 @@ bin/
 *.tfstate*
 coverage.out
 .claude/settings.local.json
+.e2e-kind/

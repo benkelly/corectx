@@ -25,6 +25,7 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true | grep -qE 'inspectbaselines|InspectBaseline|corectx-baseline'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/baselines.yaml | grep -cE '^kind: (CustomResourceDefinition|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding|ClusterRole)$$')" = 7
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/baselines.yaml | grep -cE '^  name: (inspectbaselines.corectx.dev|corectx-inspectbaseline|corectx-baseline-(reader|recorder|approver|admin))$$')" = 7
+	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --set baselines.recordings=7 --show-only templates/baselines.yaml | grep -qF 'object.spec.sources.size() >= 7'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/mcp.yaml | grep -q 'serviceAccountName: t-mcp'
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/mcp.yaml | grep -B2 'name: t-mcp-baseline-reader$$' | grep -c '^kind: ClusterRoleBinding$$')" = 1
 	test "$$(helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --set 'live.namespaces={shop,web}' --show-only templates/mcp.yaml | grep -B2 'name: t-mcp-baseline-reader$$' | grep -c '^kind: RoleBinding$$')" = 2
