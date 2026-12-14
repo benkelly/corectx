@@ -188,3 +188,21 @@ func TestMetaExecNoFile(t *testing.T) {
 		t.Errorf("mapped %q, want the executable and /usr/lib/old.so, and no memfd", paths)
 	}
 }
+
+// TestMetaMappedCleanedPath: two files whose paths clean to the same text. The file with
+// control characters gets the reason and no build ID, never the ID of the other file.
+func TestMetaMappedCleanedPath(t *testing.T) {
+	m := collectMaps(t, "10-20 r-xp 00000000 00:1f 1 $APP\n"+
+		"30-40 r-xp 00000000 00:1f 2 /lib/x\x01.so\n"+
+		"50-60 r-xp 00000000 00:1f 3 /lib/x?.so\n", map[string]string{"30-40": "ODD", "50-60": "GOOD"})
+	if len(m.Mapped) != 3 {
+		t.Fatalf("mapped %+v, want the executable and two files", m.Mapped)
+	}
+	odd, good := m.Mapped[1], m.Mapped[2]
+	if odd.Path != "/lib/x?.so" || odd.ID != "" || !strings.Contains(odd.None, "control characters") {
+		t.Errorf("the file with a control character: %+v, want the reason and no build ID", odd)
+	}
+	if good.Path != "/lib/x?.so" || good.ID != hashOf("GOOD") {
+		t.Errorf("the file /lib/x?.so: %+v, want its own build ID %s", good, hashOf("GOOD"))
+	}
+}

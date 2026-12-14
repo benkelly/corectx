@@ -467,3 +467,23 @@ func TestMappedHashTotal(t *testing.T) {
 		t.Errorf("a note after the total time: build %+v, want the GNU build ID", got[1])
 	}
 }
+
+// TestReadBuildIDsLinks: ReadBuildIDs never follows a link in the folder, also a link
+// that stays inside it.
+func TestReadBuildIDsLinks(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "real.so"), []byte("REAL"), 0o600)
+	os.Symlink("real.so", filepath.Join(dir, "link.so"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	got := ReadBuildIDs(t.Context(), root, []string{"link.so", "real.so"}, DefaultHashLimits, MappedHashTotal)
+	if got[0].ID != "" || got[0].None == "" {
+		t.Errorf("a link: build %+v, want a reason and no build ID", got[0])
+	}
+	if got[1].ID != sha256Of(t, filepath.Join(dir, "real.so")) {
+		t.Errorf("the file: build %+v, want its hash", got[1])
+	}
+}
