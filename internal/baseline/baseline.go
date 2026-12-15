@@ -19,11 +19,18 @@ import (
 // Baselines connects the MCP server to the approved InspectBaseline objects (M6).
 type Baselines struct {
 	Dyn          dynamic.Interface
-	Compare      []string      // baselines.compare, the org default
-	Show         []string      // baselines.show: the hint classes on a card
-	Names        bool          // baselines.names
-	KeepReplaced time.Duration // baselines.keepReplaced
+	Compare      []string       // baselines.compare, the org default
+	Show         []string       // baselines.show: the hint classes on a card
+	Names        bool           // baselines.names
+	KeepReplaced time.Duration  // baselines.keepReplaced
+	Tolerance    map[string]int // baselines.tolerance in percent, for threads, rss, and files
 }
+
+// ParseTolerance reads baselines.tolerance as JSON, such as {"threads":"50%"}.
+func ParseTolerance(raw string) (map[string]int, error) { return nil, nil }
+
+// RSSMiB converts resident memory in kB to MiB.
+func RSSMiB(kb int64) int64 { return 0 }
 
 // Resource is the InspectBaseline resource.
 var Resource = schema.GroupVersionResource{Group: "corectx.dev", Version: "v1alpha1", Resource: "inspectbaselines"}
@@ -52,6 +59,9 @@ type CrashMeta struct {
 	Build      *analyse.Build      `json:"build"`
 	Mapped     []analyse.Mapped    `json:"mapped"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory"`
+	Threads    *int                `json:"threads"`
+	RSSKB      *int64              `json:"rss_kb"`
+	Files      *int                `json:"files"`
 }
 
 type countRange struct {

@@ -38,6 +38,9 @@ type crashFix struct {
 	Build      *analyse.Build      `json:"build,omitempty"`
 	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
+	Threads    *int                `json:"threads,omitempty"`
+	RSSKB      *int64              `json:"rss_kb,omitempty"`
+	Files      *int                `json:"files,omitempty"`
 }
 
 // baseCrash is a crash of the Deployment web that equals baseBaseline.
@@ -69,6 +72,8 @@ type bl struct {
 	Build    string
 	Mapped   [][2]string
 	Exec     map[string]any
+	Ranges   map[string]any
+	Tol      map[string]any // spec.tolerance
 	Compare  []string
 	Replaces string
 	Keep     string
@@ -104,6 +109,9 @@ func (b bl) obj() *unstructured.Unstructured {
 	if b.Exec != nil {
 		expected["execMemory"] = b.Exec
 	}
+	if b.Ranges != nil {
+		expected["ranges"] = b.Ranges
+	}
 	spec := map[string]any{
 		"selector": map[string]any{"kind": "Deployment", "name": "web", "container": "app"},
 		"recorder": "alice",
@@ -115,6 +123,9 @@ func (b bl) obj() *unstructured.Unstructured {
 			c = append(c, s)
 		}
 		spec["compare"] = c
+	}
+	if b.Tol != nil {
+		spec["tolerance"] = b.Tol
 	}
 	if b.Replaces != "" {
 		spec["replaces"] = b.Replaces
@@ -155,7 +166,8 @@ func blSession(t *testing.T, root string, o Options, objs ...*unstructured.Unstr
 	t.Helper()
 	if o.Baselines == nil {
 		o.Baselines = &baseline.Baselines{Compare: []string{"build", "mapped", "threads", "rss", "files"},
-			Show: []string{"config", "version", "unknown"}, KeepReplaced: 168 * time.Hour}
+			Show: []string{"config", "version", "unknown"}, KeepReplaced: 168 * time.Hour,
+			Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}
 	}
 	var ro []runtime.Object
 	for _, u := range objs {
@@ -194,7 +206,7 @@ func hints(out string) []string {
 		if len(f) == 0 || !slices.Contains([]string{"config", "version", "unknown"}, f[len(f)-1]) {
 			continue
 		}
-		for _, item := range []string{"build", "mapped", "exec memory"} {
+		for _, item := range []string{"build", "mapped", "exec memory", "threads", "rss", "files"} {
 			if strings.HasPrefix(l, item+" ") {
 				h = append(h, item+" "+f[len(f)-1])
 			}
@@ -522,5 +534,131 @@ func TestBaselineApprovalTime(t *testing.T) {
 	out = compareOut(t, blSession(t, blRoot(t, c), Options{}, two.obj()))
 	if !strings.Contains(out, "No approved baseline") || !strings.Contains(out, "2 entries of metadata.managedFields set spec.approval") {
 		t.Errorf("two entries that set spec.approval.at: want no active baseline and the note:\n%s", out)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func rng(lo, hi int64) map[string]any { return map[string]any{"min": lo, "max": hi} }
+
+// rangeBaseline is baseBaseline with 12 to 40 threads, 60 to 180 MiB, and 10 to 20 files.
+func rangeBaseline() bl {
+	b := baseBaseline()
+	b.Ranges = map[string]any{"threads": rng(12, 40), "rssMiB": rng(60, 180), "files": rng(10, 20)}
+	return b
+}
+
+// rangeCrash is baseCrash with 20 threads, 100 MiB, and 15 files: in every range.
+func rangeCrash() crashFix {
+	c := baseCrash()
+	c.Threads, c.RSSKB, c.Files = ptr(20), ptr(int64(100<<10)), ptr(15)
+	return c
+}
+
+// TestBaselineTolerance: BL5 criterion 3. The range is the recorded range widened by
+// the tolerance: low = floor(min × (1 − t)), high = ceil(max × (1 + t)), low never below
+// 0. A baseline can only narrow the org tolerance. Resident memory compares in MiB,
+// rounded up.
+func TestBaselineTolerance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mut  func(*crashFix)
+		tol  map[string]any
+		org  map[string]int
+		want string
+	}{
+		{"threads at the top of 6 to 60", func(c *crashFix) { c.Threads = ptr(60) }, nil, nil, "threads      same"},
+		{"threads over 6 to 60", func(c *crashFix) { c.Threads = ptr(61) }, nil, nil, "expected 6 to 60 seen 61"},
+		{"threads under 6 to 60", func(c *crashFix) { c.Threads = ptr(5) }, nil, nil, "expected 6 to 60 seen 5"},
+		{"a baseline narrows threads to 10%", func(c *crashFix) { c.Threads = ptr(45) }, map[string]any{"threads": "10%"}, nil, "expected 10 to 44 seen 45"},
+		{"a baseline cannot widen threads", func(c *crashFix) { c.Threads = ptr(61) }, map[string]any{"threads": "200%"}, nil, "expected 6 to 60 seen 61"},
+		{"an org tolerance of 0%", func(c *crashFix) { c.Threads = ptr(41) }, nil, map[string]int{"threads": 0, "rss": 100, "files": 50}, "expected 12 to 40 seen 41"},
+		{"rss at 360 MiB, the top of 0 to 360", func(c *crashFix) { c.RSSKB = ptr(int64(360 << 10)) }, nil, nil, "rss          same"},
+		{"rss 1 kB over 360 MiB is 361 MiB", func(c *crashFix) { c.RSSKB = ptr(int64(360<<10 + 1)) }, nil, nil, "expected 0 to 360 MiB seen 361 MiB"},
+		{"an org rss tolerance of 150% keeps the low end at 0", func(c *crashFix) { c.RSSKB = ptr(int64(451 << 10)) }, nil,
+			map[string]int{"threads": 50, "rss": 150, "files": 50}, "expected 0 to 450 MiB seen 451 MiB"},
+		{"files over 5 to 30", func(c *crashFix) { c.Files = ptr(31) }, nil, nil, "expected 5 to 30 seen 31"},
+		{"a baseline narrows files to 0%", func(c *crashFix) { c.Files = ptr(21) }, map[string]any{"files": "0%"}, nil, "expected 10 to 20 seen 21"},
+	} {
+		c := rangeCrash()
+		tc.mut(&c)
+		b := rangeBaseline()
+		b.Tol = tc.tol
+		var o Options
+		if tc.org != nil {
+			o.Baselines = &baseline.Baselines{Compare: []string{"build", "mapped", "threads", "rss", "files"},
+				Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour, Tolerance: tc.org}
+		}
+		if out := compareOut(t, blSession(t, blRoot(t, c), o, b.obj())); !strings.Contains(out, tc.want) {
+			t.Errorf("%s: want %q:\n%s", tc.name, tc.want, out)
+		}
+	}
+
+	// The chart passes baselines.tolerance as JSON. A missing item keeps its default.
+	for raw, want := range map[string]map[string]int{
+		`{"threads":"50%","rss":"100%","files":"50%"}`: {"threads": 50, "rss": 100, "files": 50},
+		`{"threads":"0%","rss":"999%"}`:                {"threads": 0, "rss": 999, "files": 50},
+	} {
+		if got, err := baseline.ParseTolerance(raw); err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("ParseTolerance(%s) = %v, %v; want %v", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{`{"threads":"50"}`, `{"threads":"-5%"}`, `{"memory":"5%"}`, `[]`} {
+		if _, err := baseline.ParseTolerance(raw); err == nil {
+			t.Errorf("ParseTolerance(%s): no error", raw)
+		}
+	}
+}
+
+// TestBaselineRangeHint: BL5 criterion 4. A value out of range with the same build and
+// the same image gives config. The same build in a new image gives unknown.
+func TestBaselineRangeHint(t *testing.T) {
+	c := rangeCrash()
+	c.Threads = ptr(212)
+	cs := blSession(t, blRoot(t, c), Options{}, rangeBaseline().obj())
+	for name, out := range map[string]string{"card": cardOut(t, cs), "compare_baseline": compareOut(t, cs)} {
+		if got := hints(out); !slices.Equal(got, []string{"threads config"}) || !strings.Contains(out, "expected 6 to 60 seen 212") {
+			t.Errorf("%s: hints %q, want threads config, expected 6 to 60 seen 212:\n%s", name, got, out)
+		}
+	}
+	c.ImageID = digB
+	out := compareOut(t, blSession(t, blRoot(t, c), Options{}, rangeBaseline().obj()))
+	if got := hints(out); !slices.Contains(got, "threads unknown") || !strings.Contains(out, "new image digest") {
+		t.Errorf("same build, new image: hints %q, want threads unknown and the fact:\n%s", got, out)
+	}
+}
+
+// TestBaselineOtherBuild: BL5 criterion 5. A result with another build ID shows one
+// build line, and marks the ranges as "not compared: other build". With the same build,
+// the ranges compare.
+func TestBaselineOtherBuild(t *testing.T) {
+	c := rangeCrash()
+	c.Threads, c.RSSKB, c.Files = ptr(500), ptr(int64(5<<20)), ptr(900)
+	same := compareOut(t, blSession(t, blRoot(t, c), Options{}, rangeBaseline().obj()))
+	if got := hints(same); !slices.Equal(got, []string{"threads config", "rss config", "files config"}) {
+		t.Errorf("same build: hints %q, want a config line for each range:\n%s", got, same)
+	}
+	c.Build, c.ImageID, c.Mapped[0].ID = &analyse.Build{ID: "go:bbbb"}, digB, "go:bbbb"
+	cs := blSession(t, blRoot(t, c), Options{}, rangeBaseline().obj())
+	out := compareOut(t, cs)
+	n := 0
+	for _, h := range hints(out) {
+		if strings.HasPrefix(h, "build ") {
+			n++
+		}
+		if !strings.HasPrefix(h, "build ") && !strings.HasPrefix(h, "mapped ") {
+			t.Errorf("other build: a %q line", h)
+		}
+	}
+	if n != 1 {
+		t.Errorf("other build: %d build lines, want 1:\n%s", n, out)
+	}
+	for _, item := range []string{"threads", "rss", "files"} {
+		if !strings.Contains(out, fmt.Sprintf("%-12s not compared: other build", item)) {
+			t.Errorf("other build: %s is not \"not compared: other build\":\n%s", item, out)
+		}
+	}
+	if card := cardOut(t, cs); !strings.Contains(card, "not compared: other build") {
+		t.Errorf("other build: the card head line does not say so:\n%s", card)
 	}
 }

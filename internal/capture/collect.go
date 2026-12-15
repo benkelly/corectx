@@ -32,6 +32,9 @@ type Meta struct {
 	Build       *analyse.Build      `json:"build,omitempty"`
 	Mapped      []analyse.Mapped    `json:"mapped,omitempty"`
 	ExecMemory  *analyse.ExecMemory `json:"exec_memory,omitempty"`
+	Threads     *int                `json:"threads,omitempty"`
+	RSSKB       *int64              `json:"rss_kb,omitempty"`
+	Files       *int                `json:"files,omitempty"`
 	Errors      []string            `json:"errors,omitempty"`
 }
 

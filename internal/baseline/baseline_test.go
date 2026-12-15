@@ -30,3 +30,13 @@ func TestBaselineSectionLimits(t *testing.T) {
 		}
 	}
 }
+
+// TestRSSMiB: resident memory in kB becomes MiB, rounded up. The recorder and the
+// comparison both use it (BL5 criteria 3 and 8).
+func TestRSSMiB(t *testing.T) {
+	for kb, want := range map[int64]int64{0: 0, 1: 1, 1024: 1, 1025: 2, 61440: 60} {
+		if got := RSSMiB(kb); got != want {
+			t.Errorf("RSSMiB(%d) = %d, want %d", kb, got, want)
+		}
+	}
+}
