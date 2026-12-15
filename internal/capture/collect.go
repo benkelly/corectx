@@ -103,13 +103,16 @@ func readCounts(procRoot string, pid int, m *Meta) (errs []string) {
 		}
 		for line := range strings.Lines(string(b)) {
 			k, v, _ := strings.Cut(line, ":")
-			n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64)
-			switch {
-			case err != nil:
-			case k == "Threads":
-				m.Threads = new(int(n))
-			case k == "VmRSS":
-				m.RSSKB = new(n)
+			v = strings.TrimSuffix(strings.TrimSpace(v), " kB")
+			switch k {
+			case "Threads":
+				if n, err := strconv.Atoi(v); err == nil {
+					m.Threads = &n
+				}
+			case "VmRSS":
+				if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+					m.RSSKB = &n
+				}
 			}
 		}
 		if m.Threads == nil || m.RSSKB == nil {
