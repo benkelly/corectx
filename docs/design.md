@@ -3126,10 +3126,18 @@ What BL5 built:
   and the `errors` list of `meta.json` names the reason. A count that stops at the limit
   is in that list too. The capture never stops for these values.
 - `stats` with `full` writes `files` in each sample of `stats.json`, and the `FILES` line
-  of the card comes from the last sample. It copies the mapped files with `CopyFiles`
-  into `/tmp/stats`, as stacks does, and reads the build of the copy of the executable
-  with the BL1 limits. So the Job of `stats` with `full` gets the `/tmp` folder of
-  stacks. Without `full`, `stats` reads no executable, as before.
+  of the card comes from the last sample. It copies only the executable into
+  `/tmp/stats` with `CopyExe`. `CopyExe` uses `CopyMapped`, the safe path of stacks, with
+  the mapping of the executable only and a limit of 512 MiB (`exeLimits`). Then it reads
+  the build of the copy with the BL1 limits. Without `full`, `stats` reads no
+  executable, as before.
+- The copy and the hash together stop `hashMargin` (30 s) before the Job deadline
+  (`CORECTX_LIVE_DEADLINE`), so the Job can still upload. At the limit, the result keeps
+  its samples and its card, and `meta.json` has `"none": "the copy of the executable ran
+  over the time limit"`.
+- The Job of `stats` with `full` gets a `/tmp` of 1Gi (`statsScratch`), not the 3Gi of
+  stacks. It holds one executable of at most 512 MiB, the BL1 hash limit, with a margin.
+  The `/tmp` of stacks, core, and profile does not change.
 - The chart passes `baselines.tolerance` to the MCP server as JSON in
   `CORECTX_BASELINES_TOLERANCE`. A missing item keeps the default of decision 5. For each
   item, the MCP server uses the smaller of the org value and `spec.tolerance` of the
