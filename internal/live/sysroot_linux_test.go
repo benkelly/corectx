@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -201,5 +202,31 @@ func TestCopyMappedPaths(t *testing.T) {
 	}
 	if es, _ := os.ReadDir(outside); len(es) != 0 {
 		t.Errorf("the copy wrote through a link: %v", es)
+	}
+}
+
+// TestCopyExeOnly: CopyExe copies the executable of a process, and no other mapped file.
+func TestCopyExeOnly(t *testing.T) {
+	dir := t.TempDir()
+	exe, _, err := copyExeOf("/proc", os.Getpid(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Readlink("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exe != "/proc/"+strconv.Itoa(os.Getpid())+"/exe" {
+		t.Errorf("exe %q, want the /proc path for the debugger", exe)
+	}
+	var files []string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, strings.TrimPrefix(p, dir))
+		}
+		return nil
+	})
+	if !slices.Equal(files, []string{self}) {
+		t.Errorf("copied %v, want only the executable %s", files, self)
 	}
 }

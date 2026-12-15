@@ -289,6 +289,13 @@ func CopyFiles(pid int, dir string) (string, []Skip, error) {
 	return fmt.Sprintf("/proc/%d/exe", pid), skipped, err
 }
 
+// CopyExe copies only the executable of pid into dir, for the build of stats with full.
+func CopyExe(pid int, dir string) (string, []Skip, error) { return copyExeOf("/proc", pid, dir) }
+
+func copyExeOf(procRoot string, pid int, dir string) (string, []Skip, error) {
+	return "", nil, errors.New("not built")
+}
+
 // clip cleans text from the target, and cuts it to 300 runes.
 func clip(s string) string { return analyse.Clip(s) }
 

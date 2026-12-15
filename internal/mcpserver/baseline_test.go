@@ -594,6 +594,28 @@ func TestBaselineTolerance(t *testing.T) {
 		}
 	}
 
+	// The bounds are in the range. A recorded max of 3 at 50% gives ceil(4.5) = 5.
+	for _, tc := range []struct {
+		name  string
+		mut   func(*crashFix)
+		files map[string]any
+		want  string
+	}{
+		{"threads at the low bound 6", func(c *crashFix) { c.Threads = ptr(6) }, nil, "threads      same: 6, expected 6 to 60"},
+		{"files at the high bound 5, rounded up from 4.5", func(c *crashFix) { c.Files = ptr(5) }, rng(2, 3), "files        same: 5, expected 1 to 5"},
+		{"files 6, over the high bound 5", func(c *crashFix) { c.Files = ptr(6) }, rng(2, 3), "expected 1 to 5 seen 6"},
+	} {
+		c := rangeCrash()
+		tc.mut(&c)
+		b := rangeBaseline()
+		if tc.files != nil {
+			b.Ranges["files"] = tc.files
+		}
+		if out := compareOut(t, blSession(t, blRoot(t, c), Options{}, b.obj())); !strings.Contains(out, tc.want) {
+			t.Errorf("%s: want %q:\n%s", tc.name, tc.want, out)
+		}
+	}
+
 	// The chart passes baselines.tolerance as JSON. A missing item keeps its default.
 	for raw, want := range map[string]map[string]int{
 		`{"threads":"50%","rss":"100%","files":"50%"}`: {"threads": 50, "rss": 100, "files": 50},
