@@ -15,8 +15,9 @@
 - Homebrew cask: `scripts/cask` writes `Casks/corectx.rb` from `checksums.txt` of a release
   (`make cask VERSION=x.y.z`). Never edit the cask by hand. If you change the script, run
   `UPDATE=1 scripts/cask-test`, then review the diff of `scripts/testdata/corectx.rb`. The
-  archives come from `scripts/dist`, which the `binaries` workflow runs when a release is
-  published.
+  archives come from `scripts/dist`, which the `binaries` workflow runs on a tag push. It puts
+  them on a draft release with `scripts/draft-release`, and never publishes. Run
+  `scripts/draft-release-test` if you change the workflow or the script.
 - Build each stage of a "Next:" section in `docs/design.md` test first: write a failing
   test for each acceptance criterion, with the name from the table, before the code.
   Tests that need gdb, dlv, perf, or ptrace on a running process go in `make e2e-live`,

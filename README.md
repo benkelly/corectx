@@ -71,10 +71,10 @@ flowchart TD
 
 ## Install the CLI
 
-Releases after 0.15.0 have the CLI for macOS and Linux, amd64 and arm64, as archives on the
+From 0.16.1, each release has the CLI for macOS and Linux, amd64 and arm64, as archives on the
 [releases page](https://github.com/benkelly/corectx/releases) and as a Homebrew cask in
-this repository. The cask comes with the first of these releases. Until then, the commands
-below find no cask.
+this repository. Release 0.16.0 and older have no archives. The cask comes after the release
+0.16.1. Until then, the commands below find no cask.
 
 ```sh
 brew tap benkelly/corectx https://github.com/benkelly/corectx
@@ -85,7 +85,7 @@ Use the full name of the cask, so that Homebrew trusts only this cask of the tap
 binary has no Apple signature, so on macOS the cask removes the quarantine mark of the
 download. On a Mac, the CLI is for `corectx mcp --stdio` and `corectx baseline record`.
 `corectx analyse` needs `gdb` or `dlv` and reads Linux cores, so run it on Linux or in the
-image. For 0.15.0 and older, build from source with `make build`.
+image. For 0.16.0 and older, build from source with `make build`.
 
 ## Analyse a core file
 
@@ -287,18 +287,33 @@ pushes it to `ghcr.io/benkelly/corectx:0.15.0`, and pushes the chart to
 `oci://ghcr.io/benkelly/charts/corectx` with version `0.15.0`. Both packages are public, so
 `helm install` and image pulls need no login.
 
-Then publish the release with your notes, for example with
-`gh release create v0.15.0 --verify-tag --notes-file notes.md`. The `binaries` workflow starts
-when the release is published. It builds the CLI for macOS and Linux, amd64 and arm64
-(`scripts/dist`), and uploads the archives and `checksums.txt` to the release. A draft release
-does not start it. A tag that is not of the form `v1.2.3` gets no archives. The run stays
-green and shows a notice.
+The `binaries` workflow builds the CLI for macOS and Linux, amd64 and arm64 (`scripts/dist`),
+and puts the archives and `checksums.txt` on a draft release. A tag that is not of the form
+`v1.2.3` gets no archives. The run stays green and shows a notice.
 
-After the upload, write the Homebrew cask in a branch, and merge it in a pull request:
+1. Push the tag. `release.yml` pushes the image and the chart. The `binaries` workflow builds
+   the archives and makes a draft release.
+2. Wait until both the `release` and the `binaries` workflow of the tag are green.
+3. Look at the draft: `gh release view v0.16.1` shows four archives and `checksums.txt`.
+4. Publish the draft with your notes:
+   `gh release edit v0.16.1 --verify-tag --notes-file notes.md --draft=false`.
+5. Write the Homebrew cask in a branch, and merge it in a pull request:
 
-```sh
-make cask VERSION=0.16.0   # writes Casks/corectx.rb from checksums.txt of the release
-```
+   ```sh
+   make cask VERSION=0.16.1   # writes Casks/corectx.rb from checksums.txt of the release
+   ```
+
+Do not run `gh release create` for a tag, because the workflow makes the release. The release
+becomes immutable when you publish it, so its assets cannot change after that. If a release
+of the tag exists when the workflow runs:
+
+- A draft without `checksums.txt` gets the archives, then `checksums.txt`. Its title and notes
+  do not change.
+- A draft with `checksums.txt` stops the run with an error. Delete the draft to build it again.
+- A published release stops the run with an error. Nothing changes.
+
+The `binaries` workflow also has a manual start (`workflow_dispatch`) that takes only the tag
+`v0.0.0`. It builds the dispatched commit into a draft release `v0.0.0`, to test the workflow.
 
 ## Security
 
