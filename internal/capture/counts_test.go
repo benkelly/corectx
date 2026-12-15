@@ -45,6 +45,14 @@ func collectIn(t *testing.T, proc string) *Meta {
 	return m
 }
 
+// val is the value of p, or nil.
+func val[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
 func hasError(m *Meta, s string) bool { return strings.Contains(strings.Join(m.Errors, "\n"), s) }
 
 // TestCollectCounts: BL5 criterion 1. meta.json of a crash has threads, rss_kb, and files.
@@ -54,7 +62,7 @@ func TestCollectCounts(t *testing.T) {
 	status := "Name:\tapp\nState:\tS (sleeping)\nVmRSS:\t   61440 kB\nThreads:\t12\n"
 	m := collectIn(t, countsProc(t, status, 3))
 	if m.Threads == nil || *m.Threads != 12 || m.RSSKB == nil || *m.RSSKB != 61440 || m.Files == nil || *m.Files != 3 {
-		t.Errorf("threads %v, rss_kb %v, files %v; want 12, 61440, and 3", m.Threads, m.RSSKB, m.Files)
+		t.Errorf("threads %v, rss_kb %v, files %v; want 12, 61440, and 3", val(m.Threads), val(m.RSSKB), val(m.Files))
 	}
 	if hasError(m, "status") || hasError(m, "fd") {
 		t.Errorf("errors %q, want none for status or fd", m.Errors)
@@ -64,13 +72,13 @@ func TestCollectCounts(t *testing.T) {
 	long := "Name:\tapp\n" + strings.Repeat("Pad:\t0\n", 70<<10/7) + "VmRSS:\t61440 kB\nThreads:\t12\n"
 	m = collectIn(t, countsProc(t, long, 3))
 	if m.Threads != nil || m.RSSKB != nil || !hasError(m, "status") {
-		t.Errorf("status over 64 KiB: threads %v, rss_kb %v, errors %q; want no values and a status error", m.Threads, m.RSSKB, m.Errors)
+		t.Errorf("status over 64 KiB: threads %v, rss_kb %v, errors %q; want no values and a status error", val(m.Threads), val(m.RSSKB), m.Errors)
 	}
 
 	m = collectIn(t, countsProc(t, "", -1))
 	if m.Threads != nil || m.RSSKB != nil || m.Files != nil || !hasError(m, "status") || !hasError(m, "fd") {
 		t.Errorf("no status and no fd: threads %v, rss_kb %v, files %v, errors %q; want no values and both reasons",
-			m.Threads, m.RSSKB, m.Files, m.Errors)
+			val(m.Threads), val(m.RSSKB), val(m.Files), m.Errors)
 	}
 }
 
@@ -103,7 +111,7 @@ func TestCollectFDCountNoFollow(t *testing.T) {
 			t.Fatal(err)
 		}
 		if m.Files == nil || *m.Files != 3 {
-			t.Errorf("files %v, want 3: each name counts, also a link to a missing file", m.Files)
+			t.Errorf("files %v, want 3: each name counts, also a link to a missing file", val(m.Files))
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the helper hangs: it opened the FIFO behind fd/0")

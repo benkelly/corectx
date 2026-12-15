@@ -25,6 +25,8 @@ func TestCollect(t *testing.T) {
 	base, proc := t.TempDir(), t.TempDir()
 	os.MkdirAll(filepath.Join(proc, "42"), 0o755)
 	os.WriteFile(filepath.Join(proc, "42", "cgroup"), []byte("0::/docker/"+nodeID+"/kubelet.slice/cri-containerd-"+podID+".scope\n"), 0o644)
+	os.WriteFile(filepath.Join(proc, "42", "status"), []byte("VmRSS:\t4 kB\nThreads:\t1\n"), 0o644)
+	os.MkdirAll(filepath.Join(proc, "42", "fd"), 0o755)
 	app := filepath.Join(t.TempDir(), "app")
 	os.WriteFile(app, []byte("ELF"), 0o755)
 	os.Symlink(app, filepath.Join(proc, "42", "exe"))

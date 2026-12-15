@@ -69,6 +69,7 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 	} else {
 		m.Errors = append(m.Errors, err.Error())
 	}
+	m.Errors = append(m.Errors, readCounts(procRoot, pid, &m)...)
 	if err := copyFile(filepath.Join(proc, "exe"), filepath.Join(tmp, "binary")); err != nil {
 		m.Errors = append(m.Errors, "binary: "+err.Error())
 	}
@@ -82,6 +83,50 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 		return err
 	}
 	return os.Rename(tmp, final)
+}
+
+// maxStatus is the most bytes of /proc/<pid>/status that the helper reads.
+const maxStatus = 64 << 10
+
+// readCounts sets the thread count and the resident memory from /proc/<pid>/status, and
+// the count of names in /proc/<pid>/fd. Both are views of the kernel, not files of the
+// target. It returns the reason for each value that it could not read.
+func readCounts(procRoot string, pid int, m *Meta) (errs []string) {
+	proc := filepath.Join(procRoot, strconv.Itoa(pid))
+	if f, err := os.Open(filepath.Join(proc, "status")); err != nil {
+		errs = append(errs, "status: "+err.Error())
+	} else {
+		b, err := io.ReadAll(io.LimitReader(f, maxStatus))
+		f.Close()
+		if err != nil {
+			errs = append(errs, "status: "+err.Error())
+		}
+		for line := range strings.Lines(string(b)) {
+			k, v, _ := strings.Cut(line, ":")
+			n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64)
+			switch {
+			case err != nil:
+			case k == "Threads":
+				m.Threads = new(int(n))
+			case k == "VmRSS":
+				m.RSSKB = new(n)
+			}
+		}
+		if m.Threads == nil || m.RSSKB == nil {
+			errs = append(errs, fmt.Sprintf("status: no Threads or no VmRSS line in the first %d KiB", maxStatus>>10))
+		}
+	}
+	n, capped, err := analyse.CountFDs(os.DirFS(procRoot), strconv.Itoa(pid)+"/fd")
+	switch {
+	case err != nil:
+		errs = append(errs, "fd: "+err.Error())
+	case capped:
+		errs = append(errs, fmt.Sprintf("fd: the count stopped at %d open files", n))
+		fallthrough
+	default:
+		m.Files = &n
+	}
+	return errs
 }
 
 const (

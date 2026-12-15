@@ -231,7 +231,7 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod, owner analyse.Owner) []
 			corev1.EnvVar{Name: "CORECTX_LIVE_DUMP_RATE", Value: resource.NewQuantity(c.dumpRate(), resource.BinarySI).String()},
 			corev1.EnvVar{Name: "CORECTX_LIVE_LIVENESS_BUDGET", Value: budget})
 	}
-	if scratch(r.Spec.Kind) {
+	if scratch(r.Spec) {
 		env = append(env, corev1.EnvVar{Name: "HOME", Value: "/tmp"}) // dlv and perf write under $HOME
 	}
 	if c.S3.Endpoint == "" {
@@ -279,15 +279,16 @@ func coreScratch(maxCore int64) resource.Quantity {
 	return *resource.NewQuantity(maxCore+DefaultLimits.File+coreScratchPad, resource.BinarySI)
 }
 
-// scratch is true for the kinds that copy the mapped files into /tmp.
-func scratch(kind string) bool { return stops(kind) || kind == "profile" }
+// scratch is true for the kinds that copy the mapped files into /tmp. stats with full
+// copies them for the build of the executable.
+func scratch(s Spec) bool { return stops(s.Kind) || s.Kind == "profile" || s.Kind == "stats" && s.Full }
 
 // jobResources sets small requests and the real limits. With limits only, the requests
 // equal them, and the kubelet of a full node, where a person wants a snapshot most,
 // rejects the Job.
 func jobResources(s Spec, disk resource.Quantity) corev1.ResourceRequirements {
 	small := corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")}
-	if !scratch(s.Kind) {
+	if !scratch(s) {
 		return corev1.ResourceRequirements{Requests: small, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")}}
 	}
 	small[corev1.ResourceEphemeralStorage] = resource.MustParse("100Mi")
@@ -298,14 +299,14 @@ func jobResources(s Spec, disk resource.Quantity) corev1.ResourceRequirements {
 }
 
 func jobMounts(s Spec) []corev1.VolumeMount {
-	if !scratch(s.Kind) {
+	if !scratch(s) {
 		return nil
 	}
 	return []corev1.VolumeMount{{Name: "tmp", MountPath: "/tmp"}}
 }
 
 func jobVolumes(s Spec, disk resource.Quantity) []corev1.Volume {
-	if !scratch(s.Kind) {
+	if !scratch(s) {
 		return nil
 	}
 	return []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &disk}}}}

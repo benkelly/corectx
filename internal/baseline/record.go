@@ -57,6 +57,30 @@ type proposal struct {
 	srcs   []*recordSource
 	mapped []proposedFile
 	exec   [3]countRange // no file, deleted, memfd
+	ranges []proposedRange
+	notes  []string
+}
+
+// proposedRange is a range of spec.expected.ranges, from the lowest to the highest value
+// of all sources.
+type proposedRange struct {
+	key, what, unit string
+	r               countRange
+}
+
+// rangeItems are the items of spec.expected.ranges, and their value in a source.
+var rangeItems = []struct {
+	key, what, unit string
+	val             func(*recordSource) *int
+}{
+	{"threads", "threads", "", func(s *recordSource) *int { return s.Threads }},
+	{"rssMiB", "resident memory", " MiB", func(s *recordSource) *int {
+		if s.RSSKB == nil {
+			return nil
+		}
+		return new(int(RSSMiB(*s.RSSKB)))
+	}},
+	{"files", "open files", "", func(s *recordSource) *int { return s.Files }},
 }
 
 // Record builds a proposed baseline from crashes, prints it, and creates it with no
@@ -278,7 +302,34 @@ func propose(srcs []*recordSource) (*proposal, error) {
 	if len(p.mapped) > analyse.MaxMapped {
 		return nil, fmt.Errorf("the sources map %d files together, more than %d. Record from fewer sources", len(p.mapped), analyse.MaxMapped)
 	}
+	p.proposeRanges()
 	return p, nil
+}
+
+// proposeRanges sets each range that every source has a value for. It notes each item
+// that a source lacks, and that the sources are crashes (decision 5).
+func (p *proposal) proposeRanges() {
+	for _, it := range rangeItems {
+		var r countRange
+		var lacking []string
+		for i, s := range p.srcs {
+			v := it.val(s)
+			if v == nil {
+				lacking = append(lacking, s.ID)
+				continue
+			}
+			if i == 0 || *v < r.Min {
+				r.Min = *v
+			}
+			r.Max = max(r.Max, *v)
+		}
+		if len(lacking) > 0 {
+			p.notes = append(p.notes, fmt.Sprintf("no range of %s: no value in %s", it.what, strings.Join(lacking, ", ")))
+			continue
+		}
+		p.ranges = append(p.ranges, proposedRange{it.key, it.what, it.unit, r})
+	}
+	p.notes = append(p.notes, "all sources are crashes. Ranges from stats results are better, because a crash shows the process in a bad state")
 }
 
 func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstructured {
@@ -317,6 +368,13 @@ func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstru
 			"execMemory": map[string]any{"noFile": r(p.exec[0]), "deleted": r(p.exec[1]), "memfd": r(p.exec[2])},
 		},
 	}
+	if len(p.ranges) > 0 {
+		ranges := map[string]any{}
+		for _, pr := range p.ranges {
+			ranges[pr.key] = r(pr.r)
+		}
+		spec["expected"].(map[string]any)["ranges"] = ranges
+	}
 	if o.Replaces != "" {
 		spec["replaces"] = o.Replaces
 	}
@@ -347,6 +405,16 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 	fmt.Fprintf(&b, "BUILD    %s\n", build)
 	fmt.Fprintf(&b, "EXEC     regions with no file %d to %d, of a deleted file %d to %d, of a memfd %d to %d\n",
 		p.exec[0].Min, p.exec[0].Max, p.exec[1].Min, p.exec[1].Max, p.exec[2].Min, p.exec[2].Max)
+	if len(p.ranges) > 0 {
+		var parts []string
+		for _, pr := range p.ranges {
+			parts = append(parts, fmt.Sprintf("%s %d to %d%s", pr.what, pr.r.Min, pr.r.Max, pr.unit))
+		}
+		fmt.Fprintf(&b, "RANGES   %s\n", strings.Join(parts, ", "))
+	}
+	for _, n := range p.notes {
+		fmt.Fprintf(&b, "NOTE     %s\n", n)
+	}
 	if o.Replaces != "" {
 		fmt.Fprintf(&b, "REPLACES %s\n", o.Replaces)
 	}
