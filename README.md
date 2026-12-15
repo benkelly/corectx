@@ -73,8 +73,8 @@ flowchart TD
 
 From 0.16.1, each release has the CLI for macOS and Linux, amd64 and arm64, as archives on the
 [releases page](https://github.com/benkelly/corectx/releases) and as a Homebrew cask in
-this repository. Release 0.16.0 and older have no archives. The cask comes after the release
-0.16.1. Until then, the commands below find no cask.
+this repository. Release 0.16.0 and older have no archives. Each release gets its cask in a
+pull request after the release.
 
 ```sh
 brew tap benkelly/corectx https://github.com/benkelly/corectx
