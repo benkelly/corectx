@@ -8,7 +8,7 @@ corectx captures Linux core files from Kubernetes pods and writes a short Markdo
 
 ## Status
 
-The latest release is 0.15.0. Version 0.14.2 fixed a security hole in 0.10.0 to 0.14.1.
+The latest release is 0.16.0. Version 0.14.2 fixed a security hole in 0.10.0 to 0.14.1.
 Read [Security](#security).
 
 - Crash capture, crash cards, and the MCP server work for C and Go programs.
@@ -137,7 +137,7 @@ When a process crashes, the kernel gives the core to the helper. The agent then 
 the pod metadata, writes the card, and uploads everything to S3.
 
 ```sh
-helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.15.0 \
+helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.16.0 \
   -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
 ```
 
