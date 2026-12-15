@@ -2476,7 +2476,7 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1 to BL4 are built. No code exists yet for the
+This section is a proposal for review. BL1 to BL5 are built. No code exists yet for the
 other stages.
 
 A baseline is the approved, expected state of one app: its build, the files that it
@@ -2701,15 +2701,15 @@ corectx baseline record --namespace shop --name checkout-v1-8 \
 ```
 
 - It reads `meta.json` of each source from S3, with the user's own keys, as in stdio
-  mode. BL5 adds `stats.json`. It creates the object with the user's own kubeconfig.
+  mode. BL6 adds `stats.json`. It creates the object with the user's own kubeconfig.
 - All sources must have the same owner, the same container, the same build ID, and the
   same image digest, and each mapped path one build ID. Else it stops and names the
   difference, so that each version gets its own baseline.
 - The admission policy needs at least `baselines.recordings` sources. The command takes
   20 at most.
 - `build` and `image` come from the sources. `mapped` is the union of the files of all
-  sources. A range is the lowest and the highest value of all sources, and of all
-  samples of a `stats` result.
+  sources. A range is the lowest and the highest value of all sources, and from BL6 of
+  all samples of a `stats` result.
 - The command prints the proposal for the approver. Each mapped file and each name that
   is not in every source carries a mark, for example "in 2 of 5 sources".
 
@@ -2882,7 +2882,7 @@ M3.5.
 | BL3 | the owner, the image, and the mapped files in `meta.json`. Compare build ID and mapped files at a crash, and `compare_baseline` for crash IDs | medium | BL1, BL2 |
 | BL4 | `corectx baseline record`, and the approval flow end to end | medium | BL3 |
 | BL5 | ranges for threads, resident memory, and open files | small | BL3 |
-| BL6 | compare at live results: `compare_baseline` for live IDs, and the section on live cards | small | BL5 |
+| BL6 | compare at live results: `compare_baseline` for live IDs, the section on live cards, and a recording from `stats` results with `stats.json` | small | BL5 |
 | BL7 | names of environment variables and arguments, off by default | medium | BL6 |
 | BL8 | hot functions from L4, and thread roles from the stack cards | medium | BL6 |
 
@@ -2893,6 +2893,7 @@ Stop point after BL4. We build BL1 to BL4 first, and use them on the demo. Then 
 decides on BL5 to BL8, from what the demo shows. BL4 is built, so the stop point is
 reached. BL8 is the stage most likely to give
 false differences, because hot functions and thread roles move with load and traffic.
+The decision is in "Milestones", under M6.
 
 ### BL1: the build ID
 
@@ -3087,8 +3088,8 @@ What BL4 built:
 
 The helper reads `Threads` and `VmRSS` from `/proc/<pid>/status`, and counts
 `/proc/<pid>/fd`, before it reads the core. `stats` with `full` writes `files` to
-`stats.json`. A range compares the value at a crash, or each sample of a stats result.
-The count of `fd` lists the names in the folder, and never follows a link. The PR
+`stats.json`. A range compares the value at a crash. BL6 compares each sample of a stats
+result. The count of `fd` lists the names in the folder, and never follows a link. The PR
 changes the helper rule in AGENTS.md, as "Names of environment variables and arguments"
 says.
 `stats` with `full` records the build in `meta.json` in BL5, so a range can tell a result
@@ -3096,15 +3097,64 @@ of another build.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
-| 1 | `meta.json` of a crash has the thread count, the resident memory, and the open files | `TestCollectCounts` |
-| 2 | `stats.json` with `full` has `files` in each sample | `TestStatsFiles` |
-| 3 | The range is the recorded range widened by the tolerance, and a baseline can only narrow the org tolerance | `TestBaselineTolerance` |
+| 1 | `meta.json` of a crash has the thread count (`threads`), the resident memory (`rss_kb`), and the open files (`files`). The helper reads at most 64 KiB of `status` | `TestCollectCounts` |
+| 2 | `stats.json` with `full` has `files` in each sample, and `meta.json` of `stats` with `full` has `build` | `TestStatsFiles` |
+| 3 | The range is the recorded range widened by the tolerance, and a baseline can only narrow the org tolerance | `TestBaselineTolerance`, and `TestRSSMiB` for the rule of `rss_kb` to MiB |
 | 4 | A value out of range, with the same build, gives `config` | `TestBaselineRangeHint` |
 | 5 | A result with another build ID shows one `build` line, and marks the ranges as "not compared: other build" | `TestBaselineOtherBuild` |
 | 6 | The count of `/proc/<pid>/fd` lists the folder only. A fixture with a link to a FIFO and to a missing file gives the right count, and opens neither | `TestCollectFDCountNoFollow` |
 | 7 | The PR changes the helper rule in AGENTS.md: `status` and `fd` are views of the kernel, not files of the target | manual: the AGENTS.md diff in the PR |
+| 8 | `corectx baseline record` writes ranges for threads, resident memory, and open files from its crash sources | `TestRecordRanges` |
+| 9 | The `meta.json` of a real crash has `threads`, `rss_kb`, and `files` above zero | `make e2e-kind`: `baseline-flow` |
+
+Criteria 1 and 2 got the names in `meta.json`, the 64 KiB limit, and the build of `stats`.
+Criteria 8 and 9 are new. The review asked for criterion 9 in `make e2e`. But `make e2e`
+uses `kernel.core_pattern=core` and `corectx analyse`, and never runs the helper, so it
+has no `meta.json`. The section `baseline-flow` of `make e2e-kind` checks a real crash of
+the Deployment `crashy` that the node agent captured. A recording from `stats.json` moved
+to BL6, so that this text and the message of the recorder ("A baseline from live results
+comes in BL6") agree.
+
+What BL5 built:
+
+- `analyse.CountFDs` in `internal/analyse/fdcount.go` counts the names in a folder with
+  `Readdirnames`, in chunks of 1,024. It never calls `Lstat`, `Readlink`, or `open` on an
+  entry, because an entry of `fd` can link to a FIFO or a device. It stops at
+  `maxFDCount`, 1,048,576 names. The helper and `stats` both use it.
+- The helper writes `threads`, `rss_kb`, and `files` to `meta.json`. It reads `status`
+  through a limited reader of 64 KiB (`maxStatus`). A failed read leaves the value out,
+  and the `errors` list of `meta.json` names the reason. A count that stops at the limit
+  is in that list too. The capture never stops for these values.
+- `stats` with `full` writes `files` in each sample of `stats.json`, and the `FILES` line
+  of the card comes from the last sample. It copies the mapped files with `CopyFiles`
+  into `/tmp/stats`, as stacks does, and reads the build of the copy of the executable
+  with the BL1 limits. So the Job of `stats` with `full` gets the `/tmp` folder of
+  stacks. Without `full`, `stats` reads no executable, as before.
+- The chart passes `baselines.tolerance` to the MCP server as JSON in
+  `CORECTX_BASELINES_TOLERANCE`. A missing item keeps the default of decision 5. For each
+  item, the MCP server uses the smaller of the org value and `spec.tolerance` of the
+  baseline.
+- The widened range: low = floor(min × (1 − t)), high = ceil(max × (1 + t)), and low
+  never below 0. So 12 to 40 threads at 50% gives 6 to 60.
+- Resident memory compares in MiB: `baseline.RSSMiB` gives ceil(`rss_kb` / 1024). So 0 kB
+  is 0, 1 kB and 1,024 kB are 1, and 1,025 kB is 2. The recorder and the comparison both
+  use it.
+- With the same build, `compare_baseline` and the card compare `threads`, `rss`, and
+  `files` when the item is in the effective list. A value out of range gives a line such
+  as `threads  expected 6 to 60 seen 212  config`. The class is `config` with the same
+  build and the same image digest, and `unknown` with the fact in every other case. A
+  crash with no value keeps the reason "a crash result has no …". A baseline with no
+  range for the item gives "not compared: the baseline has no range".
+- `corectx baseline record` writes `spec.expected.ranges` with `threads`, `rssMiB`, and
+  `files`, from the lowest to the highest value of all sources. If a source has no value
+  for an item, the proposal has no range for that item, and a note names the source. The
+  proposal always notes that ranges from `stats` results are better, because all its
+  sources are crashes (decision 5).
 
 ### BL6: live results
+
+`corectx baseline record` takes live IDs, and reads `stats.json` of a `stats` result. A
+range is then the lowest and the highest value of all samples. This part moved from BL5.
 
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
@@ -3310,8 +3360,9 @@ the reasons stay below, for the record.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 7. **M6 (in progress):** baselines. corectx compares a crash or a live result with the
-   approved, expected state of its app, and gives each difference a hint. BL1 to BL4
-   are built. Next is a decision on BL5 to BL8, after use on the demo.
+   approved, expected state of its app, and gives each difference a hint. BL1 to BL5
+   are built. Next is BL6.
+   Decided after the demo on 15 December 2026: BL5 and BL6 go ahead. BL7 and BL8 wait for use on a real cluster. BL7 reads the names of environment variables and arguments, which can reveal private facts, and the demo has no real configuration to judge the value against the risk. BL8 is the stage most likely to give false differences, because hot functions and thread roles move with load, and only real traffic shows that noise.
    - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the
      cards and in `meta.json`.
    - **BL2 (done):** BL2 is built. The chart installs the `InspectBaseline` resource,
@@ -3320,6 +3371,8 @@ the reasons stay below, for the record.
      files with an approved baseline, and `compare_baseline` shows each item.
    - **BL4 (done, 0.15.0):** BL4 is built. `corectx baseline record` proposes a baseline from
      crashes, and a second person approves it with `kubectl`.
+   - **BL5 (done):** BL5 is built. A crash records its thread count, resident memory, and
+     open files, and the MCP server compares them with the ranges of the baseline.
 
 ## Findings from M2
 
