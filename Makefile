@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help build fmt lint test cover e2e e2e-kind e2e-live demo demo-mcp demo-ask demo-down dev
+.PHONY: help build dist cask fmt lint test cover e2e e2e-kind e2e-live demo demo-mcp demo-ask demo-down dev
 
 help: ## Show the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -9,6 +9,14 @@ VERSION ?= $(or $(shell git describe --tags --always --dirty 2>/dev/null | sed '
 build: ## Build bin/corectx
 	go build -ldflags "-X github.com/benkelly/corectx/internal/mcpserver.Version=$(VERSION)" -o bin/corectx ./cmd/corectx
 
+dist: ## Build the release archives for macOS and Linux, and dist/checksums.txt
+	scripts/dist $(VERSION)
+
+cask: ## Write Casks/corectx.rb for the release VERSION, from its checksums.txt
+	@mkdir -p Casks
+	scripts/cask $(VERSION) $(CHECKSUMS) > Casks/corectx.rb.tmp || { rm -f Casks/corectx.rb.tmp; exit 1; }
+	mv Casks/corectx.rb.tmp Casks/corectx.rb
+
 fmt: ## Format the Go and Terraform files
 	gofmt -w .
 	terraform fmt -recursive deploy/terraform
@@ -16,7 +24,7 @@ fmt: ## Format the Go and Terraform files
 lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "Run make fmt." >&2; exit 1; }
 	go vet ./...
-	shellcheck scripts/demo scripts/e2e scripts/e2e-kind
+	shellcheck scripts/demo scripts/e2e scripts/e2e-kind scripts/dist scripts/cask scripts/cask-test
 	helm lint deploy/helm/corectx --set s3.endpoint=lint.example:9000
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set mcp.existingSecret=mcp-token | grep -A3 'name: CORECTX_MCP_TOKEN' | grep -q 'name: "mcp-token"'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q CORECTX_MCP_TOKEN
@@ -92,9 +100,10 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	terraform -chdir=deploy/terraform validate
 	terraform -chdir=deploy/terraform test >/dev/null
 
-test: ## Run go vet, unit tests, and the golden crash cards
+test: ## Run go vet, unit tests, the golden crash cards, and the golden cask
 	go vet ./...
 	go test -race ./...
+	scripts/cask-test
 
 cover: ## Write coverage.out and print the total coverage
 	go test -coverprofile=coverage.out ./...

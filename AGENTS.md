@@ -12,6 +12,11 @@
 - Install: the Helm chart in `deploy/helm/corectx` and the Terraform module in `deploy/terraform`.
   The kind demo installs the chart. Keep chart values, Terraform variables, and
   `docs/configuration.md` in step.
+- Homebrew cask: `scripts/cask` writes `Casks/corectx.rb` from `checksums.txt` of a release
+  (`make cask VERSION=x.y.z`). Never edit the cask by hand. If you change the script, run
+  `UPDATE=1 scripts/cask-test`, then review the diff of `scripts/testdata/corectx.rb`. The
+  archives come from `scripts/dist`, which the `binaries` workflow runs when a release is
+  published.
 - Build each stage of a "Next:" section in `docs/design.md` test first: write a failing
   test for each acceptance criterion, with the name from the table, before the code.
   Tests that need gdb, dlv, perf, or ptrace on a running process go in `make e2e-live`,
