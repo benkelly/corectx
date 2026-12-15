@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -213,6 +214,10 @@ type StatsOptions struct {
 	Seconds int
 	Full    bool
 	Sleep   func(time.Duration)
+	// With Full, Copy copies the executable into Dir for its build, as for stacks.
+	Copy     func(pid int, dir string) (exe string, skipped []Skip, err error)
+	Dir      string
+	Deadline time.Time
 }
 
 type sample struct {
@@ -223,6 +228,7 @@ type sample struct {
 	State       string `json:"state"`
 	Voluntary   int64  `json:"voluntary"`
 	Involuntary int64  `json:"involuntary"`
+	Files       *int   `json:"files,omitempty"` // with full: the count of names in fd
 }
 
 func mib(kb int64) string { return fmt.Sprintf("%.1f MiB", float64(kb)/1024) }
@@ -245,7 +251,16 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 	if err != nil {
 		return nil, "", err
 	}
-	samples := []sample{{0, chosen.CPU, chosen.RSSKB, chosen.Threads, chosen.State, chosen.Voluntary, chosen.Involuntary}}
+	files := func() *int {
+		if !o.Full {
+			return nil
+		}
+		if n, _, err := analyse.CountFDs(proc, fmt.Sprintf("%d/fd", chosen.PID)); err == nil {
+			return &n
+		}
+		return nil
+	}
+	samples := []sample{{0, chosen.CPU, chosen.RSSKB, chosen.Threads, chosen.State, chosen.Voluntary, chosen.Involuntary, files()}}
 	ended := ""
 	for s := 1; s <= o.Seconds; s++ {
 		o.Sleep(time.Second)
@@ -254,7 +269,7 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 			ended = fmt.Sprintf("The process ended after %d s.\n", s-1)
 			break
 		}
-		samples = append(samples, sample{s, p.CPU, p.RSSKB, p.Threads, p.State, p.Voluntary, p.Involuntary})
+		samples = append(samples, sample{s, p.CPU, p.RSSKB, p.Threads, p.State, p.Voluntary, p.Involuntary, files()})
 	}
 	first, last := samples[0], samples[len(samples)-1]
 	var maxCPU float64
@@ -305,8 +320,8 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 	fmt.Fprintf(&b, "STATES   %s\n", strings.Join(stateList, " "))
 	fmt.Fprintf(&b, "SWITCHES voluntary +%d, involuntary +%d\n", last.Voluntary-first.Voluntary, last.Involuntary-first.Involuntary)
 	if o.Full {
-		if fds, err := fs.ReadDir(proc, fmt.Sprintf("%d/fd", chosen.PID)); err == nil {
-			fmt.Fprintf(&b, "FILES    %d open\n", len(fds))
+		if n := last.Files; n != nil {
+			fmt.Fprintf(&b, "FILES    %d open\n", *n)
 		}
 		if io, err := fs.ReadFile(proc, fmt.Sprintf("%d/io", chosen.PID)); err == nil {
 			var read, write int64
@@ -327,6 +342,9 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 	summary := fmt.Sprintf("%s (pid %d): CPU avg %.1f%%, max %.1f%%, rss %s", chosen.Comm, chosen.PID, avgCPU, maxCPU, mib(last.RSSKB))
 	m.Summary = summary
 	m.Build = &analyse.Build{None: "stats reads no executable"}
+	if o.Full && o.Copy != nil {
+		m.Build = statsBuild(chosen.PID, proc, o)
+	}
 	meta, _ := json.Marshal(m)
 	stats, _ := json.Marshal(struct {
 		PID     int      `json:"pid"`
@@ -335,4 +353,39 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 		Samples []sample `json:"samples"`
 	}{chosen.PID, chosen.Comm, reason, samples})
 	return map[string][]byte{"card.md": []byte(b.String()), "meta.json": meta, "stats.json": stats}, summary, nil
+}
+
+// statsBuild copies the executable with o.Copy, and reads its build. The copy and the
+// hash stop hashMargin before the Job deadline, so the Job can still upload its samples.
+func statsBuild(pid int, proc fs.FS, o StatsOptions) *analyse.Build {
+	ctx := context.Background()
+	if !o.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, o.Deadline.Add(-hashMargin))
+		defer cancel()
+	}
+	type copied struct {
+		skipped []Skip
+		err     error
+	}
+	done := make(chan copied, 1)
+	go func() {
+		_, skipped, err := o.Copy(pid, o.Dir)
+		done <- copied{skipped, err}
+	}()
+	var c copied
+	select {
+	case <-ctx.Done():
+		// The copy goroutine ends with the Job.
+		return &analyse.Build{None: "the copy of the executable ran over the time limit"}
+	case c = <-done:
+	}
+	exe := copiedExe(proc, pid, o.Dir)
+	switch {
+	case c.err != nil:
+		return &analyse.Build{None: "no copy of the executable: " + clip(c.err.Error())}
+	case exe == "" && len(c.skipped) > 0:
+		return &analyse.Build{None: "no copy of the executable: " + clip(c.skipped[0].Reason)}
+	}
+	return readBuild(ctx, exe, o.Deadline)
 }

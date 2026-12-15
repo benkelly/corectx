@@ -37,6 +37,9 @@ type crashFix struct {
 	Build      *analyse.Build      `json:"build,omitempty"`
 	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
+	Threads    *int                `json:"threads,omitempty"`
+	RSSKB      *int64              `json:"rss_kb,omitempty"`
+	Files      *int                `json:"files,omitempty"`
 }
 
 // baseCrash is a complete crash of the Deployment web in the namespace shop.
@@ -446,4 +449,43 @@ func TestRecordCreates(t *testing.T) {
 			t.Errorf("err = %v, want the message of the API server", err)
 		}
 	})
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// TestRecordRanges: BL5 criterion 8. The proposal has ranges for threads, resident memory
+// in MiB, and open files, from the lowest to the highest value of the sources. A source
+// with no value gives no range for that item, and a note that names the source.
+func TestRecordRanges(t *testing.T) {
+	a, b, c := recCrash(recIDs[0]), recCrash(recIDs[1]), recCrash(recIDs[2])
+	a.Threads, a.RSSKB, a.Files = ptr(12), ptr(int64(60<<10)), ptr(10)
+	b.Threads, b.RSSKB, b.Files = ptr(40), ptr(int64(180<<10+1)), ptr(20)
+	c.Threads, c.RSSKB, c.Files = ptr(30), ptr(int64(1025)), ptr(15)
+	e := newRecEnv(t, a, b, c)
+	if err := e.run(recOpts(recIDs...)); err != nil {
+		t.Fatal(err)
+	}
+	r := func(min, max int64) map[string]any { return map[string]any{"min": min, "max": max} }
+	want := map[string]any{"threads": r(12, 40), "rssMiB": r(2, 181), "files": r(10, 20)}
+	if got := e.created(t)["expected"].(map[string]any)["ranges"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("ranges %v, want %v", got, want)
+	}
+	for _, w := range []string{"threads 12 to 40", "resident memory 2 to 181 MiB", "open files 10 to 20", "Ranges from stats results are better"} {
+		if !strings.Contains(e.out.String(), w) {
+			t.Errorf("the proposal does not say %q:\n%s", w, e.out.String())
+		}
+	}
+
+	c.Files = nil
+	e = newRecEnv(t, a, b, c)
+	if err := e.run(recOpts(recIDs...)); err != nil {
+		t.Fatal(err)
+	}
+	want = map[string]any{"threads": r(12, 40), "rssMiB": r(2, 181)}
+	if got := e.created(t)["expected"].(map[string]any)["ranges"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("a source with no files: ranges %v, want %v", got, want)
+	}
+	if out := e.out.String(); !strings.Contains(out, "no range of open files") || !strings.Contains(out, recIDs[2]) {
+		t.Errorf("a source with no files: no note that names %s:\n%s", recIDs[2], out)
+	}
 }

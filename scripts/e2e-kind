@@ -793,6 +793,13 @@ wait_crashes() {
 expect allow "the node agent uploads two crashes of Deployment crashy" wait_crashes e2e 2
 c1=$(crashes e2e | sed -n 1p)
 c2=$(crashes e2e | sed -n 2p)
+# counts <id>: meta.json of the crash has threads, rss_kb, and files above zero (BL5).
+counts() {
+	m=$(k -n corectx exec deploy/s3 -- cat "/data/corectx/$1/meta.json" | tr -d ' \n')
+	echo "$m" | grep -o '"\(threads\|rss_kb\|files\)":[0-9]*' | tr '\n' ' '
+	echo "$m" | grep -q '"threads":[1-9]' && echo "$m" | grep -q '"rss_kb":[1-9]' && echo "$m" | grep -q '"files":[1-9]'
+}
+expect allow "meta.json of a real crash has threads, rss_kb, and files above zero" counts "$c1"
 record() {
 	KUBECONFIG=$tmp/kubeconfig S3_ENDPOINT=127.0.0.1:17070 S3_ACCESS_KEY=corectx-agent S3_SECRET_KEY=corectx-agent-secret \
 		"$tmp/corectx" baseline record --namespace demo --name crashy-v1 --from "$c1" --from "$c2"

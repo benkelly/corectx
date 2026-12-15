@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,10 +22,52 @@ import (
 // Baselines connects the MCP server to the approved InspectBaseline objects (M6).
 type Baselines struct {
 	Dyn          dynamic.Interface
-	Compare      []string      // baselines.compare, the org default
-	Show         []string      // baselines.show: the hint classes on a card
-	Names        bool          // baselines.names
-	KeepReplaced time.Duration // baselines.keepReplaced
+	Compare      []string       // baselines.compare, the org default
+	Show         []string       // baselines.show: the hint classes on a card
+	Names        bool           // baselines.names
+	KeepReplaced time.Duration  // baselines.keepReplaced
+	Tolerance    map[string]int // baselines.tolerance in percent, for threads, rss, and files
+}
+
+// DefaultTolerance is the chart default of baselines.tolerance, in percent (decision 5).
+var DefaultTolerance = map[string]int{"threads": 50, "rss": 100, "files": 50}
+
+var percent = regexp.MustCompile(`^(0|[1-9][0-9]{0,2})%$`)
+
+// ParseTolerance reads baselines.tolerance as JSON, such as {"threads":"50%"}. An item
+// that is not given keeps its default.
+func ParseTolerance(raw string) (map[string]int, error) {
+	var in map[string]string
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		return nil, err
+	}
+	t := maps.Clone(DefaultTolerance)
+	for k, v := range in {
+		p, ok := parsePercent(v)
+		if _, known := t[k]; !known || !ok {
+			return nil, fmt.Errorf("%s: %q is not a percent from 0%% to 999%% of threads, rss, or files", k, v)
+		}
+		t[k] = p
+	}
+	return t, nil
+}
+
+func parsePercent(s string) (int, bool) {
+	if !percent.MatchString(s) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(s, "%"))
+	return n, err == nil
+}
+
+// RSSMiB converts resident memory in kB to MiB, rounded up: 0 kB is 0, 1 kB to 1024 kB
+// is 1, and 1025 kB is 2. The recorder and the comparison both use it.
+func RSSMiB(kb int64) int64 { return (kb + 1023) / 1024 }
+
+// widen widens r by p percent on each side: low = floor(min × (1 − p)), high =
+// ceil(max × (1 + p)), and low never below 0. 12 to 40 at 50% gives 6 to 60.
+func widen(r countRange, p int) countRange {
+	return countRange{Min: max(0, r.Min*(100-p)/100), Max: (r.Max*(100+p) + 99) / 100}
 }
 
 // Resource is the InspectBaseline resource.
@@ -52,6 +97,9 @@ type CrashMeta struct {
 	Build      *analyse.Build      `json:"build"`
 	Mapped     []analyse.Mapped    `json:"mapped"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory"`
+	Threads    *int                `json:"threads"`
+	RSSKB      *int64              `json:"rss_kb"`
+	Files      *int                `json:"files"`
 }
 
 type countRange struct {
@@ -72,8 +120,10 @@ type baseline struct {
 				BuildID string
 			}
 			ExecMemory struct{ NoFile, Deleted, Memfd *countRange }
+			Ranges     struct{ Threads, RSSMiB, Files *countRange }
 		}
 		Compare      []string
+		Tolerance    struct{ Threads, RSS, Files string }
 		Replaces     string
 		KeepReplaced string
 		Approval     *struct{ By, At string }
@@ -247,8 +297,8 @@ type Comparison struct {
 	otherBuild       bool
 }
 
-// compare compares m with the chosen baseline. BL3 compares the build, the mapped
-// files, and the executable memory. The other items are "not compared".
+// compare compares m with the chosen baseline: the build, the mapped files, the
+// executable memory, and the ranges. The other items are "not compared".
 func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 	b := a.b
 	c := &Comparison{Name: m.Namespace + "/" + b.Metadata.Name, by: b.Spec.Approval.By, specAt: b.Spec.Approval.At, at: a.at}
@@ -274,6 +324,18 @@ func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 		case "mapped":
 			c.compareMapped(b, m, hint{item: "mapped", fact: fact, class: class, rank: rank})
 			c.compareExec(b, m)
+		case "threads", "rss", "files":
+			r := o.rangeOf(b, m, item)
+			if c.otherBuild || r.seen == nil {
+				c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, c.otherBuild)})
+				break
+			}
+			// A range differs for config only with the same build and the same image.
+			h := hint{item: item, fact: fact, class: "unknown", rank: 4}
+			if same && img != "" && img == wantImg {
+				h.fact, h.class, h.rank = "", "config", 3
+			}
+			c.compareRange(r, h)
 		default:
 			c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, c.otherBuild)})
 		}
@@ -416,6 +478,59 @@ func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {
 		state = "different"
 	}
 	c.items = append(c.items, itemState{"exec memory", state})
+}
+
+// seenRange is one range item of a result: the value, the widened range, and the unit.
+type seenRange struct {
+	seen *int
+	want *countRange
+	unit string
+}
+
+// rangeOf returns the value of item in m and its range in b, widened by the smaller of
+// the org tolerance and spec.tolerance: a baseline can only narrow it (decision 2).
+func (o *Baselines) rangeOf(b *baseline, m *CrashMeta, item string) seenRange {
+	r := b.Spec.Expected.Ranges
+	t := b.Spec.Tolerance
+	var s seenRange
+	var own string
+	switch item {
+	case "threads":
+		s.seen, s.want, own = m.Threads, r.Threads, t.Threads
+	case "rss":
+		if m.RSSKB != nil {
+			s.seen = new(int(RSSMiB(*m.RSSKB)))
+		}
+		s.want, own, s.unit = r.RSSMiB, t.RSS, " MiB"
+	case "files":
+		s.seen, s.want, own = m.Files, r.Files, t.Files
+	}
+	p, ok := o.Tolerance[item]
+	if !ok {
+		p = DefaultTolerance[item]
+	}
+	if q, ok := parsePercent(own); ok {
+		p = min(p, q)
+	}
+	if s.want != nil {
+		s.want = new(widen(*s.want, p))
+	}
+	return s
+}
+
+func (c *Comparison) compareRange(s seenRange, h hint) {
+	if s.want == nil {
+		c.items = append(c.items, itemState{h.item, "not compared: the baseline has no range"})
+		return
+	}
+	expected := fmt.Sprintf("%d to %d%s", s.want.Min, s.want.Max, s.unit)
+	if *s.seen >= s.want.Min && *s.seen <= s.want.Max {
+		c.items = append(c.items, itemState{h.item, fmt.Sprintf("same: %d%s, expected %s", *s.seen, s.unit, expected)})
+		return
+	}
+	c.items = append(c.items, itemState{h.item, "different"})
+	h.what = fmt.Sprintf("expected %s seen %d%s", expected, *s.seen, s.unit)
+	c.hints = append(c.hints, h)
 }
 
 // Counts returns the number of hints of each class.

@@ -73,6 +73,8 @@ spec:
               value: {{ .Values.baselines.names | quote }}
             - name: CORECTX_BASELINES_KEEP_REPLACED
               value: {{ .Values.baselines.keepReplaced | quote }}
+            - name: CORECTX_BASELINES_TOLERANCE
+              value: {{ .Values.baselines.tolerance | toJson | quote }}
             {{- end }}
             {{- with include "corectx.liveBucket" . }}
             # The MCP server reads live results with the read key of the live bucket.

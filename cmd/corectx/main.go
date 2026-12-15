@@ -189,7 +189,8 @@ func main() {
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			seconds, _ := strconv.Atoi(os.Getenv("CORECTX_LIVE_SECONDS"))
 			files, _, err := live.Stats(os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
-				live.StatsOptions{Seconds: seconds, Full: os.Getenv("CORECTX_LIVE_FULL") == "true", Sleep: time.Sleep}, m)
+				live.StatsOptions{Seconds: seconds, Full: os.Getenv("CORECTX_LIVE_FULL") == "true", Sleep: time.Sleep,
+					Copy: live.CopyExe, Dir: "/tmp/stats", Deadline: jobDeadline()}, m)
 			return files, err
 		})
 	case cmd == "baseline" && len(args) > 0 && args[0] == "record":
@@ -528,6 +529,10 @@ func newBaselines(stdio bool) (*baseline.Baselines, error) {
 	if err := json.Unmarshal([]byte(envOr("CORECTX_BASELINES_SHOW", `["config","version","unknown"]`)), &show); err != nil {
 		return nil, fmt.Errorf("CORECTX_BASELINES_SHOW: %w", err)
 	}
+	tolerance, err := baseline.ParseTolerance(envOr("CORECTX_BASELINES_TOLERANCE", "{}"))
+	if err != nil {
+		return nil, fmt.Errorf("CORECTX_BASELINES_TOLERANCE: %w", err)
+	}
 	cfg, where, err := kubeConfig(stdio)
 	if err != nil {
 		return nil, err
@@ -538,7 +543,7 @@ func newBaselines(stdio bool) (*baseline.Baselines, error) {
 	}
 	log.Printf("baselines: %s, API server %s", where, cfg.Host)
 	return &baseline.Baselines{Dyn: dyn, Compare: compare, Show: show, Names: os.Getenv("CORECTX_BASELINES_NAMES") == "true",
-		KeepReplaced: envDuration("CORECTX_BASELINES_KEEP_REPLACED", 168*time.Hour)}, nil
+		KeepReplaced: envDuration("CORECTX_BASELINES_KEEP_REPLACED", 168*time.Hour), Tolerance: tolerance}, nil
 }
 
 // kubeConfig returns the configuration of the Kubernetes API, and where it comes from.

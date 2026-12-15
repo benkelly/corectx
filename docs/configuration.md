@@ -46,7 +46,7 @@ from chart values. The Terraform module sets the chart values.
 | `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. The MCP server then compares each crash with the approved baseline of its workload: the card gets a `BASELINE` section, and the tool `compare_baseline` shows each item. Live results come in a later version |
 | `baselines.compare` | `[build, mapped, threads, rss, files]` | the items to compare: `build`, `mapped`, `threads`, `rss`, `files`, `names`, `hotFunctions`, `threadRoles`. A baseline can add items, never remove them |
 | `baselines.names` | `false` | compare the names of environment variables and arguments. Off by default, because of the privacy risk |
-| `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. A baseline can set a smaller value, never a larger one |
+| `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. The low end is the minimum × (1 − tolerance), rounded down and never below 0. The high end is the maximum × (1 + tolerance), rounded up. So 12 to 40 threads at 50% gives 6 to 60. A baseline can set a smaller value in `spec.tolerance`, never a larger one |
 | `baselines.show` | `[config, version, unknown]` | the hint classes that a card shows. The tool always shows all of them |
 | `baselines.recordings` | `5` | the number of sources that a baseline needs, from 1 to 20. The admission policy refuses a create or an update of a baseline whose `spec.sources` has fewer entries. A baseline with no `spec.sources` passes |
 | `baselines.keepReplaced` | `168h` | how long a replaced baseline stays active after its successor is approved, in `h`, `m`, and `s` |
@@ -228,7 +228,11 @@ owner, container, build ID, and image digest, and each mapped file must have one
 ID. A crash that an older corectx captured has no owner and no mapped list, so the
 command refuses it. The proposal holds the image digest, the build, the union of the
 mapped files, and the lowest and the highest count of executable memory with no file,
-of a deleted file, and of a memfd.
+of a deleted file, and of a memfd. It also holds the lowest and the highest thread count,
+resident memory in MiB, and count of open files. If a crash has no value for one of
+these, the proposal has no range for it, and a note names the crash. The proposal also
+notes that ranges from `stats` results are better, because a crash shows the process in a
+bad state.
 
 1. Find the crash IDs of the workload with `list_crashes`.
 2. Show the proposal, and create nothing:
