@@ -1,0 +1,43 @@
+#!/bin/sh
+# Check scripts/cask against the golden cask, and that it refuses bad input.
+# UPDATE=1 rewrites the golden file.
+set -eu
+cd "$(dirname "$0")"
+golden=testdata/corectx.rb
+
+if [ "${UPDATE:-}" = 1 ]; then
+	./cask 1.2.3 testdata/checksums.txt >"$golden"
+fi
+./cask 1.2.3 testdata/checksums.txt | diff -u "$golden" - ||
+	{ echo "cask-test: the cask changed. Review it, then run UPDATE=1 scripts/cask-test." >&2; exit 1; }
+
+# refuse NAME ARGS...: the script must fail and print no cask.
+refuse() {
+	name=$1
+	shift
+	if out=$(./cask "$@" 2>/dev/null) || [ -n "$out" ]; then
+		echo "cask-test: $name was not refused" >&2
+		exit 1
+	fi
+}
+# refuse_version NAME VERSION: the checksums have archives of VERSION, so only the version check refuses it.
+refuse_version() {
+	sed "s|1\.2\.3|$2|" testdata/checksums.txt >"$tmp/version"
+	refuse "$1" "$2" "$tmp/version"
+}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+refuse_version "a version with two numbers" 1.2
+refuse_version "a version with a prefix" v1.2.3
+refuse_version "a version with Ruby code" '1.2.3"+system("id")+"'
+refuse "a version with a second line" "$(printf '1.2.3\n4.5.6')" testdata/checksums.txt
+refuse "a version with no checksums" 9.9.9 testdata/checksums.txt
+grep -v linux_arm64 testdata/checksums.txt >"$tmp/missing"
+refuse "a missing archive" 1.2.3 "$tmp/missing"
+sed 's/^4\{64\}/4444"; system("id"); "/' testdata/checksums.txt >"$tmp/code"
+refuse "a checksum with Ruby code" 1.2.3 "$tmp/code"
+sed 's/^4\(4\{63\}\)/\1/' testdata/checksums.txt >"$tmp/short"
+refuse "a checksum of 63 hex digits" 1.2.3 "$tmp/short"
+{ cat testdata/checksums.txt; sed -n 's/^1\{64\}/5555555555555555555555555555555555555555555555555555555555555555/p' testdata/checksums.txt; } >"$tmp/twice"
+refuse "an archive with two checksums" 1.2.3 "$tmp/twice"
+echo "cask-test: ok"

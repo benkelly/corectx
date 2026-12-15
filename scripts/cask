@@ -1,0 +1,70 @@
+#!/bin/sh
+# Print the Homebrew cask of one release. The checksums come from the file that
+# scripts/dist writes. Without a file, the script downloads checksums.txt of the release.
+set -eu
+version=${1:?usage: scripts/cask VERSION [CHECKSUMS], for example scripts/cask 0.16.0}
+checksums=${2:-}
+repo=https://github.com/benkelly/corectx
+
+# is VALUE REGEX: the value is one line, and the whole line matches.
+is() {
+	[ "$(printf '%s\n' "$1" | wc -l)" -eq 1 ] && printf '%s\n' "$1" | grep -Eqx "$2"
+}
+
+# The version goes into Ruby code and into a URL, so it must be three plain numbers.
+is "$version" '[0-9]+\.[0-9]+\.[0-9]+' ||
+	{ echo "cask: version '$version' is not of the form 1.2.3" >&2; exit 1; }
+
+if [ -z "$checksums" ]; then
+	checksums=$(mktemp)
+	trap 'rm -f "$checksums"' EXIT
+	curl -fsSL -o "$checksums" "$repo/releases/download/v$version/checksums.txt" ||
+		{ echo "cask: release v$version has no checksums.txt" >&2; exit 1; }
+fi
+
+# sum OS ARCH: the SHA-256 of one archive. It must be 64 hex digits, on exactly one line.
+sum() {
+	s=$(awk -v f="corectx_${version}_$1_$2.tar.gz" '$2 == f || $2 == "*" f {print $1}' "$checksums")
+	is "$s" '[0-9a-f]{64}' ||
+		{ echo "cask: not exactly one SHA-256 for corectx_${version}_$1_$2.tar.gz in $checksums" >&2; exit 1; }
+	printf '%s' "$s"
+}
+darwin_arm64=$(sum darwin arm64)
+darwin_amd64=$(sum darwin amd64)
+linux_arm64=$(sum linux arm64)
+linux_amd64=$(sum linux amd64)
+
+cat <<CASK
+# Written by scripts/cask. Do not edit: run "make cask VERSION=$version" after a release.
+cask "corectx" do
+  arch arm: "arm64", intel: "amd64"
+  os macos: "darwin", linux: "linux"
+
+  version "$version"
+  sha256 arm:          "$darwin_arm64",
+         intel:        "$darwin_amd64",
+         arm64_linux:  "$linux_arm64",
+         x86_64_linux: "$linux_amd64"
+
+  url "$repo/releases/download/v#{version}/corectx_#{version}_#{os}_#{arch}.tar.gz"
+  name "corectx"
+  desc "Turn crash dumps into context an AI can use"
+  homepage "$repo"
+
+  livecheck do
+    url :url
+    strategy :github_latest
+  end
+
+  binary "corectx"
+
+  postflight_steps do
+    on_macos do
+      # The binary has no Apple signature. Without this, Gatekeeper refuses to start it.
+      run "/usr/bin/xattr",
+          args:         ["-dr", "com.apple.quarantine", "{{staged_path}}/corectx"],
+          must_succeed: false
+    end
+  end
+end
+CASK

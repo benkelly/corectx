@@ -1,0 +1,57 @@
+name: binaries
+# Publish a release to build the CLI for macOS and Linux, and to upload the archives to it.
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Check the tag
+        id: tag
+        # The log shows the tag only if it has no character that can start a workflow command.
+        run: |
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo ok=true >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$TAG" =~ ^[A-Za-z0-9._+/-]+$ ]]; then
+            printf '::notice::No archives for tag %s. The cask takes only versions like 1.2.3.\n' "$TAG"
+          else
+            echo "::notice::No archives for this tag. The cask takes only versions like 1.2.3."
+          fi
+          echo ok=false >>"$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.tag.outputs.ok == 'true'
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        if: steps.tag.outputs.ok == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Build the archives
+        if: steps.tag.outputs.ok == 'true'
+        run: scripts/dist "${TAG#v}"
+      - name: The cask renders from the checksums
+        if: steps.tag.outputs.ok == 'true'
+        run: scripts/cask "${TAG#v}" dist/checksums.txt >/dev/null
+      - name: Upload to the release
+        if: steps.tag.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # checksums.txt goes last, because the cask reads it: it marks a complete upload.
+        run: |
+          done_before=$(gh release view "$TAG" --json assets --jq '.assets[] | select(.name == "checksums.txt") | .name')
+          if [ -n "$done_before" ]; then
+            echo "::error::Release $TAG already has checksums.txt. Delete its archives and checksums.txt to upload again."
+            exit 1
+          fi
+          gh release upload "$TAG" dist/corectx_*.tar.gz --clobber
+          gh release upload "$TAG" dist/checksums.txt

@@ -1,4 +1,6 @@
 bin/
+dist/
+Casks/*.tmp
 .demo/
 .terraform/
 .terraform.lock.hcl

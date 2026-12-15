@@ -69,6 +69,24 @@ flowchart TD
     classDef target fill:#fee2e2,stroke:#dc2626,color:#450a0a
 ```
 
+## Install the CLI
+
+Releases after 0.15.0 have the CLI for macOS and Linux, amd64 and arm64, as archives on the
+[releases page](https://github.com/benkelly/corectx/releases) and as a Homebrew cask in
+this repository. The cask comes with the first of these releases. Until then, the commands
+below find no cask.
+
+```sh
+brew tap benkelly/corectx https://github.com/benkelly/corectx
+brew install --cask benkelly/corectx/corectx
+```
+
+Use the full name of the cask, so that Homebrew trusts only this cask of the tap. The
+binary has no Apple signature, so on macOS the cask removes the quarantine mark of the
+download. On a Mac, the CLI is for `corectx mcp --stdio` and `corectx baseline record`.
+`corectx analyse` needs `gdb` or `dlv` and reads Linux cores, so run it on Linux or in the
+image. For 0.15.0 and older, build from source with `make build`.
+
 ## Analyse a core file
 
 ```sh
@@ -268,6 +286,19 @@ Push a tag such as `v0.15.0`. The `release` workflow builds the image for amd64 
 pushes it to `ghcr.io/benkelly/corectx:0.15.0`, and pushes the chart to
 `oci://ghcr.io/benkelly/charts/corectx` with version `0.15.0`. Both packages are public, so
 `helm install` and image pulls need no login.
+
+Then publish the release with your notes, for example with
+`gh release create v0.15.0 --verify-tag --notes-file notes.md`. The `binaries` workflow starts
+when the release is published. It builds the CLI for macOS and Linux, amd64 and arm64
+(`scripts/dist`), and uploads the archives and `checksums.txt` to the release. A draft release
+does not start it. A tag that is not of the form `v1.2.3` gets no archives. The run stays
+green and shows a notice.
+
+After the upload, write the Homebrew cask in a branch, and merge it in a pull request:
+
+```sh
+make cask VERSION=0.16.0   # writes Casks/corectx.rb from checksums.txt of the release
+```
 
 ## Security
 

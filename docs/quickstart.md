@@ -94,7 +94,9 @@ for example: "Use the corectx tools. Explain the newest crash."
 ### Ask Claude Code
 
 The simplest way is stdio: Claude Code starts the server itself, and the server reads S3
-with your own credentials. Install `corectx` (`make build` gives `bin/corectx`), then:
+with your own credentials. Install `corectx` with Homebrew
+([Install the CLI](../README.md#install-the-cli)) or build it (`make build` gives
+`bin/corectx`), then:
 
 ```sh
 claude mcp add corectx -e S3_ENDPOINT=s3.eu-west-1.amazonaws.com -e S3_SECURE=true \
