@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -289,11 +291,27 @@ func CopyFiles(pid int, dir string) (string, []Skip, error) {
 	return fmt.Sprintf("/proc/%d/exe", pid), skipped, err
 }
 
-// CopyExe copies only the executable of pid into dir, for the build of stats with full.
+// exeLimits bound the copy of stats with full: one file of at most the BL1 hash limit,
+// so that it fits the /tmp of statsScratch.
+var exeLimits = Limits{File: analyse.DefaultHashLimits.Size, Total: analyse.DefaultHashLimits.Size, Files: 1}
+
+// CopyExe copies only the executable of pid into dir with CopyMapped, for the build of
+// stats with full. It returns the path of the executable, as CopyFiles does.
 func CopyExe(pid int, dir string) (string, []Skip, error) { return copyExeOf("/proc", pid, dir) }
 
 func copyExeOf(procRoot string, pid int, dir string) (string, []Skip, error) {
-	return "", nil, errors.New("not built")
+	proc := filepath.Join(procRoot, strconv.Itoa(pid))
+	exe, err := os.Readlink(filepath.Join(proc, "exe"))
+	if err != nil {
+		return "", nil, err
+	}
+	maps, err := os.ReadFile(filepath.Join(proc, "maps"))
+	if err != nil {
+		return "", nil, err
+	}
+	only := slices.DeleteFunc(ParseMaps(maps), func(m Mapping) bool { return m.Path != exe })
+	_, skipped, err := CopyMapped(filepath.Join(proc, "root"), only, dir, exeLimits)
+	return filepath.Join(proc, "exe"), skipped, err
 }
 
 // clip cleans text from the target, and cuts it to 300 runes.

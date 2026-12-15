@@ -355,10 +355,37 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 	return map[string][]byte{"card.md": []byte(b.String()), "meta.json": meta, "stats.json": stats}, summary, nil
 }
 
-// statsBuild copies the executable with o.Copy, as stacks does, and reads its build.
+// statsBuild copies the executable with o.Copy, and reads its build. The copy and the
+// hash stop hashMargin before the Job deadline, so the Job can still upload its samples.
 func statsBuild(pid int, proc fs.FS, o StatsOptions) *analyse.Build {
-	if _, _, err := o.Copy(pid, o.Dir); err != nil {
-		return &analyse.Build{None: "no copy of the executable: " + clip(err.Error())}
+	ctx := context.Background()
+	if !o.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, o.Deadline.Add(-hashMargin))
+		defer cancel()
 	}
-	return readBuild(context.Background(), copiedExe(proc, pid, o.Dir), o.Deadline)
+	type copied struct {
+		skipped []Skip
+		err     error
+	}
+	done := make(chan copied, 1)
+	go func() {
+		_, skipped, err := o.Copy(pid, o.Dir)
+		done <- copied{skipped, err}
+	}()
+	var c copied
+	select {
+	case <-ctx.Done():
+		// The copy goroutine ends with the Job.
+		return &analyse.Build{None: "the copy of the executable ran over the time limit"}
+	case c = <-done:
+	}
+	exe := copiedExe(proc, pid, o.Dir)
+	switch {
+	case c.err != nil:
+		return &analyse.Build{None: "no copy of the executable: " + clip(c.err.Error())}
+	case exe == "" && len(c.skipped) > 0:
+		return &analyse.Build{None: "no copy of the executable: " + clip(c.skipped[0].Reason)}
+	}
+	return readBuild(ctx, exe, o.Deadline)
 }

@@ -190,7 +190,7 @@ func main() {
 			seconds, _ := strconv.Atoi(os.Getenv("CORECTX_LIVE_SECONDS"))
 			files, _, err := live.Stats(os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
 				live.StatsOptions{Seconds: seconds, Full: os.Getenv("CORECTX_LIVE_FULL") == "true", Sleep: time.Sleep,
-					Copy: live.CopyFiles, Dir: "/tmp/stats", Deadline: jobDeadline()}, m)
+					Copy: live.CopyExe, Dir: "/tmp/stats", Deadline: jobDeadline()}, m)
 			return files, err
 		})
 	case cmd == "baseline" && len(args) > 0 && args[0] == "record":

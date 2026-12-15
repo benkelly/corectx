@@ -102,9 +102,12 @@ func (c *Controller) job(r *Request, pod *corev1.Pod, owner analyse.Owner) *batc
 	no, yes := false, true
 	zero, ttl, dl := int32(0), int32(3600), deadline(r.Spec)
 	disk := scratchSize
-	if r.Spec.Kind == "core" {
+	switch r.Spec.Kind {
+	case "core":
 		// The pod and its scratch folder go 60 s after the Job ends, not after an hour.
 		disk, ttl = coreScratch(c.maxCore()), 60
+	case "stats":
+		disk = statsScratch
 	}
 	podSec := &corev1.PodSecurityContext{SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 	if len(capabilities(r.Spec)) == 0 {
@@ -252,6 +255,10 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod, owner analyse.Owner) []
 // scratchSize is the size of /tmp for stacks and profile: the limits of DefaultLimits,
 // and room for the debugger or perf.data. A core Job uses coreScratch.
 var scratchSize = resource.MustParse("3Gi")
+
+// statsScratch is the size of /tmp for stats with full: one executable of at most 512 MiB,
+// the BL1 hash limit and the copy limit of CopyExe, with a margin.
+var statsScratch = resource.MustParse("1Gi")
 
 // coreScratchPad is room past the core and one copied file, for gdb.
 const coreScratchPad = 512 << 20
