@@ -1,0 +1,108 @@
+#!/bin/sh
+# Check scripts/draft-release with a fake gh, and the tag step of the binaries workflow.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+	echo "draft-release-test: $*" >&2
+	exit 1
+}
+
+# The fake gh writes each call to calls. "gh release view" fails with the text of
+# view.err, if that file exists. Otherwise it answers from the JSON in release.json,
+# through the real jq, or says "release not found" if there is no file.
+mkdir -p "$tmp/bin" "$tmp/repo/scripts" "$tmp/repo/dist"
+cat >"$tmp/bin/gh" <<'GH'
+#!/bin/sh
+echo "$*" >>"$FAKE/calls"
+if [ "$1 $2" = "release view" ]; then
+	[ ! -f "$FAKE/view.err" ] || { cat "$FAKE/view.err" >&2; exit 1; }
+	[ -f "$FAKE/release.json" ] || { echo "release not found" >&2; exit 1; }
+	while [ "$1" != --jq ]; do shift; done
+	jq -r "$2" "$FAKE/release.json"
+fi
+GH
+chmod +x "$tmp/bin/gh"
+cp "$here/draft-release" "$tmp/repo/scripts/"
+for a in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
+	: >"$tmp/repo/dist/corectx_1.2.3_$a.tar.gz"
+done
+: >"$tmp/repo/dist/checksums.txt"
+
+view='release view v1.2.3 --json isDraft,assets --jq'
+archives='dist/corectx_1.2.3_darwin_amd64.tar.gz dist/corectx_1.2.3_darwin_arm64.tar.gz dist/corectx_1.2.3_linux_amd64.tar.gz dist/corectx_1.2.3_linux_arm64.tar.gz'
+upload="release upload v1.2.3 $archives --clobber
+release upload v1.2.3 dist/checksums.txt"
+
+# release NAME EVENT JSON WANT_EXIT WANT_CALLS: run the script against a release in the
+# state JSON ("" for no release). The calls after "gh release view" must be WANT_CALLS.
+release() {
+	rm -f "$tmp/release.json" "$tmp/view.err"
+	: >"$tmp/calls"
+	[ -z "${VIEW_ERR:-}" ] || printf '%s\n' "$VIEW_ERR" >"$tmp/view.err"
+	[ -z "$3" ] || printf '%s\n' "$3" >"$tmp/release.json"
+	code=0
+	FAKE=$tmp PATH="$tmp/bin:$PATH" GITHUB_EVENT_NAME=$2 GITHUB_SHA=abc123 \
+		"$tmp/repo/scripts/draft-release" v1.2.3 >"$tmp/out" 2>"$tmp/err" || code=$?
+	[ "$code" = "$4" ] || { cat "$tmp/out" "$tmp/err" >&2; fail "$1: exit $code, want $4"; }
+	sed '1{/^release view v1\.2\.3 --json isDraft,assets --jq /d;}' "$tmp/calls" >"$tmp/got"
+	head -1 "$tmp/calls" | grep -qF "$view" || fail "$1: the first call is not: gh $view"
+	printf '%s\n' "$5" | sed '/^$/d' | diff -u - "$tmp/got" || fail "$1: wrong gh calls"
+}
+
+release "no release, tag push" push "" 0 "release create v1.2.3 --draft --title corectx 1.2.3 --notes  --verify-tag
+$upload"
+release "no release, workflow_dispatch" workflow_dispatch "" 0 "release create v1.2.3 --draft --title corectx 1.2.3 --notes  --target abc123
+$upload"
+release "a draft without checksums.txt" push \
+	'{"isDraft":true,"assets":[{"name":"corectx_1.2.3_linux_amd64.tar.gz"}]}' 0 "$upload"
+release "a draft with checksums.txt" push \
+	'{"isDraft":true,"assets":[{"name":"corectx_1.2.3_linux_amd64.tar.gz"},{"name":"checksums.txt"}]}' 1 ""
+grep -q '^::error::' "$tmp/err" || fail "a draft with checksums.txt: no ::error::"
+release "a published release" push '{"isDraft":false,"assets":[]}' 1 ""
+grep -qx '::error::Release v1.2.3 is already published. Its assets cannot change.' "$tmp/err" ||
+	fail "a published release: wrong error: $(cat "$tmp/err")"
+VIEW_ERR='HTTP 502: Bad Gateway'
+release "an error of gh release view" push "" 1 ""
+VIEW_ERR=
+grep -qx 'HTTP 502: Bad Gateway' "$tmp/err" || fail "an error of gh release view: the error is not shown"
+
+# A bad tag stops the script before any gh call.
+for bad in v1.2 "$(printf 'v1.2.3\nv1.2.4')"; do
+	rm -f "$tmp/release.json" "$tmp/view.err"
+	: >"$tmp/calls"
+	code=0
+	FAKE=$tmp PATH="$tmp/bin:$PATH" GITHUB_EVENT_NAME=push "$tmp/repo/scripts/draft-release" "$bad" >"$tmp/out" 2>&1 || code=$?
+	[ "$code" = 1 ] || fail "bad tag $(printf '%s' "$bad" | tr '\n' ' '): exit $code, want 1"
+	[ ! -s "$tmp/calls" ] || fail "bad tag $(printf '%s' "$bad" | tr '\n' ' '): gh was called: $(cat "$tmp/calls")"
+done
+
+# The run script of the step "id: tag" in binaries.yml, without its YAML indent.
+awk '/id: tag$/ {f = 1}
+	f && /run: \|$/ {r = 1; i = index($0, "run"); next}
+	r && $0 !~ /^ *$/ {match($0, /^ */); if (RLENGTH < i) exit}
+	r {print substr($0, i + 2)}' "$here/../.github/workflows/binaries.yml" >"$tmp/tag.sh"
+grep -q . "$tmp/tag.sh" || fail "no run script for the step id: tag in binaries.yml"
+
+# tag NAME EVENT TAG WANT_EXIT WANT_OUTPUT WANT_LOG: run the tag step. GITHUB_OUTPUT
+# must hold exactly WANT_OUTPUT, and the log exactly WANT_LOG.
+tag() {
+	: >"$tmp/output"
+	code=0
+	GITHUB_EVENT_NAME=$2 TAG=$3 GITHUB_OUTPUT=$tmp/output bash "$tmp/tag.sh" >"$tmp/log" 2>&1 || code=$?
+	[ "$code" = "$4" ] || fail "tag step, $1: exit $code, want $4"
+	[ "$(cat "$tmp/output")" = "$5" ] || fail "tag step, $1: output '$(cat "$tmp/output")', want '$5'"
+	[ "$(cat "$tmp/log")" = "$6" ] || fail "tag step, $1: log '$(cat "$tmp/log")', want '$6'"
+}
+nodispatch='::error::workflow_dispatch takes only the tag v0.0.0. Real versions come from a tag push.'
+tag "push v0.16.1" push v0.16.1 0 ok=true ""
+tag "push v0.16.0-rc.1" push v0.16.0-rc.1 0 ok=false \
+	'::notice::No archives for tag v0.16.0-rc.1. The cask takes only versions like 1.2.3.'
+tag "push of a tag with a newline" push "$(printf 'v1.2.3\n::warning::x')" 0 ok=false \
+	'::notice::No archives for this tag. The cask takes only versions like 1.2.3.'
+tag "dispatch v0.0.0" workflow_dispatch v0.0.0 0 ok=true ""
+tag "dispatch v0.16.1" workflow_dispatch v0.16.1 1 "" "$nodispatch"
+tag "dispatch with no tag" workflow_dispatch "" 1 "" "$nodispatch"
+echo "draft-release-test: ok"

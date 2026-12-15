@@ -1,0 +1,45 @@
+#!/bin/sh
+# Put the archives and checksums.txt from scripts/dist on a draft release of TAG.
+# The binaries workflow runs it. It never publishes: the maintainer does that.
+# With GITHUB_EVENT_NAME=workflow_dispatch, a new draft gets GITHUB_SHA as its target.
+set -eu
+tag=${1:?usage: scripts/draft-release TAG, for example scripts/draft-release v0.16.1}
+cd "$(dirname "$0")/.."
+
+printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' && [ "$(printf '%s\n' "$tag" | wc -l)" -eq 1 ] ||
+	{ echo "::error::The tag is not of the form v1.2.3." >&2; exit 1; }
+
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+if ! state=$(gh release view "$tag" --json isDraft,assets \
+	--jq 'if .isDraft | not then "published" elif any(.assets[]; .name == "checksums.txt") then "complete" else "draft" end' 2>"$err"); then
+	grep -q 'release not found' "$err" || { cat "$err" >&2; exit 1; }
+	state=none
+fi
+
+case $state in
+none)
+	if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+		gh release create "$tag" --draft --title "corectx ${tag#v}" --notes "" --target "${GITHUB_SHA:?}"
+	else
+		gh release create "$tag" --draft --title "corectx ${tag#v}" --notes "" --verify-tag
+	fi
+	;;
+draft) ;;
+complete)
+	echo "::error::The draft release $tag already has checksums.txt. Delete the draft to build it again." >&2
+	exit 1
+	;;
+published)
+	echo "::error::Release $tag is already published. Its assets cannot change." >&2
+	exit 1
+	;;
+*)
+	echo "::error::Unknown state of release $tag." >&2
+	exit 1
+	;;
+esac
+
+# checksums.txt goes last, because the cask reads it: it marks a complete upload.
+gh release upload "$tag" dist/corectx_*.tar.gz --clobber
+gh release upload "$tag" dist/checksums.txt
