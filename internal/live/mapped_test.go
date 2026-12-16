@@ -265,7 +265,9 @@ func TestLiveHashAfterResume(t *testing.T) {
 	old := readBuildIDs
 	hashTime := 400 * time.Millisecond
 	readBuildIDs = func(ctx context.Context, root *os.Root, rels []string, each, total analyse.HashLimits) []analyse.Build {
-		started = time.Now()
+		if started.IsZero() {
+			started = time.Now() // the first hash
+		}
 		time.Sleep(hashTime)
 		return analyse.ReadBuildIDs(ctx, root, rels, each, total)
 	}
