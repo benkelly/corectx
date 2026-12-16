@@ -48,7 +48,7 @@ const usage = `usage:
   corectx inspect core                     inspection Job: a core of one process of a container, to S3
   corectx inspect profile                  inspection Job: a CPU profile of one process of a container
   corectx baseline record --namespace NS --name NAME --from ID [--from ID ...] [--replaces NAME] [--dry-run]
-                                           propose a baseline from crashes and stats results, with your S3 keys and kubeconfig`
+                                           propose a baseline from crashes and stats, stacks, and core results, with your S3 keys and kubeconfig`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -213,7 +213,7 @@ func recordBaseline(args []string) {
 	fs := flag.NewFlagSet("corectx baseline record", flag.ContinueOnError)
 	fs.StringVar(&o.Namespace, "namespace", "", "namespace of the crashes and of the baseline")
 	fs.StringVar(&o.Name, "name", "", "name of the new baseline")
-	fs.Var((*sourcesFlag)(&o.From), "from", "crash ID, or live ID of a stats result, of a source; repeat it for each source, at most 20")
+	fs.Var((*sourcesFlag)(&o.From), "from", "crash ID, or live ID of a stats, stacks, or core result, of a source; repeat it for each source, at most 20")
 	fs.StringVar(&o.Replaces, "replaces", "", "name of the baseline of the old version")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the proposal, and create nothing")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
