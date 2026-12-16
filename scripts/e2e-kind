@@ -863,7 +863,12 @@ s1=$(sed -n 1p "$tmp/live_ids")
 s2=$(sed -n 2p "$tmp/live_ids")
 # live_stacks: a stacks result of steady, approved by bob. It adds the live ID to the file
 # stacks_ids, and checks that meta.json lists spin with a build ID, and has exec_memory.
+# The controller refuses a second stopping inspection of a pod for 60 s, so it waits.
 live_stacks() {
+	if [ -s "$tmp/stacks_done" ]; then
+		left=$((61 - $(date +%s) + $(cat "$tmp/stacks_done")))
+		[ "$left" -le 0 ] || sleep "$left"
+	fi
 	pod=$(k -n demo get pod -l app=steady -o jsonpath='{.items[0].metadata.name}')
 	ans=$(mcp_call snapshot_stacks "{\"namespace\":\"demo\",\"pod\":\"$pod\",\"reason\":\"e2e\"}")
 	name=$(echo "$ans" | grep -o 'Request stacks-[a-z0-9]*' | head -1 | cut -d' ' -f2)
@@ -873,6 +878,7 @@ live_stacks() {
 	as bob -n demo patch inspectrequest "$name" --type merge \
 		-p "{\"spec\":{\"approval\":{\"by\":\"bob\",\"podUID\":\"$uid\"}}}" >/dev/null || return 1
 	phase "$name" | cut -c1-120
+	date +%s >"$tmp/stacks_done"
 	m=$(k -n corectx exec deploy/s3 -- cat "/data/corectx-live/live/$id/meta.json" | tr -d ' \n') || return 1
 	echo "$id" >>"$tmp/stacks_ids"
 	echo "$m" | grep -o '{"path":"[^"]*/spin","exe":true,"id":"[^"]*"' | cut -c1-120
