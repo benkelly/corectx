@@ -39,7 +39,8 @@ func readAtMost(ctx context.Context, src SourceReader, key, name string, limit i
 }
 
 // ReadLive reads the meta.json of a live result, and the stats.json of a stats result,
-// each with a size limit. The caller checks the kind and the namespace.
+// each with a size limit. The caller checks the kind and the namespace. A stats.json with
+// no samples gives no values.
 func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, error) {
 	if !live.IDPattern.MatchString(id) {
 		return nil, fmt.Errorf("bad live ID %q", id)
@@ -65,9 +66,6 @@ func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, err
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("live result %s: bad stats.json: %w", id, err)
-	}
-	if len(s.Samples) == 0 {
-		return nil, fmt.Errorf("live result %s: stats.json has no samples", id)
 	}
 	c.Samples = s.Samples
 	return c, nil

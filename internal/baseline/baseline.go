@@ -124,7 +124,7 @@ type baseline struct {
 				Path    string
 				BuildID string
 			}
-			ExecMemory struct{ NoFile, Deleted, Memfd *countRange }
+			ExecMemory *struct{ NoFile, Deleted, Memfd *countRange } // nil: no count. A missing part is 0
 			Ranges     struct{ Threads, RSSMiB, Files *countRange }
 		}
 		Compare      []string
@@ -359,6 +359,8 @@ func (o *Baselines) notCompared(item string, m *CrashMeta, otherBuild bool) stri
 		return "other build"
 	case item == "names" && !o.Names:
 		return "baselines.names is off"
+	case m.Kind == "stats" && len(m.Samples) == 0:
+		return "the result has no samples"
 	case item == "files" && m.Kind == "stats" && !m.full():
 		return "a stats result without full counts no open files"
 	}
@@ -480,16 +482,19 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
 }
 
 func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {
-	if m.ExecMemory == nil {
+	e := b.Spec.Expected.ExecMemory
+	if e == nil || m.ExecMemory == nil {
 		reason := "the result has no count"
-		if m.Kind == "stats" {
+		switch {
+		case e == nil:
+			reason = "the baseline has no count of executable memory"
+		case m.Kind == "stats":
 			reason = "a stats result has no count of executable memory"
 		}
 		c.items = append(c.items, itemState{"exec memory", "not compared: " + reason})
 		return
 	}
 	n := len(c.hints)
-	e := b.Spec.Expected.ExecMemory
 	for _, k := range []struct {
 		label string
 		seen  int
