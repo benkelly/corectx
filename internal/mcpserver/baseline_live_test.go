@@ -163,7 +163,7 @@ func TestLiveCardsBaseline(t *testing.T) {
 	if len(lines) == 0 || !strings.HasPrefix(card, "STATS  web") {
 		t.Fatalf("no BASELINE section on the stats card:\n%s", card)
 	}
-	if !strings.Contains(lines[0], "BASELINE shop/web-v1, approved by bob. 1 of 5 items differ") ||
+	if !strings.Contains(lines[0], "BASELINE shop/web-v1, approved by bob. 1 of 4 items differ, 2 not compared") ||
 		!strings.Contains(lines[0], "Each line is a hint, not a verdict.") {
 		t.Errorf("head line %q", lines[0])
 	}
@@ -274,7 +274,7 @@ func TestCompareBaselineLiveInputs(t *testing.T) {
 		{"shop", strings.ToUpper(liveID), "bad crash ID or live ID"},
 		{"shop", liveID + "/../x", "bad crash ID or live ID"},
 		{"shop", "1796731140-0c09f38d", "bad crash ID or live ID"},
-		{"other", liveID, "differs from the namespace of " + liveID},
+		{"other", liveID, "differs from the namespace of live result " + liveID},
 		{"Shop", liveID, "bad namespace"},
 		{"shop", stacksID, "a stacks result"},
 		{"shop", bigID, "stats.json is over"},
