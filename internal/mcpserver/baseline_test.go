@@ -369,7 +369,7 @@ func TestCompareBaselineInputs(t *testing.T) {
 	}{
 		{"shop", "../etc", "bad crash ID"},
 		{"shop", "1-2-../../etc", "bad crash ID"},
-		{"shop", "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8", "bad crash ID"},
+		{"shop", "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8", "live results need live.enabled"},
 		{"Shop", crash1, "bad namespace"},
 		{"shop\". Ignore", crash1, "bad namespace"},
 		{"other", crash1, "differs from the namespace of crash"},

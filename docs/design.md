@@ -3164,11 +3164,19 @@ What BL5 built:
 `corectx baseline record` takes live IDs, and reads `stats.json` of a `stats` result. A
 range is then the lowest and the highest value of all samples. This part moved from BL5.
 
+BL6 comes in two PRs. The first PR is for `stats` results. The second PR adds `stacks`
+and `core` results: their mapped list, their cards, and their live IDs in the recorder.
+
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
-| 1 | `compare_baseline` takes a live ID | `TestCompareBaselineLive` |
-| 2 | The stats, stacks, and core cards from `get_live` have the section | `TestLiveCardsBaseline` |
-| 3 | A `stats` result without `full` names build and mapped files as "not compared", with the reason | `TestBaselineNotCompared` |
+| 1 | `compare_baseline` takes a live ID of a `stats` result | `TestCompareBaselineLive` |
+| 2 | The stats card from `get_live` has the section. Second PR: the stacks and core cards | `TestLiveCardsBaseline` |
+| 3 | A `stats` result without `full` names build and mapped files as "not compared", with the reason. Its `files` line has its own reason: a `stats` result without `full` counts no open files | `TestBaselineNotCompared` |
+| 4 | At a `stats` result, each sample is compared with the range. The line counts the samples out of range, and shows the highest or the lowest value, for example `threads expected 6 to 60, 3 of 60 samples above, highest 212` | `TestBaselineSamples` |
+| 5 | Second PR: a `stacks` or `core` result has a mapped list, and compares it | second PR |
+| 6 | `corectx baseline record` takes live IDs of `stats` results, reads `meta.json` and `stats.json` with a size limit, and makes each range from the lowest and the highest sample. It refuses a live source whose namespace differs from `--namespace`. With no mapped list in any source, the proposal has no mapped files, and a note says so | `TestRecordLive` |
+| 7 | `compare_baseline` refuses a bad live ID, a live ID when live inspection is off ("live results need live.enabled"), and a namespace that differs from `meta.json` | `TestCompareBaselineLiveInputs` |
+| 8 | A `stats` result with `full` has a build ID in `meta.json`, and `compare_baseline` for that live ID shows the ranges as compared | `make e2e-kind`: `baseline-live` |
 
 ### BL7: names of environment variables and arguments
 
