@@ -361,6 +361,8 @@ func (o *Baselines) notCompared(item string, m *CrashMeta, otherBuild bool) stri
 		return "baselines.names is off"
 	case m.Kind == "stats" && len(m.Samples) == 0:
 		return "the result has no samples"
+	case !m.givesRanges() && slices.Contains([]string{"threads", "rss", "files"}, item):
+		return "a " + m.Kind + " result has no ranges"
 	case item == "files" && m.Kind == "stats" && !m.full():
 		return "a stats result without full counts no open files"
 	}

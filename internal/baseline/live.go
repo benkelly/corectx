@@ -40,7 +40,8 @@ func readAtMost(ctx context.Context, src SourceReader, key, name string, limit i
 
 // ReadLive reads the meta.json of a live result, and the stats.json of a stats result,
 // each with a size limit. The caller checks the kind and the namespace. A stats.json with
-// no samples gives no values.
+// no samples gives no values. A stacks or core result gives its mapped list and its count
+// of executable memory.
 func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, error) {
 	if !live.IDPattern.MatchString(id) {
 		return nil, fmt.Errorf("bad live ID %q", id)
@@ -54,7 +55,7 @@ func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, err
 		return nil, fmt.Errorf("live result %s: bad meta.json: %w", id, err)
 	}
 	c := &CrashMeta{Namespace: m.Namespace, Container: m.Container, ImageID: m.ImageID, Owner: m.Owner, Build: m.Build,
-		Kind: analyse.Clip(m.Kind)}
+		Mapped: m.Mapped, ExecMemory: m.ExecMemory, Kind: analyse.Clip(m.Kind)}
 	if c.Kind != "stats" {
 		return c, nil
 	}
@@ -76,6 +77,10 @@ func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, err
 func (m *CrashMeta) full() bool {
 	return m.Build != nil && (m.Build.ID != "" || m.Build.None != live.StatsNoExe)
 }
+
+// givesRanges reports whether a result has range values: a crash or a stats result. A
+// stacks or core result has none.
+func (m *CrashMeta) givesRanges() bool { return m.Kind == "" || m.Kind == "stats" }
 
 // values returns the values of a range item: the one value of a crash, or each sample of a
 // stats result. Resident memory is in MiB.

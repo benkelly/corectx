@@ -170,6 +170,7 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	}
 	before, note, pause, skipped := d.before, d.note, d.pause, d.skipped
 	m.Build = readBuild(ctx, copiedExe(proc, pid, o.Dir), o.Deadline)
+	m.Mapped, m.ExecMemory = readMapped(ctx, proc, pid, d.maps, m.Build, o.Dir, skipped, o.Deadline)
 	stdout, stderr := splitStderr(d.out)
 	threads := analyse.ParseStacks(rt, stdout)
 	if len(threads) == 0 {
@@ -328,20 +329,82 @@ const hashMargin = 30 * time.Second
 // readBuildIDs reads the build ID of each mapped file. Tests replace it.
 var readBuildIDs = analyse.ReadBuildIDs
 
+// hashContext ends hashMargin before the Job deadline. A zero deadline gives no end.
+func hashContext(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+	if deadline.IsZero() {
+		return ctx, func() {}
+	}
+	return context.WithDeadlineCause(ctx, deadline.Add(-hashMargin),
+		fmt.Errorf("the Job deadline is less than %d s away", int(hashMargin.Seconds())))
+}
+
 // readBuild reads the build of the copy of the executable, after the debugger ended. The
 // hash stops hashMargin before the Job deadline.
 func readBuild(ctx context.Context, exe string, deadline time.Time) *analyse.Build {
 	if exe == "" {
 		return &analyse.Build{None: "no copy of the executable"}
 	}
-	if !deadline.IsZero() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadlineCause(ctx, deadline.Add(-hashMargin),
-			fmt.Errorf("the Job deadline is less than %d s away", int(hashMargin.Seconds())))
-		defer cancel()
-	}
+	ctx, cancel := hashContext(ctx, deadline)
+	defer cancel()
 	b := analyse.ReadBuild(ctx, exe, analyse.DefaultHashLimits)
 	return &b
+}
+
+// readMapped lists the executable mappings of the maps text of the copy, as a crash does,
+// with the build ID of each copy in root. It runs after the debugger, so the hash never
+// adds to the pause. The hashes keep MappedHashTotal, and stop hashMargin before the Job
+// deadline. A path that Clip changes gets no build ID, as at a crash.
+func readMapped(ctx context.Context, proc fs.FS, pid int, maps []byte, build *analyse.Build, root string, skipped []Skip,
+	deadline time.Time) ([]analyse.Mapped, *analyse.ExecMemory) {
+	if maps == nil {
+		return nil, nil
+	}
+	files, mem := analyse.ExecMaps(string(maps))
+	exe, _ := fs.ReadLink(proc, fmt.Sprintf("%d/exe", pid))
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	why := map[string]string{}
+	for _, s := range skipped {
+		why[s.Path] = s.Reason
+	}
+	r, err := os.OpenRoot(root)
+	if err == nil {
+		defer r.Close()
+	}
+	var out []analyse.Mapped
+	var rels []string
+	for _, e := range files {
+		if e.Memfd {
+			continue
+		}
+		if len(out) == analyse.MaxMapped {
+			break
+		}
+		m, rel := analyse.Mapped{Path: analyse.Clip(e.Path), Exe: e.Path == exe}, ""
+		switch {
+		case m.Exe:
+			m.ID, m.None = build.ID, build.None
+		case m.Path != e.Path:
+			m.None = "no build ID: the path has control characters, or is over 300 characters"
+		case why[e.Path] != "":
+			m.None = "not copied: " + analyse.Clip(why[e.Path])
+		case err != nil:
+			m.None = "no copy folder"
+		default:
+			var perr error
+			if rel, perr = analyse.CopyPath(e.Path); perr != nil {
+				m.None = "not copied: " + perr.Error()
+			}
+		}
+		out, rels = append(out, m), append(rels, rel)
+	}
+	ctx, cancel := hashContext(ctx, deadline)
+	defer cancel()
+	for i, b := range readBuildIDs(ctx, r, rels, analyse.DefaultHashLimits, analyse.MappedHashTotal) {
+		if rels[i] != "" {
+			out[i].ID, out[i].None = b.ID, b.None
+		}
+	}
+	return out, &mem
 }
 
 // ModuleOf names the file that maps addr in /proc/<pid>/maps, and the offset in that file.
