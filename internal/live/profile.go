@@ -84,7 +84,7 @@ func frameName(s string) string { return strings.ReplaceAll(clip(s), ";", ":") }
 type ProfileOptions struct {
 	Seconds int
 	Run     Debugger // runs perf record, then perf script
-	Copy    func(pid int, dir string) (exe string, skipped []Skip, err error)
+	Copy    func(pid int, dir string) (exe string, maps []byte, skipped []Skip, err error)
 	Dir     string
 	// Deadline is the end of the Job. Zero means no deadline.
 	Deadline time.Time
@@ -125,7 +125,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 		return nil, "", err
 	}
 	sysroot, data := o.Dir+"/sysroot", o.Dir+"/perf.data"
-	if _, _, err := o.Copy(pid, sysroot); err != nil {
+	if _, _, _, err := o.Copy(pid, sysroot); err != nil {
 		return nil, "", fmt.Errorf("copy of the mapped files: %w", err)
 	}
 	if _, err := same("after the copy, so perf did not start"); err != nil {

@@ -39,8 +39,9 @@ type SnapshotOptions struct {
 	MaxPause time.Duration
 	Run      Debugger
 	// Copy prepares the files of the process for the debugger in dir: it returns the path
-	// of the executable, and the mapped files that it skipped.
-	Copy func(pid int, dir string) (exe string, skipped []Skip, err error)
+	// of the executable, the text of /proc/<pid>/maps that it read, and the mapped files
+	// that it skipped.
+	Copy func(pid int, dir string) (exe string, maps []byte, skipped []Skip, err error)
 	Dir  string
 	// Resume sends SIGCONT to a target that the debugger left stopped. Nil means kill(2).
 	Resume func(pid int) error
@@ -81,12 +82,13 @@ func pickIn(proc fs.FS, containerID, process string) (Proc, string, error) {
 }
 
 // debugRun is what a debugger left: its output, the pause, the process before it, the
-// note of settle, and the mapped files that the copy skipped.
+// note of settle, the maps text of the copy, and the mapped files that the copy skipped.
 type debugRun struct {
 	out     string
 	pause   time.Duration
 	before  Proc
 	note    string
+	maps    []byte
 	skipped []Skip
 }
 
@@ -110,11 +112,11 @@ func debugTarget(ctx context.Context, proc fs.FS, pid int, start uint64, o Snaps
 		return d, err
 	}
 	d.before = before
-	exe, skipped, err := o.Copy(pid, dir)
+	exe, maps, skipped, err := o.Copy(pid, dir)
 	if err != nil {
 		return d, fmt.Errorf("copy of the mapped files: %w", err)
 	}
-	d.skipped = skipped
+	d.maps, d.skipped = maps, skipped
 	// NOTE: a PID can still change between this read and the attach. Only a pidfd closes it.
 	if _, err := same("after the copy, so the debugger did not attach"); err != nil {
 		return d, err
@@ -277,18 +279,18 @@ func debuggerCmd(ctx context.Context, name string, args []string, stdin io.Reade
 	return cmd
 }
 
-// CopyFiles copies the mapped files of pid into dir with CopyMapped, and returns the path
-// of the executable for the debugger.
-func CopyFiles(pid int, dir string) (string, []Skip, error) {
+// CopyFiles copies the mapped files of pid into dir with CopyMapped. It returns the path
+// of the executable for the debugger, and the maps text that the copy used.
+func CopyFiles(pid int, dir string) (string, []byte, []Skip, error) {
 	maps, err := os.ReadFile(fmt.Sprintf("/proc/%d/maps", pid))
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	_, skipped, err := CopyMapped(fmt.Sprintf("/proc/%d/root", pid), ParseMaps(maps), dir, DefaultLimits)
-	return fmt.Sprintf("/proc/%d/exe", pid), skipped, err
+	return fmt.Sprintf("/proc/%d/exe", pid), maps, skipped, err
 }
 
 // exeLimits bound the copy of stats with full: one file of at most the BL1 hash limit,
@@ -297,21 +299,23 @@ var exeLimits = Limits{File: analyse.DefaultHashLimits.Size, Total: analyse.Defa
 
 // CopyExe copies only the executable of pid into dir with CopyMapped, for the build of
 // stats with full. It returns the path of the executable, as CopyFiles does.
-func CopyExe(pid int, dir string) (string, []Skip, error) { return copyExeOf("/proc", pid, dir) }
+func CopyExe(pid int, dir string) (string, []byte, []Skip, error) {
+	return copyExeOf("/proc", pid, dir)
+}
 
-func copyExeOf(procRoot string, pid int, dir string) (string, []Skip, error) {
+func copyExeOf(procRoot string, pid int, dir string) (string, []byte, []Skip, error) {
 	proc := filepath.Join(procRoot, strconv.Itoa(pid))
 	exe, err := os.Readlink(filepath.Join(proc, "exe"))
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	maps, err := os.ReadFile(filepath.Join(proc, "maps"))
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	only := slices.DeleteFunc(ParseMaps(maps), func(m Mapping) bool { return m.Path != exe })
 	_, skipped, err := CopyMapped(filepath.Join(proc, "root"), only, dir, exeLimits)
-	return filepath.Join(proc, "exe"), skipped, err
+	return filepath.Join(proc, "exe"), maps, skipped, err
 }
 
 // clip cleans text from the target, and cuts it to 300 runes.
@@ -320,6 +324,9 @@ func clip(s string) string { return analyse.Clip(s) }
 // hashMargin is the time that a Job keeps after the hash of the executable, so it can
 // still upload and report.
 const hashMargin = 30 * time.Second
+
+// readBuildIDs reads the build ID of each mapped file. Tests replace it.
+var readBuildIDs = analyse.ReadBuildIDs
 
 // readBuild reads the build of the copy of the executable, after the debugger ended. The
 // hash stops hashMargin before the Job deadline.

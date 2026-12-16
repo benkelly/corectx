@@ -615,9 +615,8 @@ func TestRecordLive(t *testing.T) {
 		{"a stats result without full", func(_ *recEnv, m *statsFix) { m.Build = &analyse.Build{None: "stats reads no executable"} },
 			[]string{"no build ID"}},
 		{"another build ID", func(_ *recEnv, m *statsFix) { m.Build = &analyse.Build{ID: "go:bbbb"} }, []string{"build ID", "go:bbbb"}},
-		{"a stacks result", func(_ *recEnv, m *statsFix) { m.Kind = "stacks" }, []string{"stacks", "second PR of BL6"}},
-		{"a core result", func(_ *recEnv, m *statsFix) { m.Kind = "core" }, []string{"core", "second PR of BL6"}},
 		{"a ping result", func(_ *recEnv, m *statsFix) { m.Kind = "ping" }, []string{"ping"}},
+		{"a profile result", func(_ *recEnv, m *statsFix) { m.Kind = "profile" }, []string{"profile"}},
 		{"a stats.json over the size limit", func(e *recEnv, _ *statsFix) {
 			e.src.files["live/"+liveIDs[1]+"/stats.json"] = append(append([]byte(`{"samples":[]`), bytes.Repeat([]byte(" "), 2<<20)...), '}')
 		}, []string{"stats.json is over"}},
@@ -636,6 +635,131 @@ func TestRecordLive(t *testing.T) {
 				t.Fatal("no error")
 			}
 			for _, w := range append(c.want, liveIDs[1]) {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("err = %v, want %q in it", err, w)
+				}
+			}
+			if n := e.apiCalls(); n != 0 {
+				t.Errorf("%d calls to the API server, want 0", n)
+			}
+		})
+	}
+}
+
+var stacksIDs = []string{"1796731160-0c09f38d-c8b7-4181-a171-d6c586e4bae8", "1796731170-0c09f38d-c8b7-4181-a171-d6c586e4bae9"}
+
+// stacksFix is the meta.json of a stacks or a core result, as the Job writes it.
+type stacksFix struct {
+	statsFix
+	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
+	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
+}
+
+// liveStacks is a stacks result of the build of fullStats, with the mapped files of
+// baseCrash, one more library, and one region with no file.
+func liveStacks(kind string) stacksFix {
+	m := stacksFix{statsFix: fullStats(), Mapped: baseCrash().Mapped, ExecMemory: &analyse.ExecMemory{NoFile: 1}}
+	m.Kind = kind
+	m.Mapped = append(slices.Clone(m.Mapped), analyse.Mapped{Path: "/lib/libssl.so.3", ID: "gnu:22"})
+	return m
+}
+
+func (e *recEnv) addLive(t *testing.T, id string, m stacksFix) {
+	t.Helper()
+	e.src.files["live/"+id+"/meta.json"] = mustJSON(t, m)
+}
+
+// TestRecordLiveStacks: BL6 criterion 6, second PR. corectx baseline record takes the
+// live IDs of stacks and core results. They give mapped files and executable memory, a
+// stats result gives ranges, and a crash gives both. All sources have the same build. A
+// profile or a ping result is refused.
+func TestRecordLiveStacks(t *testing.T) {
+	r := func(min, max int64) map[string]any { return map[string]any{"min": min, "max": max} }
+	t.Run("two stats results and a stacks result", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.addStats(t, liveIDs[0], fullStats(), [3]int64{8, 50 << 10, 9})
+		e.addStats(t, liveIDs[1], fullStats(), [3]int64{30, 150 << 10, 20})
+		e.addLive(t, stacksIDs[0], liveStacks("stacks"))
+		if err := e.run(recOpts(liveIDs[0], liveIDs[1], stacksIDs[0])); err != nil {
+			t.Fatal(err)
+		}
+		exp := e.created(t)["expected"].(map[string]any)
+		if got, want := exp["ranges"], map[string]any{"threads": r(8, 30), "rssMiB": r(50, 150), "files": r(9, 20)}; !reflect.DeepEqual(got, want) {
+			t.Errorf("ranges %v, want %v from the stats results", got, want)
+		}
+		if got := len(exp["mapped"].([]any)); got != 3 {
+			t.Errorf("%d mapped files, want the 3 of the stacks result", got)
+		}
+		if got, want := exp["execMemory"], map[string]any{"noFile": r(1, 1), "deleted": r(0, 0), "memfd": r(0, 0)}; !reflect.DeepEqual(got, want) {
+			t.Errorf("execMemory %v, want %v from the stacks result", got, want)
+		}
+		out := e.out.String()
+		for _, no := range []string{"no value in", "no source has", "of 1 sources", "Ranges from stats results are better"} {
+			if strings.Contains(out, no) {
+				t.Errorf("the proposal says %q:\n%s", no, out)
+			}
+		}
+		if slices.Contains(e.src.opened, "live/"+stacksIDs[0]+"/stats.json") {
+			t.Errorf("read stats.json of a stacks result: %v", e.src.opened)
+		}
+	})
+	t.Run("a crash and a core result", func(t *testing.T) {
+		c := recCrash(recIDs[0])
+		c.Threads, c.RSSKB, c.Files = ptr(12), ptr(int64(60<<10)), ptr(10)
+		e := newRecEnv(t, c)
+		e.addLive(t, stacksIDs[0], liveStacks("core"))
+		if err := e.run(recOpts(recIDs[0], stacksIDs[0])); err != nil {
+			t.Fatal(err)
+		}
+		exp := e.created(t)["expected"].(map[string]any)
+		if got, want := exp["ranges"], map[string]any{"threads": r(12, 12), "rssMiB": r(60, 60), "files": r(10, 10)}; !reflect.DeepEqual(got, want) {
+			t.Errorf("ranges %v, want %v from the crash", got, want)
+		}
+		if got, want := exp["execMemory"], map[string]any{"noFile": r(0, 1), "deleted": r(0, 0), "memfd": r(0, 0)}; !reflect.DeepEqual(got, want) {
+			t.Errorf("execMemory %v, want %v", got, want)
+		}
+		if out := e.out.String(); !strings.Contains(out, "/lib/libssl.so.3  gnu:22  in 1 of 2 sources with a mapped list") {
+			t.Errorf("no mark on the library of the core result only:\n%s", out)
+		}
+	})
+	t.Run("stacks results only", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.addLive(t, stacksIDs[0], liveStacks("stacks"))
+		e.addLive(t, stacksIDs[1], liveStacks("stacks"))
+		if err := e.run(recOpts(stacksIDs...)); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := e.created(t)["expected"].(map[string]any)["ranges"]; ok {
+			t.Errorf("ranges %v, want none", got)
+		}
+		if out := e.out.String(); !strings.Contains(out, "NOTE     no range of threads, resident memory, or open files: stacks and core results have none") {
+			t.Errorf("no note on the ranges:\n%s", out)
+		}
+	})
+	for _, c := range []struct {
+		name string
+		mut  func(*stacksFix)
+		want []string
+	}{
+		{"another build ID", func(m *stacksFix) { m.Build = &analyse.Build{ID: "go:bbbb"} }, []string{"build ID", "go:bbbb"}},
+		{"no build ID", func(m *stacksFix) { m.Build = &analyse.Build{None: "no copy of the executable"} }, []string{"no build ID"}},
+		{"no mapped list", func(m *stacksFix) { m.Mapped = nil }, []string{"no mapped list"}},
+		{"no count of executable memory", func(m *stacksFix) { m.ExecMemory = nil }, []string{"no count of executable memory"}},
+		{"a profile result", func(m *stacksFix) { m.Kind = "profile" },
+			[]string{"is a profile result", "Give crash IDs, or live IDs of stats, stacks, or core results"}},
+		{"a ping result", func(m *stacksFix) { m.Kind = "ping" }, []string{"is a ping result"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newRecEnv(t)
+			e.addStats(t, liveIDs[0], fullStats(), [3]int64{8, 50 << 10, 9})
+			m := liveStacks("stacks")
+			c.mut(&m)
+			e.addLive(t, stacksIDs[0], m)
+			err := e.run(recOpts(liveIDs[0], stacksIDs[0]))
+			if err == nil {
+				t.Fatal("no error")
+			}
+			for _, w := range append(c.want, stacksIDs[0]) {
 				if !strings.Contains(err.Error(), w) {
 					t.Errorf("err = %v, want %q in it", err, w)
 				}

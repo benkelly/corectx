@@ -45,7 +45,7 @@ func fixture(t *testing.T, name string) string {
 
 func snapshotOpts(d *fakeDebugger, exe string, skipped []Skip) SnapshotOptions {
 	return SnapshotOptions{MaxPause: 5 * time.Second, Run: d.run, Dir: "/tmp/sysroot",
-		Copy: func(int, string) (string, []Skip, error) { return exe, skipped, nil }}
+		Copy: func(int, string) (string, []byte, []Skip, error) { return exe, nil, skipped, nil }}
 }
 
 var stacksMeta = ResultMeta{Time: "2026-12-08T12:00:00Z", Namespace: "demo", Pod: "spin", Kind: "stacks", Node: "n1"}
@@ -205,9 +205,9 @@ func TestSnapshotPIDChangesDuringCopy(t *testing.T) {
 	p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
 	d := &fakeDebugger{out: fixture(t, "gdb-uaf.txt")}
 	o := snapshotOpts(d, "/bin/sh", nil)
-	o.Copy = func(int, string) (string, []Skip, error) {
+	o.Copy = func(int, string) (string, []byte, []Skip, error) {
 		p.set(7, 1, "other", 999, 1, 1, 1, 1, 1)
-		return "/bin/sh", nil, nil
+		return "/bin/sh", nil, nil, nil
 	}
 	_, _, err := Snapshot(t.Context(), p.fs(), cid, "", o, stacksMeta)
 	if err == nil || !strings.Contains(err.Error(), "start time") || d.name != "" {

@@ -215,7 +215,7 @@ type StatsOptions struct {
 	Full    bool
 	Sleep   func(time.Duration)
 	// With Full, Copy copies the executable into Dir for its build, as for stacks.
-	Copy     func(pid int, dir string) (exe string, skipped []Skip, err error)
+	Copy     func(pid int, dir string) (exe string, maps []byte, skipped []Skip, err error)
 	Dir      string
 	Deadline time.Time
 }
@@ -373,7 +373,7 @@ func statsBuild(pid int, proc fs.FS, o StatsOptions) *analyse.Build {
 	}
 	done := make(chan copied, 1)
 	go func() {
-		_, skipped, err := o.Copy(pid, o.Dir)
+		_, _, skipped, err := o.Copy(pid, o.Dir)
 		done <- copied{skipped, err}
 	}()
 	var c copied

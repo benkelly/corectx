@@ -83,9 +83,9 @@ func TestStatsNoFullNoCopy(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "checkout", cgroupOf(cid), 20, 1000, 3, 100)
 	o := StatsOptions{Seconds: 1, Sleep: func(time.Duration) {}, Dir: t.TempDir(), Deadline: time.Now().Add(5 * time.Minute),
-		Copy: func(int, string) (string, []Skip, error) {
+		Copy: func(int, string) (string, []byte, []Skip, error) {
 			t.Error("stats without full called Copy")
-			return "", nil, nil
+			return "", nil, nil, nil
 		}}
 	files, _, err := Stats(p.fs(), cid, "", o, ResultMeta{Kind: "stats"})
 	if err != nil {
@@ -106,9 +106,9 @@ func TestStatsSlowCopy(t *testing.T) {
 	limit := 300 * time.Millisecond
 	o := StatsOptions{Seconds: 2, Full: true, Sleep: func(time.Duration) {}, Dir: t.TempDir(),
 		Deadline: time.Now().Add(hashMargin + limit),
-		Copy: func(int, string) (string, []Skip, error) {
+		Copy: func(int, string) (string, []byte, []Skip, error) {
 			<-release // a copy that never ends before the test does
-			return "", nil, nil
+			return "", nil, nil, nil
 		}}
 	type result struct {
 		files map[string][]byte
