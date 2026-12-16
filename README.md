@@ -8,7 +8,7 @@ corectx captures Linux core files from Kubernetes pods and writes a short Markdo
 
 ## Status
 
-The latest release is 0.16.1. Version 0.14.2 fixed a security hole in 0.10.0 to 0.14.1.
+The latest release is 0.17.0. Version 0.14.2 fixed a security hole in 0.10.0 to 0.14.1.
 Read [Security](#security).
 
 - Crash capture, crash cards, and the MCP server work for C and Go programs.
@@ -16,12 +16,13 @@ Read [Security](#security).
   (`live.enabled`).
 - Baselines are a preview since 0.15.0. They are off by default (`baselines.enabled`).
   The MCP server then compares the build ID, the mapped files, and the ranges of
-  threads, resident memory, and open files of a crash with an approved `InspectBaseline`. `get_card` and the crash card resource add a `BASELINE`
-  section. With `live.enabled`, it also compares `stats`, `stacks`, and `core` results, and
-  their cards from `get_live` get the section. The tool `compare_baseline` shows each item as the same, different, or not
-  compared. Each difference is a hint (`config`, `version`, or `unknown`), not a verdict.
-  `corectx baseline record` proposes a baseline from crashes, and a second person
-  approves it with `kubectl`. Read
+  threads, resident memory, and open files of a crash with an approved `InspectBaseline`.
+  `get_card` and the crash card resource add a `BASELINE` section. With `live.enabled`,
+  it also compares `stats`, `stacks`, and `core` results, and their cards from `get_live`
+  get the section. The tool `compare_baseline` shows each item as the same, different, or
+  not compared. Each difference is a hint (`config`, `version`, or `unknown`), not a
+  verdict. `corectx baseline record` proposes a baseline from crashes and from `stats`,
+  `stacks`, and `core` results, and a second person approves it with `kubectl`. Read
   [Record and approve a baseline](docs/configuration.md#record-and-approve-a-baseline).
 - JVM and Rust support is not built.
 
@@ -138,7 +139,7 @@ When a process crashes, the kernel gives the core to the helper. The agent then 
 the pod metadata, writes the card, and uploads everything to S3.
 
 ```sh
-helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.16.1 \
+helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.17.0 \
   -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
 ```
 
@@ -219,8 +220,8 @@ M6 has eight stages:
 | BL2 | the `InspectBaseline` resource, its admission policy, and its roles | done |
 | BL3 | compare the build ID and the mapped files at a crash, with the tool `compare_baseline` | done, 0.15.0 |
 | BL4 | `corectx baseline record`, and the approval flow end to end | done, 0.15.0 |
-| BL5 | ranges for threads, resident memory, and open files | done |
-| BL6 | compare at live results: `stats`, `stacks`, and `core` | done |
+| BL5 | ranges for threads, resident memory, and open files | done, 0.17.0 |
+| BL6 | compare at live results: `stats`, `stacks`, and `core` | done, 0.17.0 |
 | BL7 | names of environment variables and arguments, off by default | after use on a real cluster |
 | BL8 | hot functions and thread roles | after use on a real cluster |
 
@@ -233,8 +234,8 @@ flowchart TD
     bl1["BL1 (done)<br/>build ID"]:::done --> bl3["BL3 (done, 0.15.0)<br/>compare at a crash"]:::done
     bl2["BL2 (done)<br/>InspectBaseline"]:::done --> bl3
     bl3 --> bl4["BL4 (done, 0.15.0)<br/>record and approve"]:::done
-    bl4 --> bl5["BL5 (done)<br/>ranges"]:::done
-    bl5 --> bl6["BL6 (done)<br/>live results"]:::done
+    bl4 --> bl5["BL5 (done, 0.17.0)<br/>ranges"]:::done
+    bl5 --> bl6["BL6 (done, 0.17.0)<br/>live results"]:::done
     bl6 --> stop{"use on a<br/>real cluster"}:::person
     stop -.-> bl7["BL7<br/>names"]:::later
     stop -.-> bl8["BL8<br/>hot functions,<br/>thread roles"]:::later

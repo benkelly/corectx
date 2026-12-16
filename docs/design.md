@@ -3483,9 +3483,9 @@ the reasons stay below, for the record.
      files with an approved baseline, and `compare_baseline` shows each item.
    - **BL4 (done, 0.15.0):** BL4 is built. `corectx baseline record` proposes a baseline from
      crashes, and a second person approves it with `kubectl`.
-   - **BL5 (done):** BL5 is built. A crash records its thread count, resident memory, and
+   - **BL5 (done, 0.17.0):** BL5 is built. A crash records its thread count, resident memory, and
      open files, and the MCP server compares them with the ranges of the baseline.
-   - **BL6 (done):** BL6 is built. `compare_baseline`, the cards from `get_live`, and the
+   - **BL6 (done, 0.17.0):** BL6 is built. `compare_baseline`, the cards from `get_live`, and the
      recorder take `stats`, `stacks`, and `core` results. Each sample of a `stats` result
      compares with the ranges, and a `stacks` or `core` result compares its mapped files
      and its executable memory.
