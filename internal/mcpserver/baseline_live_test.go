@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -146,8 +147,8 @@ func TestCompareBaselineLive(t *testing.T) {
 	}
 }
 
-// TestLiveCardsBaseline: BL6 criterion 2, the stats part. The stats card from get_live has
-// the BASELINE section. A ping card has none.
+// TestLiveCardsBaseline: BL6 criterion 2. The stats, stacks, and core cards from get_live
+// have the BASELINE section. A ping or a profile card has none.
 func TestLiveCardsBaseline(t *testing.T) {
 	samples := steady(11, true)
 	samples[4].Threads = 212
@@ -173,6 +174,112 @@ func TestLiveCardsBaseline(t *testing.T) {
 	ping, _ := call(t, cs, "get_live", map[string]any{"id": pingID})
 	if strings.Contains(ping, "BASELINE") {
 		t.Errorf("a ping card has a BASELINE section:\n%s", ping)
+	}
+
+	const profileID = "1796731142-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
+	writeLive(t, root, profileID, "profile", "cpu of web")
+	for i, kind := range []string{"stacks", "core"} {
+		id := fmt.Sprintf("179673115%d-0c09f38d-c8b7-4181-a171-d6c586e4bae9", i)
+		m := liveStacks(kind)
+		m.Mapped = append(m.Mapped, analyse.Mapped{Path: "/tmp/.cache/libhook.so", ID: "sha256:" + strings.Repeat("c", 64)})
+		writeStacks(t, root, id, m)
+	}
+	cs = liveBlSession(t, root, rangeBaseline().obj())
+	for i, kind := range []string{"stacks", "core"} {
+		id := fmt.Sprintf("179673115%d-0c09f38d-c8b7-4181-a171-d6c586e4bae9", i)
+		card, isErr := call(t, cs, "get_live", map[string]any{"id": id})
+		if isErr {
+			t.Fatalf("get_live %s: %s", kind, card)
+		}
+		lines := section(card)
+		if len(lines) == 0 {
+			t.Errorf("no BASELINE section on the %s card:\n%s", kind, card)
+			continue
+		}
+		if want := "BASELINE shop/web-v1, approved by bob. 1 of 3 items differ, 3 not compared."; !strings.HasPrefix(lines[0], want) {
+			t.Errorf("%s: head line %q, want %q", kind, lines[0], want)
+		}
+		if got := hints(strings.Join(lines, "\n")); !slices.Equal(got, []string{"mapped unknown"}) {
+			t.Errorf("%s: hints %q, want mapped unknown:\n%s", kind, got, card)
+		}
+		// The section stays inside the text block of the card.
+		if !strings.HasSuffix(card, "```\n") || strings.Index(card, "BASELINE") > strings.LastIndex(card, "```") {
+			t.Errorf("%s: the section is not inside the text block:\n%s", kind, card)
+		}
+	}
+	if profile, _ := call(t, cs, "get_live", map[string]any{"id": profileID}); strings.Contains(profile, "BASELINE") {
+		t.Errorf("a profile card has a BASELINE section:\n%s", profile)
+	}
+}
+
+// stacksFix is the meta.json of a stacks or a core result, as the Job writes it.
+type stacksFix struct {
+	statsFix
+	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
+	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
+}
+
+// liveStacks is a stacks or a core result of the Deployment web that equals baseBaseline.
+func liveStacks(kind string) stacksFix {
+	m := stacksFix{statsFix: fullStats(), Mapped: baseCrash().Mapped, ExecMemory: &analyse.ExecMemory{}}
+	m.Kind = kind
+	return m
+}
+
+// writeStacks writes the meta.json and the card of a stacks or a core result.
+func writeStacks(t *testing.T, root, id string, m stacksFix) {
+	t.Helper()
+	dir := filepath.Join(root, "live", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := "# corectx snapshot card\n\n```text\nSNAPSHOT stacks of web (go)\nPAUSE    12 ms\n```\n"
+	if m.Kind == "core" {
+		card = "# corectx core card\n\n```text\nCORE     core of web (pid 7)\nPAUSE    80 ms\nSIZE     3.0 MiB\n```\n"
+	}
+	for name, b := range map[string][]byte{"card.md": []byte(card), "meta.json": meta} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestCompareBaselineLiveStacks: BL6 criterion 5. compare_baseline takes the live ID of a
+// stacks or a core result, and compares its build, its mapped files, and its executable
+// memory, as for a crash. The ranges are not compared: this kind has none.
+func TestCompareBaselineLiveStacks(t *testing.T) {
+	for _, kind := range []string{"stacks", "core"} {
+		root := t.TempDir()
+		writeStacks(t, root, liveID, liveStacks(kind))
+		out := compareLive(t, liveBlSession(t, root, rangeBaseline().obj()))
+		if !strings.Contains(out, "No differences.") {
+			t.Errorf("%s: want no differences:\n%s", kind, out)
+		}
+		for name, want := range map[string]string{
+			"build":       "same: go:aaaa",
+			"mapped":      "same: 2 files",
+			"exec memory": "same: 0 with no file, 0 deleted, 0 memfd",
+			"threads":     "not compared: a " + kind + " result has no ranges",
+			"rss":         "not compared: a " + kind + " result has no ranges",
+			"files":       "not compared: a " + kind + " result has no ranges",
+		} {
+			if got := item(out, name); got != want {
+				t.Errorf("%s: %s: %q, want %q:\n%s", kind, name, got, want, out)
+			}
+		}
+
+		m := liveStacks(kind)
+		m.ExecMemory.NoFile = 2
+		m.Mapped = append(m.Mapped, analyse.Mapped{Path: "/lib/libhook.so", ID: "gnu:33"})
+		writeStacks(t, root, liveID, m)
+		out = compareLive(t, liveBlSession(t, root, rangeBaseline().obj()))
+		if got := hints(out); !slices.Equal(got, []string{"exec memory unknown", "mapped unknown"}) {
+			t.Errorf("%s: hints %q, want exec memory unknown and mapped unknown:\n%s", kind, got, out)
+		}
 	}
 }
 
@@ -264,11 +371,13 @@ func TestBaselineSamples(t *testing.T) {
 
 // TestCompareBaselineLiveInputs: BL6 criterion 7. compare_baseline refuses a bad live
 // ID, a live ID when live inspection is off, a namespace that differs from meta.json,
-// another kind than stats, and a stats.json over the size limit.
+// a profile or a ping result (reviewer addition 3), and a stats.json over the size limit.
 func TestCompareBaselineLiveInputs(t *testing.T) {
 	root := statsRoot(t, fullStats(), steady(11, true))
-	const stacksID = "1796731142-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
-	writeLive(t, root, stacksID, "stacks", "web: 3 threads")
+	const profileID = "1796731142-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
+	writeLive(t, root, profileID, "profile", "cpu of web")
+	const pingID = "1796731145-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
+	writeLive(t, root, pingID, "ping", "node a, 9 processes")
 	const bigID = "1796731143-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
 	writeStats(t, root, bigID, fullStats(), steady(11, true))
 	big := append([]byte(`{"samples":[]`), []byte(strings.Repeat(" ", 2<<20)+"}")...)
@@ -284,13 +393,24 @@ func TestCompareBaselineLiveInputs(t *testing.T) {
 		{"shop", "1796731140-0c09f38d", "bad crash ID or live ID"},
 		{"other", liveID, "differs from the namespace of live result " + liveID},
 		{"Shop", liveID, "bad namespace"},
-		{"shop", stacksID, "a stacks result"},
+		{"shop", profileID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result " + profileID + " is a profile result."},
+		{"shop", pingID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result " + pingID + " is a ping result."},
 		{"shop", bigID, "stats.json is over"},
 		{"shop", "1796731144-0c09f38d-c8b7-4181-a171-d6c586e4bae9", "meta.json"},
 	} {
 		out, isErr := call(t, cs, "compare_baseline", map[string]any{"namespace": tc.ns, "id": tc.id})
 		if !isErr || !strings.Contains(out, tc.want) {
 			t.Errorf("namespace %q, id %q: error %t, want %q:\n%s", tc.ns, tc.id, isErr, tc.want, out)
+		}
+	}
+
+	tools, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "compare_baseline" && !strings.Contains(tool.Description, "one stats, stacks, or core result") {
+			t.Errorf("the description of compare_baseline does not name the stacks and core results: %q", tool.Description)
 		}
 	}
 

@@ -41,8 +41,8 @@ type SourceReader interface {
 	Open(ctx context.Context, id, name string) (io.ReadCloser, error)
 }
 
-// recordSource is the part of the meta.json of a crash or a stats result that a
-// recording reads.
+// recordSource is the part of the meta.json of a crash or a live result that a recording
+// reads.
 type recordSource struct {
 	ID string `json:"id"`
 	CrashMeta
@@ -85,8 +85,9 @@ var rangeItems = []struct{ key, item, what, unit string }{
 	{"files", "files", "open files", ""},
 }
 
-// Record builds a proposed baseline from crashes and stats results, prints it, and creates it with no
-// approval. Every input is checked before the call to the API server.
+// Record builds a proposed baseline from crashes and stats, stacks, and core results,
+// prints it, and creates it with no approval. Every input is checked before the call to
+// the API server.
 func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kubernetes.Interface, dyn dynamic.Interface, out io.Writer) error {
 	if err := o.Check(); err != nil {
 		return err
@@ -159,12 +160,8 @@ func readSource(ctx context.Context, src SourceReader, id, namespace string) (*r
 		if err != nil {
 			return nil, err
 		}
-		switch m.Kind {
-		case "stats":
-		case "stacks", "core":
-			return nil, fmt.Errorf("live result %s is a %s result. A baseline from stacks and core results comes in the second PR of BL6. Give crash IDs or stats results", id, m.Kind)
-		default:
-			return nil, fmt.Errorf("live result %s is a %s result, which gives no items for a baseline. Give crash IDs or stats results", id, m.Kind)
+		if !slices.Contains([]string{"stats", "stacks", "core"}, m.Kind) {
+			return nil, fmt.Errorf("live result %s is a %s result, which gives no items for a baseline. Give crash IDs, or live IDs of stats, stacks, or core results", id, m.Kind)
 		}
 		s = recordSource{ID: id, CrashMeta: *m}
 	} else {
@@ -188,18 +185,18 @@ func readSource(ctx context.Context, src SourceReader, id, namespace string) (*r
 // missing names the items that a source needs and does not have. A stats result has no
 // mapped list and no count of executable memory.
 func (s *recordSource) missing() []string {
-	crash := s.Kind == ""
+	maps := s.Kind != "stats" // a crash, a stacks result, or a core result
 	var m []string
 	for _, c := range []struct {
 		bad  bool
 		what string
 	}{
-		{crash && len(s.Mapped) == 0, "no mapped list"},
+		{maps && len(s.Mapped) == 0, "no mapped list"},
 		{s.Owner == nil || s.Owner.Kind == "" || s.Owner.Name == "", "no owner"},
 		{s.Container == "", "no container"},
 		{s.Build == nil || s.Build.ID == "", "no build ID"},
 		{!imageDigest.MatchString(digest(s.ImageID)), "no image digest"},
-		{crash && s.ExecMemory == nil, "no count of executable memory"},
+		{maps && s.ExecMemory == nil, "no count of executable memory"},
 	} {
 		if c.bad {
 			m = append(m, c.what)
@@ -231,8 +228,10 @@ func differ(what string, ids, vals []string) error {
 
 func propose(srcs []*recordSource) (*proposal, error) {
 	for _, s := range srcs {
-		if m := s.missing(); len(m) > 0 && s.Kind != "" {
+		if m := s.missing(); len(m) > 0 && s.Kind == "stats" {
 			return nil, fmt.Errorf("%s has %s. Request a stats result with full, which reads the build of the executable", s.label(), strings.Join(m, ", "))
+		} else if len(m) > 0 && s.Kind != "" {
+			return nil, fmt.Errorf("%s has %s. An older corectx made it, or the Job could not read it", s.label(), strings.Join(m, ", "))
 		} else if len(m) > 0 {
 			return nil, fmt.Errorf("crash %s has %s. An older corectx captured it, or the node agent could not read it", s.ID, strings.Join(m, ", "))
 		}
@@ -276,7 +275,7 @@ func propose(srcs []*recordSource) (*proposal, error) {
 				files[path] = f
 			}
 			if in[path] {
-				return nil, fmt.Errorf("crash %s lists the mapped path %s twice. Record from other crashes", ids[i], path)
+				return nil, fmt.Errorf("%s lists the mapped path %s twice. Record from other sources", s.label(), path)
 			}
 			in[path] = true
 			f.in++
@@ -329,14 +328,22 @@ func propose(srcs []*recordSource) (*proposal, error) {
 	return p, nil
 }
 
-// proposeRanges sets each range that every source has a value for, from the value of a
-// crash and each sample of a stats result. It notes each item that a source lacks, and
-// that all sources are crashes (decision 5).
+// proposeRanges sets each range that every crash and stats source has a value for, from
+// the value of a crash and each sample of a stats result. A stacks or core source gives
+// no ranges. It notes each item that a source lacks, and that all sources are crashes
+// (decision 5).
 func (p *proposal) proposeRanges() {
+	if !slices.ContainsFunc(p.srcs, (*recordSource).givesRanges) {
+		p.notes = append(p.notes, "no range of threads, resident memory, or open files: stacks and core results have none")
+		return
+	}
 	for _, it := range rangeItems {
 		var all []int
 		var lacking []string
 		for _, s := range p.srcs {
+			if !s.givesRanges() {
+				continue
+			}
 			v := s.values(it.item)
 			if len(v) == 0 {
 				lacking = append(lacking, s.ID)

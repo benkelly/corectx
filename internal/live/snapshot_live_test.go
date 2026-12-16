@@ -155,7 +155,9 @@ func TestLiveSnapshotHelper(t *testing.T) {
 	}
 	p, _ := ReadProc(os.DirFS("/proc"), pid)
 	o := SnapshotOptions{MaxPause: time.Minute, Run: hold, Dir: os.TempDir(),
-		Copy: func(int, string) (string, []Skip, error) { return fmt.Sprintf("/proc/%d/exe", pid), nil, nil }}
+		Copy: func(int, string) (string, []byte, []Skip, error) {
+			return fmt.Sprintf("/proc/%d/exe", pid), nil, nil, nil
+		}}
 	_, _, err := SnapshotPID(ctx, os.DirFS("/proc"), pid, p.Start, "test", o, ResultMeta{})
 	fmt.Println("helper:", err)
 	os.Exit(0)

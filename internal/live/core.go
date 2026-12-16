@@ -60,6 +60,7 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 	}
 	linkBinary(proc, pid, root, filepath.Join(o.Dir, "binary"))
 	m.Build = readBuild(ctx, copiedExe(proc, pid, root), o.Deadline)
+	m.Mapped, m.ExecMemory = readMapped(ctx, proc, pid, d.maps, m.Build, root, d.skipped, o.Deadline)
 	size := fmt.Sprintf("%.1f MiB", float64(st.Size())/(1<<20))
 	var b strings.Builder
 	b.WriteString("# corectx core card\n\n```text\n")

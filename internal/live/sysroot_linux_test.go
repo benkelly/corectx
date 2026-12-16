@@ -208,7 +208,7 @@ func TestCopyMappedPaths(t *testing.T) {
 // TestCopyExeOnly: CopyExe copies the executable of a process, and no other mapped file.
 func TestCopyExeOnly(t *testing.T) {
 	dir := t.TempDir()
-	exe, _, err := copyExeOf("/proc", os.Getpid(), dir)
+	exe, _, _, err := copyExeOf("/proc", os.Getpid(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}

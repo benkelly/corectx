@@ -64,6 +64,10 @@ type ResultMeta struct {
 	Owner     *analyse.Owner `json:"owner,omitempty"`
 	Container string         `json:"container,omitempty"`
 	ImageID   string         `json:"imageID,omitempty"`
+	// A stacks or core result lists the executable mappings with their build IDs, and
+	// counts executable memory, with the JSON names of a crash.
+	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
+	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
 }
 
 // PingResult returns the files of a ping result: card.md and meta.json.

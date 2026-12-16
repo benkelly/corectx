@@ -2476,8 +2476,8 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1 to BL5, and the first part of BL6, are built.
-No code exists yet for the other stages.
+This section is a proposal for review. BL1 to BL6 are built. No code exists yet for BL7
+and BL8.
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -2891,7 +2891,8 @@ baseline that a person writes and approves with `kubectl`, before the recorder e
 
 Stop point after BL4. We build BL1 to BL4 first, and use them on the demo. Then Ben
 decides on BL5 to BL8, from what the demo shows. BL4 is built, so the stop point is
-reached. BL8 is the stage most likely to give
+reached. Ben decided on BL5 and BL6, and BL6 is built. So the stop point before BL7 and
+BL8 is reached: they wait for use on a real cluster. BL8 is the stage most likely to give
 false differences, because hot functions and thread roles move with load and traffic.
 The decision is in "Milestones", under M6.
 
@@ -3171,16 +3172,22 @@ and `core` results: their mapped list, their cards, and their live IDs in the re
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
 | 1 | `compare_baseline` takes a live ID of a `stats` result | `TestCompareBaselineLive` |
-| 2 | The stats card from `get_live` has the section. Second PR: the stacks and core cards | `TestLiveCardsBaseline` |
+| 2 | The stats, stacks, and core cards from `get_live` have the section. A ping or a profile card has none | `TestLiveCardsBaseline` |
 | 3 | A `stats` result without `full` names build and mapped files as "not compared", with the reason. Its `files` line has its own reason: a `stats` result without `full` counts no open files | `TestBaselineNotCompared` |
 | 4 | At a `stats` result, each sample is compared with the range. The line counts the samples out of range, and shows the highest or the lowest value, for example `threads expected 6 to 60, 3 of 60 samples above, highest 212` | `TestBaselineSamples` |
-| 5 | Second PR: a `stacks` or `core` result has a mapped list, and compares it | second PR |
+| 5 | A `stacks` or `core` result has a mapped list with build IDs, at most 512, and a count of executable memory in `meta.json`, and compares them. Its ranges are "not compared: a stacks result has no ranges" | `TestLiveMetaMapped`, `TestCompareBaselineLiveStacks` |
 | 6 | `corectx baseline record` takes live IDs of `stats` results, reads `meta.json` and `stats.json` with a size limit, and makes each range from the lowest and the highest sample. It refuses a live source whose namespace differs from `--namespace`. With no mapped list in any source, the proposal has no mapped files, and a note says so | `TestRecordLive` |
 | 7 | `compare_baseline` refuses a bad live ID, a live ID when live inspection is off ("live results need live.enabled"), and a namespace that differs from `meta.json` | `TestCompareBaselineLiveInputs` |
-| 8 | A `stats` result with `full` has a build ID in `meta.json`, and `compare_baseline` for that live ID shows the ranges as compared | `make e2e-kind`: `baseline-live` |
+| 8 | A `stats` result with `full` has a build ID in `meta.json`, and `compare_baseline` for that live ID shows the ranges as compared. A `stacks` result lists the executable with a build ID, and counts executable memory. A recording from two `stats` results and one `stacks` result compares a second `stacks` result with mapped files and executable memory as the same | `make e2e-kind`: `baseline-live` |
+| 9 | A hash of the mapped files that reaches the margin of 30 s before the Job deadline keeps the result: the card, `crash.json` of a `stacks` result, the upload of a `core` result, and a reason for each file with no build ID. The hash starts after the target is resumed, and `PAUSE` does not hold its time | `TestLiveMappedSlowHash`, `TestLiveHashAfterResume` |
+| 10 | A mapped path that the cleaning changes gets a reason and no build ID, as at a crash. Of `/lib/x\x01.so` and `/lib/x?.so`, only the second gets its build ID | `TestLiveMappedCleanedPath` |
+| 11 | `compare_baseline` refuses a `profile` or `ping` result with a message that names the kinds it takes | `TestCompareBaselineLiveInputs` |
+| 12 | `corectx baseline record` takes live IDs of `stacks` and `core` results. They give mapped files and executable memory, a `stats` result gives ranges, and a crash gives both. All sources have the same build. It refuses a `profile` or `ping` result | `TestRecordLiveStacks` |
 
-Criterion 1 got "of a `stats` result", and criterion 2 lost the stacks and core cards,
-because of the split in two PRs. Criteria 4 to 8 are new. The review changed criterion 6:
+Criterion 1 got "of a `stats` result", because of the split in two PRs. The second PR
+moved the stacks and core cards back into criterion 2. Criteria 4 to 8 are new. The
+review of the second PR added criteria 9 to 11, and the second PR added 12 and the
+`stacks` part of 8. The review changed criterion 6:
 a proposal needs no source with a mapped list, so that a baseline can come from `stats`
 results only.
 
@@ -3235,6 +3242,37 @@ What BL6 built, part 1:
   requires `spec.expected.mapped` or `spec.expected.execMemory`.
 - The second PR adds the mapped list of `stacks` and `core` results, their cards, and
   their live IDs in the recorder.
+
+What BL6 built, part 2:
+
+- The `stacks` and `core` Jobs write `mapped` and `exec_memory` to `meta.json`, with the
+  JSON names of a crash. The copy function (`CopyFiles`) returns the text of
+  `/proc/<pid>/maps` that it read, and `readMapped` in `internal/live/snapshot.go` uses
+  that same text with `analyse.ExecMaps`. The Job reads nothing new from the target.
+- `readMapped` runs after the debugger ended and the Job resumed the target, so the hash
+  never adds to the pause. It reads each build ID from the copy with
+  `analyse.ReadBuildIDs`, with the BL1 limits for each file and `MappedHashTotal` for all
+  files. The hash stops `hashMargin` (30 s) before the Job deadline. The result then goes
+  up as normal, and each file with no build ID has the reason, for example `the Job
+  deadline is less than 30 s away`.
+- A path goes through `Clip`, as at a crash. A path that `Clip` changes gets no build ID,
+  so two files that clean to the same text never share one. A file that the copy skipped
+  gets the reason of the copy, for example `not copied: deleted: the file is gone from its
+  path`. The executable gets the build of `build`.
+- `CompareResult` compares the build, the mapped files, and the executable memory of a
+  `stacks` or `core` result as for a crash. Each range is "not compared: a stacks result
+  has no ranges", or the same with `core`.
+- `compare_baseline` takes crash IDs and live IDs of `stats`, `stacks`, and `core`
+  results. Another kind gets `compare_baseline takes crash IDs and live results of the
+  kinds stats, stacks, and core. Live result <id> is a profile result.`
+- `get_live` adds the section at the end of the text block of a `stacks` or `core` card.
+- `corectx baseline record` takes live IDs of `stacks` and `core` results. Such a source
+  needs a mapped list and a count of executable memory, as a crash does. It gives no
+  ranges, so the ranges come from the crash and `stats` sources only. With no such
+  source, the proposal has no ranges, and a note says so. A `profile` or `ping` result
+  gets a message that names the kinds the command takes.
+- The S3 policy of the recorder does not change: it already reads `meta.json` of each
+  live result.
 
 ### BL7: names of environment variables and arguments
 
@@ -3434,8 +3472,8 @@ the reasons stay below, for the record.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 7. **M6 (in progress):** baselines. corectx compares a crash or a live result with the
-   approved, expected state of its app, and gives each difference a hint. BL1 to BL5
-   are built, and the first part of BL6. Next is the second part of BL6.
+   approved, expected state of its app, and gives each difference a hint. BL1 to BL6
+   are built. This is the stop point before BL7 and BL8.
    Decided after the demo on 15 December 2026: BL5 and BL6 go ahead. BL7 and BL8 wait for use on a real cluster. BL7 reads the names of environment variables and arguments, which can reveal private facts, and the demo has no real configuration to judge the value against the risk. BL8 is the stage most likely to give false differences, because hot functions and thread roles move with load, and only real traffic shows that noise.
    - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the
      cards and in `meta.json`.
@@ -3447,9 +3485,10 @@ the reasons stay below, for the record.
      crashes, and a second person approves it with `kubectl`.
    - **BL5 (done):** BL5 is built. A crash records its thread count, resident memory, and
      open files, and the MCP server compares them with the ranges of the baseline.
-   - **BL6 (part 1 done):** `compare_baseline`, the stats card, and the recorder take
-     `stats` results. Each sample compares with the ranges. Part 2 adds `stacks` and
-     `core` results.
+   - **BL6 (done):** BL6 is built. `compare_baseline`, the cards from `get_live`, and the
+     recorder take `stats`, `stacks`, and `core` results. Each sample of a `stats` result
+     compares with the ranges, and a `stacks` or `core` result compares its mapped files
+     and its executable memory.
 
 ## Findings from M2
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/benkelly/corectx/internal/analyse"
@@ -25,8 +26,9 @@ func (h *handlers) crashMeta(ctx context.Context, id string) (*baseline.CrashMet
 	return &m, nil
 }
 
-// resultMeta reads the meta.json of a crash, or of a stats result with its stats.json.
-// It reads a live result with the read key of the live bucket, as get_live does.
+// resultMeta reads the meta.json of a crash, or of a stats, stacks, or core result, and
+// the stats.json of a stats result. It reads a live result with the read key of the live
+// bucket, as get_live does.
 func (h *handlers) resultMeta(ctx context.Context, id string) (*baseline.CrashMeta, error) {
 	if !live.IDPattern.MatchString(id) {
 		return h.crashMeta(ctx, id)
@@ -38,13 +40,13 @@ func (h *handlers) resultMeta(ctx context.Context, id string) (*baseline.CrashMe
 	if err != nil {
 		return nil, errors.New(clean(err.Error(), 300))
 	}
-	if m.Kind != "stats" {
-		return nil, fmt.Errorf("live result %s is a %s result. compare_baseline compares crashes and stats results", id, clean(m.Kind, 16))
+	if !slices.Contains([]string{"stats", "stacks", "core"}, m.Kind) {
+		return nil, fmt.Errorf("compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result %s is a %s result.", id, clean(m.Kind, 16))
 	}
 	return m, nil
 }
 
-// compareResult compares a crash or a stats result with its active baseline, and logs the
+// compareResult compares a crash or a live result with its active baseline, and logs the
 // result. It returns nil if no approved baseline matches.
 func (h *handlers) compareResult(ctx context.Context, id string, m *baseline.CrashMeta) (*baseline.Comparison, []string, error) {
 	if m.Owner == nil || !namespaceName.MatchString(m.Namespace) {
@@ -63,9 +65,9 @@ func (h *handlers) compareResult(ctx context.Context, id string, m *baseline.Cra
 	return c, notes, nil
 }
 
-// withBaseline adds the BASELINE section after the WHERE line of a crash card, and at the
-// end of a stats card. A failed comparison, or another kind of live result, leaves the
-// card as it is.
+// withBaseline adds the BASELINE section after the WHERE line of a crash card, at the end
+// of a stats card, and at the end of the text block of a stacks or core card. A failed
+// comparison, or another kind of live result, leaves the card as it is.
 func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 	if h.baselines == nil {
 		return card
@@ -83,6 +85,9 @@ func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 		return card
 	}
 	sec := c.Section(h.baselines.Show)
+	if before, ok := strings.CutSuffix(card, "\n```\n"); ok && m.Kind != "" {
+		return before + "\n" + sec + "```\n"
+	}
 	if m.Kind != "" {
 		return strings.TrimSuffix(card, "\n") + "\n" + sec
 	}
@@ -97,12 +102,12 @@ func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 
 type compareBaselineArgs struct {
 	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the crash or the live result"`
-	ID        string `json:"id" jsonschema:"crash ID from list_crashes, such as 1796653023-10255, or live ID of a stats result from list_live"`
+	ID        string `json:"id" jsonschema:"crash ID from list_crashes, such as 1796653023-10255, or live ID of a stats, stacks, or core result from list_live"`
 }
 
 func (h *handlers) compareBaseline(ctx context.Context, _ *mcp.CallToolRequest, a compareBaselineArgs) (*mcp.CallToolResult, any, error) {
 	if !crashID.MatchString(a.ID) && !live.IDPattern.MatchString(a.ID) {
-		return nil, nil, fmt.Errorf("bad crash ID or live ID %q: use an ID from list_crashes, or of a stats result from list_live", a.ID)
+		return nil, nil, fmt.Errorf("bad crash ID or live ID %q: use an ID from list_crashes, or of a stats, stacks, or core result from list_live", a.ID)
 	}
 	if !namespaceName.MatchString(a.Namespace) {
 		return nil, nil, fmt.Errorf("bad namespace %q", a.Namespace)

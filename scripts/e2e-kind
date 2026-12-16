@@ -823,8 +823,9 @@ expect allow "compare_baseline on a crash of the new image and build gives a ver
 k -n demo delete deployment crashy --wait=false >/dev/null
 
 echo "== baseline-live"
-# BL6: a baseline from two stats results with full of the Deployment steady, which runs
-# spin and never crashes. A third stats result compares with it.
+# BL6: a baseline from two stats results with full and one stacks result of the
+# Deployment steady, which runs spin and never crashes. A third stats result and a second
+# stacks result compare with it.
 k apply -f - >/dev/null <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -860,14 +861,41 @@ expect allow "a stats result with full of steady, approved by bob, has a build I
 expect allow "a second stats result with full of steady has a build ID in meta.json" live_stats
 s1=$(sed -n 1p "$tmp/live_ids")
 s2=$(sed -n 2p "$tmp/live_ids")
+# live_stacks: a stacks result of steady, approved by bob. It adds the live ID to the file
+# stacks_ids, and checks that meta.json lists spin with a build ID, and has exec_memory.
+# The controller refuses a second stopping inspection of a pod for 60 s, so it waits.
+live_stacks() {
+	if [ -s "$tmp/stacks_done" ]; then
+		left=$((61 - $(date +%s) + $(cat "$tmp/stacks_done")))
+		[ "$left" -le 0 ] || sleep "$left"
+	fi
+	pod=$(k -n demo get pod -l app=steady -o jsonpath='{.items[0].metadata.name}')
+	ans=$(mcp_call snapshot_stacks "{\"namespace\":\"demo\",\"pod\":\"$pod\",\"reason\":\"e2e\"}")
+	name=$(echo "$ans" | grep -o 'Request stacks-[a-z0-9]*' | head -1 | cut -d' ' -f2)
+	id=$(echo "$ans" | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}' | head -1)
+	[ -n "$name" ] && [ -n "$id" ] || return 1
+	uid=$(k -n demo get inspectrequest "$name" -o jsonpath='{.status.podUID}')
+	as bob -n demo patch inspectrequest "$name" --type merge \
+		-p "{\"spec\":{\"approval\":{\"by\":\"bob\",\"podUID\":\"$uid\"}}}" >/dev/null || return 1
+	phase "$name" | cut -c1-120
+	date +%s >"$tmp/stacks_done"
+	m=$(k -n corectx exec deploy/s3 -- cat "/data/corectx-live/live/$id/meta.json" | tr -d ' \n') || return 1
+	echo "$id" >>"$tmp/stacks_ids"
+	echo "$m" | grep -o '{"path":"[^"]*/spin","exe":true,"id":"[^"]*"' | cut -c1-120
+	echo "$m" | grep -o '"exec_memory":{[^}]*}'
+	echo "$m" | grep -q '{"path":"[^"]*/spin","exe":true,"id":"gnu:' && echo "$m" | grep -q '"exec_memory":{"no_file":'
+}
+: >"$tmp/stacks_ids"
+expect allow "a stacks result of steady lists spin with a build ID, and counts executable memory" live_stacks
+st1=$(sed -n 1p "$tmp/stacks_ids")
 # The recorder reads the live bucket with the read key of the demo.
 record_live() {
 	KUBECONFIG=$tmp/kubeconfig S3_ENDPOINT=127.0.0.1:17070 S3_ACCESS_KEY=corectx-agent S3_SECRET_KEY=corectx-agent-secret \
 		CORECTX_LIVE_BUCKET=corectx-live CORECTX_LIVE_S3_ACCESS_KEY=corectx-mcp CORECTX_LIVE_S3_SECRET_KEY=corectx-mcp-secret \
-		"$tmp/corectx" baseline record --namespace demo --name steady-v1 --from "$s1" --from "$s2" >"$tmp/proposal" || return 1
-	grep -E '^(RANGES|NOTE)' "$tmp/proposal"
+		"$tmp/corectx" baseline record --namespace demo --name steady-v1 --from "$s1" --from "$s2" --from "$st1" >"$tmp/proposal" || return 1
+	grep -E '^(RANGES|EXEC|NOTE|MAPPED)' "$tmp/proposal"
 }
-expect allow "the kind admin records a baseline from two stats results" record_live
+expect allow "the kind admin records a baseline from two stats results and a stacks result" record_live
 expect allow "bob approves the baseline of steady" bapprove bob steady-v1 bob "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 expect allow "a third stats result with full of steady has a build ID in meta.json" live_stats
 # ranges_compared: compare_baseline on the third result compares threads, rss, and files.
@@ -880,6 +908,18 @@ ranges_compared() {
 	done
 }
 expect allow "compare_baseline on a third stats result shows threads, rss, and files as compared" ranges_compared
+expect allow "a second stacks result of steady lists spin with a build ID, and counts executable memory" live_stacks
+# mapped_same: compare_baseline on the second stacks result shows the mapped files and
+# the executable memory as the same.
+mapped_same() {
+	ans=$(mcp_call compare_baseline "{\"namespace\":\"demo\",\"id\":\"$(sed -n 2p "$tmp/stacks_ids")\"}")
+	echo "$ans" | grep -o 'BASELINE [^\\]*' | head -1
+	for item in mapped "exec memory"; do
+		echo "$ans" | grep -o "  $item  *[^\\]*" | head -1
+		echo "$ans" | grep -q "  $item  *same" || return 1
+	done
+}
+expect allow "compare_baseline on a second stacks result shows mapped files and exec memory as the same" mapped_same
 k -n demo delete deployment steady --wait=false >/dev/null
 
 kill "$pf"

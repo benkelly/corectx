@@ -43,7 +43,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.dumpRate` | `128Mi` | bytes each second for the core pause estimate. The estimate uses the resident size plus swap. gdb can hold the target for twice the estimate plus 1 s, and never later than 270 seconds, 30 s under the core Job deadline. The Job refuses a dump when that time is over the liveness budget |
 | `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The MCP server drops a cached live core after the same time. The chart and the controller refuse a shorter value than the longest Job deadline plus the shortest prune gap |
 | `live.controller.resources` | `{}` | controller resources |
-| `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. The MCP server then compares each crash and each `stats` result with the approved baseline of its workload: the card gets a `BASELINE` section, and the tool `compare_baseline` shows each item. A `stats` result needs `live.enabled`. `stacks` and `core` results come in a later version |
+| `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. The MCP server then compares each crash, and each `stats`, `stacks`, and `core` result, with the approved baseline of its workload: the card gets a `BASELINE` section, and the tool `compare_baseline` shows each item. A live result needs `live.enabled` |
 | `baselines.compare` | `[build, mapped, threads, rss, files]` | the items to compare: `build`, `mapped`, `threads`, `rss`, `files`, `names`, `hotFunctions`, `threadRoles`. A baseline can add items, never remove them |
 | `baselines.names` | `false` | compare the names of environment variables and arguments. Off by default, because of the privacy risk |
 | `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. The low end is the minimum × (1 − tolerance), rounded down and never below 0. The high end is the maximum × (1 + tolerance), rounded up. So 12 to 40 threads at 50% gives 6 to 60. A baseline can set a smaller value in `spec.tolerance`, never a larger one |
@@ -218,24 +218,28 @@ resource type. Kubernetes then deletes every `InspectBaseline` object in the clu
 
 ## Record and approve a baseline
 
-`corectx baseline record` proposes a baseline from crashes and `stats` results of one
-workload. It reads `meta.json` of each crash from S3 with your own keys, as
-`corectx mcp --stdio` does. For a `stats` result, it reads `meta.json` and `stats.json`
-from `live/<id>/`, with the read key of `CORECTX_LIVE_BUCKET` if you set it. It creates
+`corectx baseline record` proposes a baseline from crashes and `stats`, `stacks`, and
+`core` results of one workload. It reads `meta.json` of each crash from S3 with your own keys, as
+`corectx mcp --stdio` does. For a live result, it reads `meta.json`, and for a `stats`
+result also `stats.json`, from `live/<id>/`, with the read key of `CORECTX_LIVE_BUCKET` if you set it. It creates
 the `InspectBaseline` object with your own kubeconfig, in the context
 `CORECTX_KUBE_CONTEXT` or the current context. You need the role
 `corectx-baseline-recorder` in the namespace.
 
-The command takes 20 sources at most: crash IDs, and live IDs of `stats` results. It
-refuses a live ID of a `stacks` or `core` result: a later version adds them. A `stats`
-result must have run with `full`, because only then does it read the build ID. All
+The command takes 20 sources at most: crash IDs, and live IDs of `stats`, `stacks`, and
+`core` results. It refuses a `profile` or `ping` result. A `stats` result must have run
+with `full`, because only then does it read the build ID. A `stacks` or `core` result
+gives mapped files and executable memory, and no ranges. A `stats` result gives ranges.
+A crash gives both. All
 sources must have the same owner, container, build ID, and image digest, and each
 mapped file must have one build ID. A crash that an older corectx captured has no owner and no mapped list, so the
 command refuses it. The proposal holds the image digest, the build, the union of the
 mapped files, and the lowest and the highest count of executable memory with no file,
 of a deleted file, and of a memfd. It also holds the lowest and the highest thread count,
 resident memory in MiB, and count of open files, of each crash and of each sample of a
-`stats` result. If a source has no value for one of these, the proposal has no range for
+`stats` result. A `stacks` or `core` source does not count for these ranges. If all
+sources are `stacks` or `core` results, the proposal has no ranges, and a note says so.
+If a crash or `stats` source has no value for one of these, the proposal has no range for
 it, and a note names the source. If all sources are crashes, the proposal also notes that
 ranges from `stats` results are better, because a crash shows the process in a bad state.
 
@@ -394,7 +398,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
 | `CORECTX_KUBE_CONTEXT` | mcp, record | current context | in stdio mode and for `corectx baseline record`, the kubeconfig context for the live tools and the baselines |
-| `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards and `stats` cards, and lists `compare_baseline`. `baselines.enabled` |
+| `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards and to `stats`, `stacks`, and `core` cards, and lists `compare_baseline`. `baselines.enabled` |
 | `CORECTX_BASELINES_COMPARE` | mcp | `["build","mapped","threads","rss","files"]` | `baselines.compare`, as a JSON list. A value that is not a JSON list turns the comparison off |
 | `CORECTX_BASELINES_SHOW` | mcp | `["config","version","unknown"]` | `baselines.show`, as a JSON list |
 | `CORECTX_BASELINES_NAMES` | mcp | not set | `baselines.names` |

@@ -52,7 +52,7 @@ func (f *profileRun) run(_ context.Context, name string, args []string, _ string
 
 func profileOpts(f *profileRun) ProfileOptions {
 	return ProfileOptions{Seconds: 3, Run: f.run, Dir: "/tmp/profile",
-		Copy: func(int, string) (string, []Skip, error) { return "/proc/7/exe", nil, nil }}
+		Copy: func(int, string) (string, []byte, []Skip, error) { return "/proc/7/exe", nil, nil, nil }}
 }
 
 // TestProfileFolded: profile.folded has one stack and its count on each line, for flame
@@ -157,7 +157,7 @@ func TestProfilePIDChanges(t *testing.T) {
 		o := profileOpts(f)
 		change := func() { p.set(7, 1, "other", 999, 1, 1, 1, 1, 1) }
 		if when == "copy" {
-			o.Copy = func(int, string) (string, []Skip, error) { change(); return "/proc/7/exe", nil, nil }
+			o.Copy = func(int, string) (string, []byte, []Skip, error) { change(); return "/proc/7/exe", nil, nil, nil }
 		} else {
 			o.Run = func(ctx context.Context, name string, args []string, in string) (string, error) {
 				if args[0] == "record" {

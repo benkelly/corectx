@@ -15,17 +15,17 @@ import (
 
 // copyExe returns a Copy that writes body where CopyMapped puts the executable: under its
 // path in the container. The fake /proc links 7/exe to that path.
-func copyExe(t *testing.T, p *fakeProc, body []byte) func(int, string) (string, []Skip, error) {
+func copyExe(t *testing.T, p *fakeProc, body []byte) func(int, string) (string, []byte, []Skip, error) {
 	t.Helper()
 	if err := os.Symlink("/usr/bin/checkout", filepath.Join(p.dir, "7", "exe")); err != nil {
 		t.Fatal(err)
 	}
-	return func(_ int, dir string) (string, []Skip, error) {
+	return func(_ int, dir string) (string, []byte, []Skip, error) {
 		dst := filepath.Join(dir, "usr", "bin", "checkout")
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
-		return dst, nil, os.WriteFile(dst, body, 0o755)
+		return dst, nil, nil, os.WriteFile(dst, body, 0o755)
 	}
 }
 

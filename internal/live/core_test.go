@@ -48,7 +48,7 @@ func TestSnapshotCorePause(t *testing.T) {
 		d := &fakeDebugger{}
 		o := coreOpts(t, d, exe, 3<<20)
 		copied := ""
-		o.Copy = func(_ int, dir string) (string, []Skip, error) { copied = dir; return exe, nil, nil }
+		o.Copy = func(_ int, dir string) (string, []byte, []Skip, error) { copied = dir; return exe, nil, nil, nil }
 		files, summary, err := Core(t.Context(), p.fs(), cid, "", o, coreMeta)
 		if err != nil {
 			t.Fatalf("%s: %v", exe, err)
@@ -373,9 +373,9 @@ func TestCoreResult(t *testing.T) {
 		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 3, 100)
 		os.Symlink("/app/target", filepath.Join(p.dir, "7", "exe"))
 		o := coreOpts(t, &fakeDebugger{}, "/bin/sh", 1<<20)
-		o.Copy = func(_ int, dir string) (string, []Skip, error) {
+		o.Copy = func(_ int, dir string) (string, []byte, []Skip, error) {
 			os.MkdirAll(filepath.Join(dir, "app"), 0o755)
-			return "/bin/sh", nil, os.WriteFile(filepath.Join(dir, "app", "target"), []byte("ELF-target"), 0o600)
+			return "/bin/sh", nil, nil, os.WriteFile(filepath.Join(dir, "app", "target"), []byte("ELF-target"), 0o600)
 		}
 		var sent string
 		var layout []string
