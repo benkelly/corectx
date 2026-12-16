@@ -586,6 +586,26 @@ func TestRecordLive(t *testing.T) {
 			t.Errorf("no note on the mapped files:\n%s", out)
 		}
 	})
+	// A source with no value for an item gives no range for it, and a note that names the
+	// source, as for a crash with no value.
+	t.Run("a stats result with no samples", func(t *testing.T) {
+		c := recCrash(recIDs[0])
+		c.Threads, c.RSSKB, c.Files = ptr(12), ptr(int64(60<<10)), ptr(10)
+		e := newRecEnv(t, c)
+		e.addStats(t, liveIDs[0], fullStats(), [3]int64{8, 50 << 10, 9})
+		e.addStats(t, liveIDs[1], fullStats())
+		if err := e.run(recOpts(recIDs[0], liveIDs[0], liveIDs[1])); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := e.created(t)["expected"].(map[string]any)["ranges"]; ok {
+			t.Errorf("ranges %v, want none", got)
+		}
+		for _, what := range []string{"threads", "resident memory", "open files"} {
+			if want := "no range of " + what + ": no value in " + liveIDs[1]; !strings.Contains(e.out.String(), want) {
+				t.Errorf("no note %q:\n%s", want, e.out.String())
+			}
+		}
+	})
 	for _, c := range []struct {
 		name string
 		mut  func(*recEnv, *statsFix)

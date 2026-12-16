@@ -215,6 +215,14 @@ func TestBaselineNotCompared(t *testing.T) {
 		}
 	}
 
+	// A stats.json with no samples gives no range, and no panic.
+	out = compareLive(t, liveBlSession(t, statsRoot(t, fullStats(), nil), rangeBaseline().obj()))
+	for _, name := range []string{"threads", "rss", "files"} {
+		if got, want := item(out, name), "not compared: the result has no samples"; got != want {
+			t.Errorf("no samples: %s: %q, want %q:\n%s", name, got, want, out)
+		}
+	}
+
 	// A baseline recorded from stats results only has no mapped files.
 	b := rangeBaseline()
 	b.Mapped = nil

@@ -82,10 +82,12 @@ type bl struct {
 
 func ago(d time.Duration) time.Time { return time.Now().Add(-d).UTC().Truncate(time.Second) }
 
-// baseBaseline matches baseCrash, approved one hour ago.
+// baseBaseline matches baseCrash, approved one hour ago. Its execMemory is 0 for each
+// kind, as the recorder writes it from crashes with no such memory.
 func baseBaseline() bl {
 	return bl{Name: "web-v1", Approved: ago(time.Hour), Image: digA, Build: "go:aaaa",
-		Mapped: [][2]string{{"/app", "go:aaaa"}, {"/lib/libc.so.6", "gnu:11"}}}
+		Mapped: [][2]string{{"/app", "go:aaaa"}, {"/lib/libc.so.6", "gnu:11"}},
+		Exec:   map[string]any{"noFile": rng(0, 0), "deleted": rng(0, 0), "memfd": rng(0, 0)}}
 }
 
 func (b bl) obj() *unstructured.Unstructured {
@@ -448,7 +450,8 @@ func TestBaselineChoice(t *testing.T) {
 }
 
 // TestBaselineExecNoFile: a count above the range of the baseline gives unknown with its
-// fact line. A JIT fixture within its range gives no line.
+// fact line. A JIT fixture within its range gives no line. A part missing from execMemory
+// counts as 0. A baseline with no execMemory at all does not compare it.
 func TestBaselineExecNoFile(t *testing.T) {
 	rng := func(lo, hi int64) map[string]any { return map[string]any{"min": lo, "max": hi} }
 	for _, tc := range []struct {
@@ -460,8 +463,10 @@ func TestBaselineExecNoFile(t *testing.T) {
 	}{
 		{"no file, above the range", analyse.ExecMemory{NoFile: 5}, map[string]any{"noFile": rng(0, 2)},
 			[]string{"exec memory unknown"}, "expected 0 to 2 regions with no file, seen 5"},
-		{"a memfd, no range in the baseline", analyse.ExecMemory{Memfd: 1}, nil,
+		{"a memfd, no memfd range in the baseline", analyse.ExecMemory{Memfd: 1}, map[string]any{"noFile": rng(0, 2)},
 			[]string{"exec memory unknown"}, "expected 0 memfd regions, seen 1"},
+		{"a JIT, a baseline with no execMemory", analyse.ExecMemory{NoFile: 6, Memfd: 1}, nil,
+			nil, "exec memory  not compared: the baseline has no count of executable memory"},
 		{"a deleted file", analyse.ExecMemory{Deleted: 2}, map[string]any{"deleted": rng(1, 1)},
 			[]string{"exec memory unknown"}, "expected 1 deleted file regions, seen 2"},
 		{"a JIT within its range", analyse.ExecMemory{NoFile: 6, Memfd: 1}, map[string]any{"noFile": rng(1, 8), "memfd": rng(0, 2)},
