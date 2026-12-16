@@ -3017,8 +3017,9 @@ What BL3 built:
   `CORECTX_LIVE_OWNER_NAME`, and `CORECTX_LIVE_IMAGE_ID` to the Job, and `ResultMeta`
   has `owner`, `container`, and `imageID`.
 - The schema of BL2 had no place for the count range of executable memory. BL3 adds
-  `spec.expected.execMemory` with `noFile`, `deleted`, and `memfd`. A missing range means
-  0.
+  `spec.expected.execMemory` with `noFile`, `deleted`, and `memfd`. Inside `execMemory`,
+  a missing range means 0. BL6 added: a baseline with no `execMemory` at all gives "not
+  compared: the baseline has no count of executable memory".
 - The baseline types, the comparison, and the recorder of BL4 are in `internal/baseline`.
   The tool `compare_baseline` and the card section are in `internal/mcpserver/compare.go`.
 - The MCP server lists `compare_baseline` only with `baselines.enabled`. It compares the
@@ -3223,7 +3224,13 @@ What BL6 built, part 1:
   no items. A range comes from all values of all sources. The note of decision 5 shows
   only when all sources are crashes. A mark on a mapped file counts the sources with a
   mapped list. With no count of executable memory in any source, the proposal has no
-  `execMemory`, and a note says so.
+  `execMemory`, and a note says so. So a baseline from `stats` results only does not
+  compare executable memory: the comparison shows "not compared: the baseline has no
+  count of executable memory". A part missing inside `execMemory` still counts as 0.
+- `ReadLive` refuses a bad live ID before any read of the store. A `stats.json` with no
+  samples gives no values. The comparison shows each range as "not compared: the result
+  has no samples". The recorder follows the rule of BL5: a source with no value for an
+  item gives no range for that item, and a note names the source.
 - The schema and the admission policy of `InspectBaseline` need no change: neither
   requires `spec.expected.mapped` or `spec.expected.execMemory`.
 - The second PR adds the mapped list of `stacks` and `core` results, their cards, and

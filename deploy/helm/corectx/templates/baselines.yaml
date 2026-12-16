@@ -144,7 +144,8 @@ spec:
                             {{- include "corectx.buildID" . | nindent 28 }}
                     execMemory:
                       # Counts of executable mappings with no file, of a deleted file,
-                      # and of a memfd. A missing range means 0.
+                      # and of a memfd. A missing range means 0. With no execMemory,
+                      # the MCP server does not compare executable memory.
                       type: object
                       properties:
                         noFile:

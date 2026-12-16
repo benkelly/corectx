@@ -200,8 +200,9 @@ Each string has a pattern and a maximum length. A build ID is `gnu:<hex>`, `go:<
 `sha256:<hex>`. A path has 300 characters at most. A baseline lists 512 mapped files and
 20 sources at most. A source is a crash ID or a live ID. A range with `min` over `max` is
 refused. `spec.expected.execMemory` holds the ranges of executable memory with no file
-(`noFile`), of a deleted file (`deleted`), and of a memfd (`memfd`). A missing range
-means 0.
+(`noFile`), of a deleted file (`deleted`), and of a memfd (`memfd`). Inside
+`execMemory`, a missing range means 0. A baseline with no `execMemory` does not compare
+executable memory.
 
 To name the owner of a pod, the node agent and the controller can get ReplicaSets in
 every namespace. The chart gives both roles this right, also without
@@ -240,8 +241,13 @@ ranges from `stats` results are better, because a crash shows the process in a b
 
 A `stats` result has no mapped list and no count of executable memory. If no source has
 a mapped list, the proposal has no mapped files, and a note says so. The comparison then
-shows the mapped files as "not compared". The same applies to executable memory, but a
-missing range of executable memory counts as 0 in the comparison.
+shows the mapped files as "not compared". The same applies to executable memory: with no
+count in any source, the proposal has no `execMemory`, and the comparison shows
+executable memory as "not compared".
+
+A `stats` result with no samples gives no value. The proposal then has no range of
+threads, resident memory, or open files, and a note names the source. The comparison
+shows each range of such a result as "not compared: the result has no samples".
 
 The recorder needs no other right on the live bucket. On AWS S3, give the key of the
 recorder this policy, with only `meta.json` and `stats.json` of live results:
