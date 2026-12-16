@@ -88,7 +88,8 @@ const (
 // baselineItems are the items of a baseline, in the order of a result.
 var baselineItems = []string{"build", "mapped", "threads", "rss", "files", "names", "hotFunctions", "threadRoles"}
 
-// CrashMeta is the part of the meta.json of a crash that a comparison reads.
+// CrashMeta is the part of the meta.json of a crash that a comparison reads. ReadLive
+// fills it from a live result.
 type CrashMeta struct {
 	Namespace  string              `json:"namespace"`
 	Container  string              `json:"container"`
@@ -100,7 +101,11 @@ type CrashMeta struct {
 	Threads    *int                `json:"threads"`
 	RSSKB      *int64              `json:"rss_kb"`
 	Files      *int                `json:"files"`
+	Kind       string              `json:"-"` // the kind of a live result, such as stats. Empty for a crash
+	Samples    []Sample            `json:"-"` // the samples of a stats result
 }
+
+func (m *CrashMeta) kind() string { return cmp.Or(m.Kind, "crash") }
 
 type countRange struct {
 	Min int `json:"min"`
@@ -239,9 +244,9 @@ func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*appro
 	return &active[0], notes
 }
 
-// CompareCrash compares m with its active baseline. It returns nil if no approved
-// baseline matches.
-func (o *Baselines) CompareCrash(ctx context.Context, m *CrashMeta, now time.Time) (*Comparison, []string, error) {
+// CompareResult compares a crash or a live result with its active baseline. It returns nil if
+// no approved baseline matches.
+func (o *Baselines) CompareResult(ctx context.Context, m *CrashMeta, now time.Time) (*Comparison, []string, error) {
 	list, err := o.Dyn.Resource(Resource).Namespace(m.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, nil, err
@@ -326,34 +331,41 @@ func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 			c.compareExec(b, m)
 		case "threads", "rss", "files":
 			r := o.rangeOf(b, m, item)
-			if c.otherBuild || r.seen == nil {
-				c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, c.otherBuild)})
-				break
+			switch {
+			case m.Kind == "stats" && !compared:
+				c.items = append(c.items, itemState{item, "not compared: no build ID, and no image digest on one side"})
+				continue
+			case c.otherBuild || len(r.seen) == 0:
+				c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, m, c.otherBuild)})
+				continue
 			}
 			// A range differs for config only with the same build and the same image.
 			h := hint{item: item, fact: fact, class: "unknown", rank: 4}
 			if same && img != "" && img == wantImg {
 				h.fact, h.class, h.rank = "", "config", 3
 			}
-			c.compareRange(r, h)
+			c.compareRange(r, h, m.Kind == "stats")
 		default:
-			c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, c.otherBuild)})
+			c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, m, c.otherBuild)})
 		}
 	}
 	slices.SortStableFunc(c.hints, func(x, y hint) int { return x.rank - y.rank })
 	return c
 }
 
-func (o *Baselines) notCompared(item string, otherBuild bool) string {
+func (o *Baselines) notCompared(item string, m *CrashMeta, otherBuild bool) string {
 	switch {
 	case otherBuild:
 		return "other build"
 	case item == "names" && !o.Names:
 		return "baselines.names is off"
+	case item == "files" && m.Kind == "stats" && !m.full():
+		return "a stats result without full counts no open files"
 	}
-	return map[string]string{"threads": "a crash result has no thread count", "rss": "a crash result has no resident memory",
-		"files": "a crash result has no count of open files", "names": "a crash result has no names",
-		"hotFunctions": "a crash result has no profile", "threadRoles": "a crash result has no thread roles"}[item]
+	k := "a " + m.kind() + " result"
+	return map[string]string{"threads": k + " has no thread count", "rss": k + " has no resident memory",
+		"files": k + " has no count of open files", "names": k + " has no names",
+		"hotFunctions": k + " has no profile", "threadRoles": k + " has no thread roles"}[item]
 }
 
 func shortID(id string) string {
@@ -369,6 +381,13 @@ func (c *Comparison) compareBuild(b *baseline, m *CrashMeta, same, compared bool
 		seen = m.Build.ID
 	}
 	switch {
+	case m.Kind == "stats" && seen == "":
+		reason := "no build ID"
+		if m.Build != nil && m.Build.None != "" {
+			reason = cutRunes(analyse.Clip(m.Build.None), 120)
+		}
+		c.items = append(c.items, itemState{"build", "not compared: " + reason})
+		return
 	case !compared:
 		c.items = append(c.items, itemState{"build", "not compared: no build ID and no image digest on one side"})
 		return
@@ -397,8 +416,19 @@ func outsideImage(path string) bool {
 }
 
 func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
-	if len(m.Mapped) == 0 || len(b.Spec.Expected.Mapped) == 0 {
-		c.items = append(c.items, itemState{"mapped", "not compared: no mapped files in the result or the baseline"})
+	reason := ""
+	switch {
+	case len(b.Spec.Expected.Mapped) == 0:
+		reason = "the baseline has no mapped files"
+	case m.Kind == "stats" && m.full():
+		reason = "a stats result copies only the executable"
+	case m.Kind == "stats":
+		reason = "a stats result without full reads no executable"
+	case len(m.Mapped) == 0:
+		reason = "the result has no mapped files"
+	}
+	if reason != "" {
+		c.items = append(c.items, itemState{"mapped", "not compared: " + reason})
 		return
 	}
 	want := map[string]string{}
@@ -451,7 +481,11 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
 
 func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {
 	if m.ExecMemory == nil {
-		c.items = append(c.items, itemState{"exec memory", "not compared: the result has no count"})
+		reason := "the result has no count"
+		if m.Kind == "stats" {
+			reason = "a stats result has no count of executable memory"
+		}
+		c.items = append(c.items, itemState{"exec memory", "not compared: " + reason})
 		return
 	}
 	n := len(c.hints)
@@ -480,9 +514,9 @@ func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {
 	c.items = append(c.items, itemState{"exec memory", state})
 }
 
-// seenRange is one range item of a result: the value, the widened range, and the unit.
+// seenRange is one range item of a result: the values, the widened range, and the unit.
 type seenRange struct {
-	seen *int
+	seen []int
 	want *countRange
 	unit string
 }
@@ -494,16 +528,14 @@ func (o *Baselines) rangeOf(b *baseline, m *CrashMeta, item string) seenRange {
 	t := b.Spec.Tolerance
 	var s seenRange
 	var own string
+	s.seen = m.values(item)
 	switch item {
 	case "threads":
-		s.seen, s.want, own = m.Threads, r.Threads, t.Threads
+		s.want, own = r.Threads, t.Threads
 	case "rss":
-		if m.RSSKB != nil {
-			s.seen = new(int(RSSMiB(*m.RSSKB)))
-		}
 		s.want, own, s.unit = r.RSSMiB, t.RSS, " MiB"
 	case "files":
-		s.seen, s.want, own = m.Files, r.Files, t.Files
+		s.want, own = r.Files, t.Files
 	}
 	p, ok := o.Tolerance[item]
 	if !ok {
@@ -518,18 +550,48 @@ func (o *Baselines) rangeOf(b *baseline, m *CrashMeta, item string) seenRange {
 	return s
 }
 
-func (c *Comparison) compareRange(s seenRange, h hint) {
+// compareRange compares the value of a crash, or each sample of a stats result, with the
+// range.
+func (c *Comparison) compareRange(s seenRange, h hint, samples bool) {
 	if s.want == nil {
 		c.items = append(c.items, itemState{h.item, "not compared: the baseline has no range"})
 		return
 	}
 	expected := fmt.Sprintf("%d to %d%s", s.want.Min, s.want.Max, s.unit)
-	if *s.seen >= s.want.Min && *s.seen <= s.want.Max {
-		c.items = append(c.items, itemState{h.item, fmt.Sprintf("same: %d%s, expected %s", *s.seen, s.unit, expected)})
+	if !samples {
+		v := s.seen[0]
+		if v >= s.want.Min && v <= s.want.Max {
+			c.items = append(c.items, itemState{h.item, fmt.Sprintf("same: %d%s, expected %s", v, s.unit, expected)})
+			return
+		}
+		c.items = append(c.items, itemState{h.item, "different"})
+		h.what = fmt.Sprintf("expected %s seen %d%s", expected, v, s.unit)
+		c.hints = append(c.hints, h)
 		return
 	}
+	n, above, below := len(s.seen), 0, 0
+	for _, v := range s.seen {
+		if v > s.want.Max {
+			above++
+		}
+		if v < s.want.Min {
+			below++
+		}
+	}
+	lo, hi := slices.Min(s.seen), slices.Max(s.seen)
+	if above+below == 0 {
+		c.items = append(c.items, itemState{h.item, fmt.Sprintf("same: %d samples from %d to %d%s, expected %s", n, lo, hi, s.unit, expected)})
+		return
+	}
+	parts := []string{"expected " + expected}
+	if above > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d samples above, highest %d%s", above, n, hi, s.unit))
+	}
+	if below > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d samples below, lowest %d%s", below, n, lo, s.unit))
+	}
 	c.items = append(c.items, itemState{h.item, "different"})
-	h.what = fmt.Sprintf("expected %s seen %d%s", expected, *s.seen, s.unit)
+	h.what = strings.Join(parts, ", ")
 	c.hints = append(c.hints, h)
 }
 

@@ -48,7 +48,7 @@ const usage = `usage:
   corectx inspect core                     inspection Job: a core of one process of a container, to S3
   corectx inspect profile                  inspection Job: a CPU profile of one process of a container
   corectx baseline record --namespace NS --name NAME --from ID [--from ID ...] [--replaces NAME] [--dry-run]
-                                           propose a baseline from crashes, with your S3 keys and kubeconfig`
+                                           propose a baseline from crashes and stats results, with your S3 keys and kubeconfig`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -213,7 +213,7 @@ func recordBaseline(args []string) {
 	fs := flag.NewFlagSet("corectx baseline record", flag.ContinueOnError)
 	fs.StringVar(&o.Namespace, "namespace", "", "namespace of the crashes and of the baseline")
 	fs.StringVar(&o.Name, "name", "", "name of the new baseline")
-	fs.Var((*sourcesFlag)(&o.From), "from", "crash ID of a source; repeat it for each source, at most 20")
+	fs.Var((*sourcesFlag)(&o.From), "from", "crash ID, or live ID of a stats result, of a source; repeat it for each source, at most 20")
 	fs.StringVar(&o.Replaces, "replaces", "", "name of the baseline of the old version")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the proposal, and create nothing")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
@@ -227,6 +227,8 @@ func recordBaseline(args []string) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	store := mcpserver.S3Store{Client: client, Bucket: bucket}
+	withLiveBucket(&store)
 	cfg, where, err := kubeConfig(true)
 	if err != nil {
 		log.Fatal(err)
@@ -242,7 +244,7 @@ func recordBaseline(args []string) {
 	log.Printf("baseline record: %s, API server %s", where, cfg.Host)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := baseline.Record(ctx, o, mcpserver.S3Store{Client: client, Bucket: bucket}, kube, dyn, os.Stdout); err != nil {
+	if err := baseline.Record(ctx, o, store, kube, dyn, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "corectx:", err)
 		cancel()
 		os.Exit(1)
@@ -432,6 +434,25 @@ func logging(ctx context.Context, service string, out io.Writer) (*slog.Logger, 
 	return events, jsonLogs, shutdown
 }
 
+// withLiveBucket reads live/ from CORECTX_LIVE_BUCKET with the read key of the live
+// bucket, if the variable is set. The MCP server and the recorder use it.
+func withLiveBucket(store *mcpserver.S3Store) {
+	b := os.Getenv("CORECTX_LIVE_BUCKET")
+	if b == "" {
+		return
+	}
+	key, secret := os.Getenv("CORECTX_LIVE_S3_ACCESS_KEY"), os.Getenv("CORECTX_LIVE_S3_SECRET_KEY")
+	if key == "" || secret == "" {
+		log.Fatal("CORECTX_LIVE_BUCKET is set, so CORECTX_LIVE_S3_ACCESS_KEY and CORECTX_LIVE_S3_SECRET_KEY must be set: the read key of the live bucket")
+	}
+	var err error
+	store.LiveBucket = b
+	if store.Live, err = minio.New(os.Getenv("S3_ENDPOINT"), &minio.Options{
+		Creds: credentials.NewStaticV4(key, secret, ""), Secure: os.Getenv("S3_SECURE") == "true"}); err != nil {
+		log.Fatal(err)
+	}
+}
+
 // newMCPServer builds the MCP server from the S3_* variables. CORECTX_CACHE overrides
 // the cache folder.
 func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mcp.Server {
@@ -447,17 +468,7 @@ func newMCPServer(defaultCache string, stdio bool, pruneCtx context.Context) *mc
 		log.Fatal(err)
 	}
 	store := mcpserver.S3Store{Client: client, Bucket: bucket, MaxCoreData: envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi")}
-	if b := os.Getenv("CORECTX_LIVE_BUCKET"); b != "" {
-		key, secret := os.Getenv("CORECTX_LIVE_S3_ACCESS_KEY"), os.Getenv("CORECTX_LIVE_S3_SECRET_KEY")
-		if key == "" || secret == "" {
-			log.Fatal("CORECTX_LIVE_BUCKET is set, so CORECTX_LIVE_S3_ACCESS_KEY and CORECTX_LIVE_S3_SECRET_KEY must be set: the read key of the live bucket")
-		}
-		store.LiveBucket = b
-		if store.Live, err = minio.New(os.Getenv("S3_ENDPOINT"), &minio.Options{
-			Creds: credentials.NewStaticV4(key, secret, ""), Secure: os.Getenv("S3_SECURE") == "true"}); err != nil {
-			log.Fatal(err)
-		}
-	}
+	withLiveBucket(&store)
 	red, err := mcpserver.NewRedactor(os.Getenv("CORECTX_REDACT_NAMES"), os.Getenv("CORECTX_REDACT_PATTERNS"))
 	if err != nil {
 		log.Fatal(err)

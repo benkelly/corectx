@@ -220,6 +220,9 @@ type StatsOptions struct {
 	Deadline time.Time
 }
 
+// StatsNoExe is the build reason of a stats result without full, which reads no executable.
+const StatsNoExe = "stats reads no executable"
+
 type sample struct {
 	Second      int    `json:"second"`
 	CPU         uint64 `json:"cpuTicks"`
@@ -341,7 +344,7 @@ func Stats(proc fs.FS, containerID, process string, o StatsOptions, m ResultMeta
 
 	summary := fmt.Sprintf("%s (pid %d): CPU avg %.1f%%, max %.1f%%, rss %s", chosen.Comm, chosen.PID, avgCPU, maxCPU, mib(last.RSSKB))
 	m.Summary = summary
-	m.Build = &analyse.Build{None: "stats reads no executable"}
+	m.Build = &analyse.Build{None: StatsNoExe}
 	if o.Full && o.Copy != nil {
 		m.Build = statsBuild(chosen.PID, proc, o)
 	}

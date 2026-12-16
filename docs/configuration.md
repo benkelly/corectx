@@ -43,7 +43,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.dumpRate` | `128Mi` | bytes each second for the core pause estimate. The estimate uses the resident size plus swap. gdb can hold the target for twice the estimate plus 1 s, and never later than 270 seconds, 30 s under the core Job deadline. The Job refuses a dump when that time is over the liveness budget |
 | `live.keepCores` | `24h` | with `live.bucket`, the controller deletes a live result this long after its request, and stops an unfinished upload of the same age. The MCP server drops a cached live core after the same time. The chart and the controller refuse a shorter value than the longest Job deadline plus the shortest prune gap |
 | `live.controller.resources` | `{}` | controller resources |
-| `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. The MCP server then compares each crash with the approved baseline of its workload: the card gets a `BASELINE` section, and the tool `compare_baseline` shows each item. Live results come in a later version |
+| `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. The MCP server then compares each crash and each `stats` result with the approved baseline of its workload: the card gets a `BASELINE` section, and the tool `compare_baseline` shows each item. A `stats` result needs `live.enabled`. `stacks` and `core` results come in a later version |
 | `baselines.compare` | `[build, mapped, threads, rss, files]` | the items to compare: `build`, `mapped`, `threads`, `rss`, `files`, `names`, `hotFunctions`, `threadRoles`. A baseline can add items, never remove them |
 | `baselines.names` | `false` | compare the names of environment variables and arguments. Off by default, because of the privacy risk |
 | `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. The low end is the minimum × (1 − tolerance), rounded down and never below 0. The high end is the maximum × (1 + tolerance), rounded up. So 12 to 40 threads at 50% gives 6 to 60. A baseline can set a smaller value in `spec.tolerance`, never a larger one |
@@ -217,22 +217,60 @@ resource type. Kubernetes then deletes every `InspectBaseline` object in the clu
 
 ## Record and approve a baseline
 
-`corectx baseline record` proposes a baseline from crashes of one workload. It reads
-`meta.json` of each crash from S3 with your own keys, as `corectx mcp --stdio` does. It
-creates the `InspectBaseline` object with your own kubeconfig, in the context
+`corectx baseline record` proposes a baseline from crashes and `stats` results of one
+workload. It reads `meta.json` of each crash from S3 with your own keys, as
+`corectx mcp --stdio` does. For a `stats` result, it reads `meta.json` and `stats.json`
+from `live/<id>/`, with the read key of `CORECTX_LIVE_BUCKET` if you set it. It creates
+the `InspectBaseline` object with your own kubeconfig, in the context
 `CORECTX_KUBE_CONTEXT` or the current context. You need the role
 `corectx-baseline-recorder` in the namespace.
 
-The command takes 20 crash IDs at most, and no live ID. All crashes must have the same
-owner, container, build ID, and image digest, and each mapped file must have one build
-ID. A crash that an older corectx captured has no owner and no mapped list, so the
+The command takes 20 sources at most: crash IDs, and live IDs of `stats` results. It
+refuses a live ID of a `stacks` or `core` result: a later version adds them. A `stats`
+result must have run with `full`, because only then does it read the build ID. All
+sources must have the same owner, container, build ID, and image digest, and each
+mapped file must have one build ID. A crash that an older corectx captured has no owner and no mapped list, so the
 command refuses it. The proposal holds the image digest, the build, the union of the
 mapped files, and the lowest and the highest count of executable memory with no file,
 of a deleted file, and of a memfd. It also holds the lowest and the highest thread count,
-resident memory in MiB, and count of open files. If a crash has no value for one of
-these, the proposal has no range for it, and a note names the crash. The proposal also
-notes that ranges from `stats` results are better, because a crash shows the process in a
-bad state.
+resident memory in MiB, and count of open files, of each crash and of each sample of a
+`stats` result. If a source has no value for one of these, the proposal has no range for
+it, and a note names the source. If all sources are crashes, the proposal also notes that
+ranges from `stats` results are better, because a crash shows the process in a bad state.
+
+A `stats` result has no mapped list and no count of executable memory. If no source has
+a mapped list, the proposal has no mapped files, and a note says so. The comparison then
+shows the mapped files as "not compared". The same applies to executable memory, but a
+missing range of executable memory counts as 0 in the comparison.
+
+The recorder needs no other right on the live bucket. On AWS S3, give the key of the
+recorder this policy, with only `meta.json` and `stats.json` of live results:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RecorderReadsStatsFiles",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::<live bucket>/live/*/meta.json", "arn:aws:s3:::<live bucket>/live/*/stats.json"]
+    },
+    {
+      "Sid": "RecorderGetsTheRegion",
+      "Effect": "Allow",
+      "Action": ["s3:GetBucketLocation"],
+      "Resource": ["arn:aws:s3:::<live bucket>"]
+    }
+  ]
+}
+```
+
+Do not give a recorder the read key of the MCP server, or `s3:GetObject` on all of
+`live/*`. That right also opens the cores of running processes, which hold their memory
+and secrets. The `*` of the policy also matches a `/`, so the policy also opens a copied
+file with the name `meta.json` or `stats.json` under `root/` of a `stacks` or `core`
+result. Such a file is a copy of a file that the process mapped, not a core.
 
 1. Find the crash IDs of the workload with `list_crashes`.
 2. Show the proposal, and create nothing:
@@ -242,8 +280,8 @@ bad state.
        --from 1796653023-10255-node-a --from 1796653101-10301-node-b --dry-run
    ```
 
-3. Read the proposal. A mark such as `in 1 of 2 sources` shows a mapped file that is not
-   in every crash. If you do not know why a file is there, do not record.
+3. Read the proposal. A mark such as `in 1 of 2 sources with a mapped list` shows a
+   mapped file that is not in every crash. If you do not know why a file is there, do not record.
 4. Run the same command without `--dry-run`. For a new version of the app, add
    `--replaces` with the name of the old baseline.
 5. Ask a second person with the role `corectx-baseline-approver` to approve.
@@ -342,15 +380,15 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_DEADLINE` | stats, stacks, core, and profile Jobs | not set | the end of the Job, in RFC 3339. The controller sets it. A Job stops the hash of an executable with no build ID note 30 s before this time. Not set means no stop |
 | `CORECTX_LIVE_LIVENESS_BUDGET` | core Job | `0` | the liveness budget of the chosen container. The controller sets it on the Job. `0` means no probe. A value that is not a duration is a refusal |
 | `CORECTX_LIVE_S3_SECRET` | controller | none | Secret with the S3 keys, for the inspection Jobs. The chart sets `live.s3.existingSecret` with a live bucket, and `s3.existingSecret` without |
-| `CORECTX_LIVE_BUCKET` | controller, mcp | not set | `live.bucket`. The controller gives the Jobs this bucket and the keys `write-access-key` and `write-secret-key` of `CORECTX_LIVE_S3_SECRET`. The MCP server reads `live/` from it |
-| `CORECTX_LIVE_S3_ACCESS_KEY`, `CORECTX_LIVE_S3_SECRET_KEY` | mcp | not set | the read key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the server stops |
+| `CORECTX_LIVE_BUCKET` | controller, mcp, record | not set | `live.bucket`. The controller gives the Jobs this bucket and the keys `write-access-key` and `write-secret-key` of `CORECTX_LIVE_S3_SECRET`. The MCP server and `corectx baseline record` read `live/` from it |
+| `CORECTX_LIVE_S3_ACCESS_KEY`, `CORECTX_LIVE_S3_SECRET_KEY` | mcp, record | not set | the read key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the command stops. For `corectx baseline record`, use a key with the narrow policy of "Record and approve a baseline" |
 | `CORECTX_LIVE_S3_DELETE_ACCESS_KEY`, `CORECTX_LIVE_S3_DELETE_SECRET_KEY` | controller | not set | the delete key of the live bucket. With `CORECTX_LIVE_BUCKET`, both must be set, or the controller stops |
 | `CORECTX_LIVE_KEEP_CORES` | controller, mcp | `24h` | `live.keepCores`. The MCP server drops a cached live core after this time. A shorter value than the floor stops the process |
 | `CORECTX_LIVE_ALLOW_CORE` | controller, mcp | not set | `live.allowCore`. `true` lets the controller accept a `core` request, and the MCP server list `snapshot_core`, only with `CORECTX_LIVE_BUCKET`. Without a live bucket, the MCP server warns and lists no `snapshot_core` |
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
 | `CORECTX_KUBE_CONTEXT` | mcp, record | current context | in stdio mode and for `corectx baseline record`, the kubeconfig context for the live tools and the baselines |
-| `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards, and lists `compare_baseline`. `baselines.enabled` |
+| `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards and `stats` cards, and lists `compare_baseline`. `baselines.enabled` |
 | `CORECTX_BASELINES_COMPARE` | mcp | `["build","mapped","threads","rss","files"]` | `baselines.compare`, as a JSON list. A value that is not a JSON list turns the comparison off |
 | `CORECTX_BASELINES_SHOW` | mcp | `["config","version","unknown"]` | `baselines.show`, as a JSON list |
 | `CORECTX_BASELINES_NAMES` | mcp | not set | `baselines.names` |

@@ -9,6 +9,7 @@ import (
 
 	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/benkelly/corectx/internal/baseline"
+	"github.com/benkelly/corectx/internal/live"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -24,13 +25,32 @@ func (h *handlers) crashMeta(ctx context.Context, id string) (*baseline.CrashMet
 	return &m, nil
 }
 
-// compareCrash compares a crash with its active baseline, and logs the result. It
-// returns nil if no approved baseline matches.
-func (h *handlers) compareCrash(ctx context.Context, id string, m *baseline.CrashMeta) (*baseline.Comparison, []string, error) {
-	if m.Owner == nil || !namespaceName.MatchString(m.Namespace) {
-		return nil, []string{"the crash has no owner or no namespace in meta.json. An older corectx captured it"}, nil
+// resultMeta reads the meta.json of a crash, or of a stats result with its stats.json.
+// It reads a live result with the read key of the live bucket, as get_live does.
+func (h *handlers) resultMeta(ctx context.Context, id string) (*baseline.CrashMeta, error) {
+	if !live.IDPattern.MatchString(id) {
+		return h.crashMeta(ctx, id)
 	}
-	c, notes, err := h.baselines.CompareCrash(ctx, m, h.clock())
+	if h.live == nil {
+		return nil, errors.New("live results need live.enabled")
+	}
+	m, err := baseline.ReadLive(ctx, h.store, id)
+	if err != nil {
+		return nil, errors.New(clean(err.Error(), 300))
+	}
+	if m.Kind != "stats" {
+		return nil, fmt.Errorf("live result %s is a %s result. compare_baseline compares crashes and stats results", id, clean(m.Kind, 16))
+	}
+	return m, nil
+}
+
+// compareResult compares a crash or a stats result with its active baseline, and logs the
+// result. It returns nil if no approved baseline matches.
+func (h *handlers) compareResult(ctx context.Context, id string, m *baseline.CrashMeta) (*baseline.Comparison, []string, error) {
+	if m.Owner == nil || !namespaceName.MatchString(m.Namespace) {
+		return nil, []string{"the result has no owner or no namespace in meta.json. An older corectx made it"}, nil
+	}
+	c, notes, err := h.baselines.CompareResult(ctx, m, h.clock())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -43,17 +63,18 @@ func (h *handlers) compareCrash(ctx context.Context, id string, m *baseline.Cras
 	return c, notes, nil
 }
 
-// withBaseline adds the BASELINE section after the WHERE line of a card. A failed
-// comparison leaves the card as it is.
+// withBaseline adds the BASELINE section after the WHERE line of a crash card, and at the
+// end of a stats card. A failed comparison, or another kind of live result, leaves the
+// card as it is.
 func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 	if h.baselines == nil {
 		return card
 	}
-	m, err := h.crashMeta(ctx, id)
+	m, err := h.resultMeta(ctx, id)
 	if err != nil {
 		return card
 	}
-	c, _, err := h.compareCrash(ctx, id, m)
+	c, _, err := h.compareResult(ctx, id, m)
 	if err != nil {
 		h.events.Warn("baseline: compare", "id", id, "error", clean(err.Error(), 300))
 		return card
@@ -62,6 +83,9 @@ func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 		return card
 	}
 	sec := c.Section(h.baselines.Show)
+	if m.Kind != "" {
+		return strings.TrimSuffix(card, "\n") + "\n" + sec
+	}
 	if i := strings.Index(card, "\nWHERE "); i >= 0 {
 		end := i + 1 + strings.IndexByte(card[i+1:], '\n') + 1
 		if end > i+1 {
@@ -72,26 +96,30 @@ func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 }
 
 type compareBaselineArgs struct {
-	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the crash, from list_crashes"`
-	ID        string `json:"id" jsonschema:"crash ID from list_crashes, such as 1796653023-10255"`
+	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the crash or the live result"`
+	ID        string `json:"id" jsonschema:"crash ID from list_crashes, such as 1796653023-10255, or live ID of a stats result from list_live"`
 }
 
 func (h *handlers) compareBaseline(ctx context.Context, _ *mcp.CallToolRequest, a compareBaselineArgs) (*mcp.CallToolResult, any, error) {
-	if err := checkID(a.ID); err != nil {
-		return nil, nil, err
+	if !crashID.MatchString(a.ID) && !live.IDPattern.MatchString(a.ID) {
+		return nil, nil, fmt.Errorf("bad crash ID or live ID %q: use an ID from list_crashes, or of a stats result from list_live", a.ID)
 	}
 	if !namespaceName.MatchString(a.Namespace) {
 		return nil, nil, fmt.Errorf("bad namespace %q", a.Namespace)
 	}
-	m, err := h.crashMeta(ctx, a.ID)
+	m, err := h.resultMeta(ctx, a.ID)
 	if err != nil {
 		return nil, nil, err
 	}
-	// A model must not compare a crash with the baselines of another namespace.
+	// A model must not compare a result with the baselines of another namespace.
 	if m.Namespace != a.Namespace {
-		return nil, nil, fmt.Errorf("namespace %q differs from the namespace of crash %s", a.Namespace, a.ID)
+		what := "crash"
+		if m.Kind != "" {
+			what = "live result"
+		}
+		return nil, nil, fmt.Errorf("namespace %q differs from the namespace of %s %s", a.Namespace, what, a.ID)
 	}
-	c, notes, err := h.compareCrash(ctx, a.ID, m)
+	c, notes, err := h.compareResult(ctx, a.ID, m)
 	if err != nil {
 		return nil, nil, errors.New(clean(err.Error(), 300))
 	}

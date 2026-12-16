@@ -36,15 +36,24 @@ type RecordOptions struct {
 	DryRun                    bool
 }
 
-// SourceReader opens one file of a crash in S3.
+// SourceReader opens one file of a crash, or of live/<id> for a live result, in S3.
 type SourceReader interface {
 	Open(ctx context.Context, id, name string) (io.ReadCloser, error)
 }
 
-// recordSource is the part of the meta.json of a crash that a recording reads.
+// recordSource is the part of the meta.json of a crash or a stats result that a
+// recording reads.
 type recordSource struct {
 	ID string `json:"id"`
 	CrashMeta
+}
+
+// label names a source in a message: "crash <id>" or "live result <id>".
+func (s *recordSource) label() string {
+	if s.Kind != "" {
+		return "live result " + s.ID
+	}
+	return "crash " + s.ID
 }
 
 type proposedFile struct {
@@ -54,11 +63,12 @@ type proposedFile struct {
 }
 
 type proposal struct {
-	srcs   []*recordSource
-	mapped []proposedFile
-	exec   [3]countRange // no file, deleted, memfd
-	ranges []proposedRange
-	notes  []string
+	srcs       []*recordSource
+	mapped     []proposedFile
+	withMapped int          // the sources with a mapped list
+	exec       []countRange // no file, deleted, memfd. Nil if no source has a count
+	ranges     []proposedRange
+	notes      []string
 }
 
 // proposedRange is a range of spec.expected.ranges, from the lowest to the highest value
@@ -68,22 +78,14 @@ type proposedRange struct {
 	r               countRange
 }
 
-// rangeItems are the items of spec.expected.ranges, and their value in a source.
-var rangeItems = []struct {
-	key, what, unit string
-	val             func(*recordSource) *int
-}{
-	{"threads", "threads", "", func(s *recordSource) *int { return s.Threads }},
-	{"rssMiB", "resident memory", " MiB", func(s *recordSource) *int {
-		if s.RSSKB == nil {
-			return nil
-		}
-		return new(int(RSSMiB(*s.RSSKB)))
-	}},
-	{"files", "open files", "", func(s *recordSource) *int { return s.Files }},
+// rangeItems are the items of spec.expected.ranges, and their item in a comparison.
+var rangeItems = []struct{ key, item, what, unit string }{
+	{"threads", "threads", "threads", ""},
+	{"rssMiB", "rss", "resident memory", " MiB"},
+	{"files", "files", "open files", ""},
 }
 
-// Record builds a proposed baseline from crashes, prints it, and creates it with no
+// Record builds a proposed baseline from crashes and stats results, prints it, and creates it with no
 // approval. Every input is checked before the call to the API server.
 func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kubernetes.Interface, dyn dynamic.Interface, out io.Writer) error {
 	if err := o.Check(); err != nil {
@@ -141,10 +143,8 @@ func (o RecordOptions) Check() error {
 	}
 	for i, id := range o.From {
 		switch {
-		case live.IDPattern.MatchString(id):
-			return fmt.Errorf("--from %s is a live result. A baseline from live results comes in BL6. Give crash IDs", id)
-		case !live.CrashIDPattern.MatchString(id) || len(id) > 300:
-			return fmt.Errorf("--from %q: bad crash ID", id)
+		case !live.IDPattern.MatchString(id) && (!live.CrashIDPattern.MatchString(id) || len(id) > 300):
+			return fmt.Errorf("--from %q: bad crash ID or live ID", id)
 		case slices.Contains(o.From[:i], id):
 			return fmt.Errorf("--from %s is given twice", id)
 		}
@@ -153,44 +153,53 @@ func (o RecordOptions) Check() error {
 }
 
 func readSource(ctx context.Context, src SourceReader, id, namespace string) (*recordSource, error) {
-	r, err := src.Open(ctx, id, "meta.json")
-	if err != nil {
-		return nil, fmt.Errorf("crash %s: %w", id, err)
-	}
-	defer r.Close()
-	raw, err := io.ReadAll(io.LimitReader(r, maxMetaBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("crash %s: %w", id, err)
-	}
-	if len(raw) > maxMetaBytes {
-		return nil, fmt.Errorf("crash %s: meta.json is over %d MiB", id, maxMetaBytes>>20)
-	}
 	var s recordSource
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
-	}
-	if s.ID != id {
-		return nil, fmt.Errorf("crash %s: meta.json has the id %q", id, analyse.Clip(s.ID))
+	if live.IDPattern.MatchString(id) {
+		m, err := ReadLive(ctx, src, id)
+		if err != nil {
+			return nil, err
+		}
+		switch m.Kind {
+		case "stats":
+		case "stacks", "core":
+			return nil, fmt.Errorf("live result %s is a %s result. A baseline from stacks and core results comes in the second PR of BL6. Give crash IDs or stats results", id, m.Kind)
+		default:
+			return nil, fmt.Errorf("live result %s is a %s result, which gives no items for a baseline. Give crash IDs or stats results", id, m.Kind)
+		}
+		s = recordSource{ID: id, CrashMeta: *m}
+	} else {
+		raw, err := readAtMost(ctx, src, id, "meta.json", maxMetaBytes)
+		if err != nil {
+			return nil, fmt.Errorf("crash %s: %w", id, err)
+		}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
+		}
+		if s.ID != id {
+			return nil, fmt.Errorf("crash %s: meta.json has the id %q", id, analyse.Clip(s.ID))
+		}
 	}
 	if s.Namespace != namespace {
-		return nil, fmt.Errorf("crash %s is in namespace %q, not in %s", id, analyse.Clip(s.Namespace), namespace)
+		return nil, fmt.Errorf("%s is in namespace %q, not in %s", s.label(), analyse.Clip(s.Namespace), namespace)
 	}
 	return &s, nil
 }
 
-// missing names the items that a source needs and does not have.
+// missing names the items that a source needs and does not have. A stats result has no
+// mapped list and no count of executable memory.
 func (s *recordSource) missing() []string {
+	crash := s.Kind == ""
 	var m []string
 	for _, c := range []struct {
 		bad  bool
 		what string
 	}{
-		{len(s.Mapped) == 0, "no mapped list"},
+		{crash && len(s.Mapped) == 0, "no mapped list"},
 		{s.Owner == nil || s.Owner.Kind == "" || s.Owner.Name == "", "no owner"},
 		{s.Container == "", "no container"},
 		{s.Build == nil || s.Build.ID == "", "no build ID"},
 		{!imageDigest.MatchString(digest(s.ImageID)), "no image digest"},
-		{s.ExecMemory == nil, "no count of executable memory"},
+		{crash && s.ExecMemory == nil, "no count of executable memory"},
 	} {
 		if c.bad {
 			m = append(m, c.what)
@@ -222,7 +231,9 @@ func differ(what string, ids, vals []string) error {
 
 func propose(srcs []*recordSource) (*proposal, error) {
 	for _, s := range srcs {
-		if m := s.missing(); len(m) > 0 {
+		if m := s.missing(); len(m) > 0 && s.Kind != "" {
+			return nil, fmt.Errorf("%s has %s. Request a stats result with full, which reads the build of the executable", s.label(), strings.Join(m, ", "))
+		} else if len(m) > 0 {
 			return nil, fmt.Errorf("crash %s has %s. An older corectx captured it, or the node agent could not read it", s.ID, strings.Join(m, ", "))
 		}
 	}
@@ -253,6 +264,9 @@ func propose(srcs []*recordSource) (*proposal, error) {
 	type seen struct{ ids, vals []string }
 	builds := map[string]*seen{}
 	for i, s := range srcs {
+		if len(s.Mapped) > 0 {
+			p.withMapped++
+		}
 		in := map[string]bool{}
 		for _, e := range s.Mapped {
 			path, id := analyse.Clip(e.Path), analyse.Clip(e.ID)
@@ -281,11 +295,14 @@ func propose(srcs []*recordSource) (*proposal, error) {
 			}
 		}
 		e := s.ExecMemory
+		if e == nil {
+			continue
+		}
 		for k, n := range []int{e.NoFile, e.Deleted, e.Memfd} {
-			if i == 0 || n < p.exec[k].Min {
-				p.exec[k].Min = n
+			if len(p.exec) <= k {
+				p.exec = append(p.exec, countRange{n, n})
 			}
-			p.exec[k].Max = max(p.exec[k].Max, n)
+			p.exec[k] = countRange{min(p.exec[k].Min, n), max(p.exec[k].Max, n)}
 		}
 	}
 	for _, f := range files {
@@ -302,34 +319,39 @@ func propose(srcs []*recordSource) (*proposal, error) {
 	if len(p.mapped) > analyse.MaxMapped {
 		return nil, fmt.Errorf("the sources map %d files together, more than %d. Record from fewer sources", len(p.mapped), analyse.MaxMapped)
 	}
+	if p.withMapped == 0 {
+		p.notes = append(p.notes, "no source has a mapped list, so the baseline has no mapped files")
+	}
+	if p.exec == nil {
+		p.notes = append(p.notes, "no source has a count of executable memory, so the baseline has no range for it")
+	}
 	p.proposeRanges()
 	return p, nil
 }
 
-// proposeRanges sets each range that every source has a value for. It notes each item
-// that a source lacks, and that the sources are crashes (decision 5).
+// proposeRanges sets each range that every source has a value for, from the value of a
+// crash and each sample of a stats result. It notes each item that a source lacks, and
+// that all sources are crashes (decision 5).
 func (p *proposal) proposeRanges() {
 	for _, it := range rangeItems {
-		var r countRange
+		var all []int
 		var lacking []string
-		for i, s := range p.srcs {
-			v := it.val(s)
-			if v == nil {
+		for _, s := range p.srcs {
+			v := s.values(it.item)
+			if len(v) == 0 {
 				lacking = append(lacking, s.ID)
-				continue
 			}
-			if i == 0 || *v < r.Min {
-				r.Min = *v
-			}
-			r.Max = max(r.Max, *v)
+			all = append(all, v...)
 		}
 		if len(lacking) > 0 {
 			p.notes = append(p.notes, fmt.Sprintf("no range of %s: no value in %s", it.what, strings.Join(lacking, ", ")))
 			continue
 		}
-		p.ranges = append(p.ranges, proposedRange{it.key, it.what, it.unit, r})
+		p.ranges = append(p.ranges, proposedRange{it.key, it.what, it.unit, countRange{slices.Min(all), slices.Max(all)}})
 	}
-	p.notes = append(p.notes, "all sources are crashes. Ranges from stats results are better, because a crash shows the process in a bad state")
+	if !slices.ContainsFunc(p.srcs, func(s *recordSource) bool { return s.Kind != "" }) {
+		p.notes = append(p.notes, "all sources are crashes. Ranges from stats results are better, because a crash shows the process in a bad state")
+	}
 }
 
 func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstructured {
@@ -356,17 +378,19 @@ func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstru
 	for i, s := range p.srcs {
 		sources[i] = s.ID
 	}
+	expected := map[string]any{"image": digest(first.ImageID), "build": build}
+	if len(mapped) > 0 {
+		expected["mapped"] = mapped
+	}
+	if p.exec != nil {
+		expected["execMemory"] = map[string]any{"noFile": r(p.exec[0]), "deleted": r(p.exec[1]), "memfd": r(p.exec[2])}
+	}
 	spec := map[string]any{
 		"selector": map[string]any{"kind": analyse.Clip(first.Owner.Kind), "name": analyse.Clip(first.Owner.Name),
 			"container": analyse.Clip(first.Container)},
 		"recorder": recorder,
 		"sources":  sources,
-		"expected": map[string]any{
-			"image":      digest(first.ImageID),
-			"build":      build,
-			"mapped":     mapped,
-			"execMemory": map[string]any{"noFile": r(p.exec[0]), "deleted": r(p.exec[1]), "memfd": r(p.exec[2])},
-		},
+		"expected": expected,
 	}
 	if len(p.ranges) > 0 {
 		ranges := map[string]any{}
@@ -393,7 +417,7 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 	for i, s := range p.srcs {
 		ids[i] = s.ID
 	}
-	fmt.Fprintf(&b, "PROPOSAL %s/%s, recorded by %s, from %d crashes: %s\n", o.Namespace, o.Name, analyse.Clip(recorder), n, strings.Join(ids, ", "))
+	fmt.Fprintf(&b, "PROPOSAL %s/%s, recorded by %s, from %d sources: %s\n", o.Namespace, o.Name, analyse.Clip(recorder), n, strings.Join(ids, ", "))
 	fmt.Fprintf(&b, "SELECTOR %s %s, container %s\n", analyse.Clip(first.Owner.Kind), analyse.Clip(first.Owner.Name), analyse.Clip(first.Container))
 	fmt.Fprintf(&b, "IMAGE    %s\n", digest(first.ImageID))
 	build := analyse.Clip(first.Build.ID)
@@ -403,8 +427,10 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 		}
 	}
 	fmt.Fprintf(&b, "BUILD    %s\n", build)
-	fmt.Fprintf(&b, "EXEC     regions with no file %d to %d, of a deleted file %d to %d, of a memfd %d to %d\n",
-		p.exec[0].Min, p.exec[0].Max, p.exec[1].Min, p.exec[1].Max, p.exec[2].Min, p.exec[2].Max)
+	if p.exec != nil {
+		fmt.Fprintf(&b, "EXEC     regions with no file %d to %d, of a deleted file %d to %d, of a memfd %d to %d\n",
+			p.exec[0].Min, p.exec[0].Max, p.exec[1].Min, p.exec[1].Max, p.exec[2].Min, p.exec[2].Max)
+	}
 	if len(p.ranges) > 0 {
 		var parts []string
 		for _, pr := range p.ranges {
@@ -421,8 +447,8 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 	fmt.Fprintf(&b, "MAPPED   %d files. A mark shows a file that is not in every source.\n", len(p.mapped))
 	for _, f := range p.mapped {
 		line := "  " + f.path + "  " + cmp.Or(f.buildID, f.none, "no build ID")
-		if f.in < n {
-			line += fmt.Sprintf("  in %d of %d sources", f.in, n)
+		if f.in < p.withMapped {
+			line += fmt.Sprintf("  in %d of %d sources with a mapped list", f.in, p.withMapped)
 		}
 		b.WriteString(line + "\n")
 	}

@@ -599,7 +599,7 @@ func TestRecordLive(t *testing.T) {
 		{"a core result", func(_ *recEnv, m *statsFix) { m.Kind = "core" }, []string{"core", "second PR of BL6"}},
 		{"a ping result", func(_ *recEnv, m *statsFix) { m.Kind = "ping" }, []string{"ping"}},
 		{"a stats.json over the size limit", func(e *recEnv, _ *statsFix) {
-			e.src.files["live/"+liveIDs[1]+"/stats.json"] = append([]byte(`{"samples":[]`), bytes.Repeat([]byte(" "), 2<<20)...)
+			e.src.files["live/"+liveIDs[1]+"/stats.json"] = append(append([]byte(`{"samples":[]`), bytes.Repeat([]byte(" "), 2<<20)...), '}')
 		}, []string{"stats.json is over"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
