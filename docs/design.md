@@ -2476,8 +2476,8 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1 to BL5 are built. No code exists yet for the
-other stages.
+This section is a proposal for review. BL1 to BL5, and the first part of BL6, are built.
+No code exists yet for the other stages.
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -3017,8 +3017,9 @@ What BL3 built:
   `CORECTX_LIVE_OWNER_NAME`, and `CORECTX_LIVE_IMAGE_ID` to the Job, and `ResultMeta`
   has `owner`, `container`, and `imageID`.
 - The schema of BL2 had no place for the count range of executable memory. BL3 adds
-  `spec.expected.execMemory` with `noFile`, `deleted`, and `memfd`. A missing range means
-  0.
+  `spec.expected.execMemory` with `noFile`, `deleted`, and `memfd`. Inside `execMemory`,
+  a missing range means 0. BL6 added: a baseline with no `execMemory` at all gives "not
+  compared: the baseline has no count of executable memory".
 - The baseline types, the comparison, and the recorder of BL4 are in `internal/baseline`.
   The tool `compare_baseline` and the card section are in `internal/mcpserver/compare.go`.
 - The MCP server lists `compare_baseline` only with `baselines.enabled`. It compares the
@@ -3164,11 +3165,76 @@ What BL5 built:
 `corectx baseline record` takes live IDs, and reads `stats.json` of a `stats` result. A
 range is then the lowest and the highest value of all samples. This part moved from BL5.
 
+BL6 comes in two PRs. The first PR is for `stats` results. The second PR adds `stacks`
+and `core` results: their mapped list, their cards, and their live IDs in the recorder.
+
 | # | Acceptance criterion | Test |
 | --- | --- | --- |
-| 1 | `compare_baseline` takes a live ID | `TestCompareBaselineLive` |
-| 2 | The stats, stacks, and core cards from `get_live` have the section | `TestLiveCardsBaseline` |
-| 3 | A `stats` result without `full` names build and mapped files as "not compared", with the reason | `TestBaselineNotCompared` |
+| 1 | `compare_baseline` takes a live ID of a `stats` result | `TestCompareBaselineLive` |
+| 2 | The stats card from `get_live` has the section. Second PR: the stacks and core cards | `TestLiveCardsBaseline` |
+| 3 | A `stats` result without `full` names build and mapped files as "not compared", with the reason. Its `files` line has its own reason: a `stats` result without `full` counts no open files | `TestBaselineNotCompared` |
+| 4 | At a `stats` result, each sample is compared with the range. The line counts the samples out of range, and shows the highest or the lowest value, for example `threads expected 6 to 60, 3 of 60 samples above, highest 212` | `TestBaselineSamples` |
+| 5 | Second PR: a `stacks` or `core` result has a mapped list, and compares it | second PR |
+| 6 | `corectx baseline record` takes live IDs of `stats` results, reads `meta.json` and `stats.json` with a size limit, and makes each range from the lowest and the highest sample. It refuses a live source whose namespace differs from `--namespace`. With no mapped list in any source, the proposal has no mapped files, and a note says so | `TestRecordLive` |
+| 7 | `compare_baseline` refuses a bad live ID, a live ID when live inspection is off ("live results need live.enabled"), and a namespace that differs from `meta.json` | `TestCompareBaselineLiveInputs` |
+| 8 | A `stats` result with `full` has a build ID in `meta.json`, and `compare_baseline` for that live ID shows the ranges as compared | `make e2e-kind`: `baseline-live` |
+
+Criterion 1 got "of a `stats` result", and criterion 2 lost the stacks and core cards,
+because of the split in two PRs. Criteria 4 to 8 are new. The review changed criterion 6:
+a proposal needs no source with a mapped list, so that a baseline can come from `stats`
+results only.
+
+Two decisions of the review:
+
+1. A `stats` result without `full` has no build ID. The rule of `sameBuild` applies: the
+   same image digest counts as the same build, and the ranges are compared. With
+   another image digest, the ranges are "not compared: other build". With no digest on
+   one side, they are "not compared: no build ID, and no image digest on one side".
+2. A `stats` source needs no mapped list. With no mapped list in any source, the proposal
+   has no mapped files, and a note says so. All sources still need the same build, so
+   the recorder refuses a `stats` source without `full` as an incomplete source.
+
+What BL6 built, part 1:
+
+- `baseline.ReadLive` in `internal/baseline/live.go` reads `meta.json` of a live result
+  with the limit of 4 MiB (`maxMetaBytes`), and `stats.json` of a `stats` result with a
+  limit of 1 MiB (`maxStatsBytes`). 31 samples hold about 6 KiB. The MCP server and the
+  recorder both use it. The MCP server reads with the read key of the live bucket, as
+  `get_live` does. The `Store` interface got `Open` for the limited read.
+- One comparison, `CompareResult`, for a crash and a `stats` result. The rules for a
+  crash do not change, except one reason: a baseline with no mapped files gives "not
+  compared: the baseline has no mapped files", and a result with none gives "not
+  compared: the result has no mapped files".
+- A `stats` result without a build ID shows the build as "not compared", with the reason
+  from `meta.json`, for example `stats reads no executable`. Mapped files are "not
+  compared: a stats result copies only the executable" with `full`, and "a stats result
+  without full reads no executable" without it. Executable memory is "not compared: a
+  stats result has no count of executable memory". The Job reads no new files.
+- A range compares each sample. All samples in range give
+  `same: 11 samples from 20 to 20, expected 6 to 60`. Else the line counts the samples
+  above and below, with the highest and the lowest value, for example
+  `threads  expected 6 to 60, 3 of 60 samples above, highest 212   config`.
+- `get_live` adds the section at the end of a `stats` card, which has no `WHERE` line. Other
+  kinds of live result get no section in this part.
+- `compare_baseline` takes a crash ID or a live ID. It refuses a live ID with "live results
+  need live.enabled" when live inspection is off, and another kind than `stats`.
+- `corectx baseline record` takes live IDs of `stats` results, and reads the live bucket
+  as the MCP server does in stdio mode (`CORECTX_LIVE_BUCKET`). It refuses a `stacks` or
+  `core` result with a message that names the second PR, and other kinds as results with
+  no items. A range comes from all values of all sources. The note of decision 5 shows
+  only when all sources are crashes. A mark on a mapped file counts the sources with a
+  mapped list. With no count of executable memory in any source, the proposal has no
+  `execMemory`, and a note says so. So a baseline from `stats` results only does not
+  compare executable memory: the comparison shows "not compared: the baseline has no
+  count of executable memory". A part missing inside `execMemory` still counts as 0.
+- `ReadLive` refuses a bad live ID before any read of the store. A `stats.json` with no
+  samples gives no values. The comparison shows each range as "not compared: the result
+  has no samples". The recorder follows the rule of BL5: a source with no value for an
+  item gives no range for that item, and a note names the source.
+- The schema and the admission policy of `InspectBaseline` need no change: neither
+  requires `spec.expected.mapped` or `spec.expected.execMemory`.
+- The second PR adds the mapped list of `stacks` and `core` results, their cards, and
+  their live IDs in the recorder.
 
 ### BL7: names of environment variables and arguments
 
@@ -3369,7 +3435,7 @@ the reasons stay below, for the record.
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 7. **M6 (in progress):** baselines. corectx compares a crash or a live result with the
    approved, expected state of its app, and gives each difference a hint. BL1 to BL5
-   are built. Next is BL6.
+   are built, and the first part of BL6. Next is the second part of BL6.
    Decided after the demo on 15 December 2026: BL5 and BL6 go ahead. BL7 and BL8 wait for use on a real cluster. BL7 reads the names of environment variables and arguments, which can reveal private facts, and the demo has no real configuration to judge the value against the risk. BL8 is the stage most likely to give false differences, because hot functions and thread roles move with load, and only real traffic shows that noise.
    - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the
      cards and in `meta.json`.
@@ -3381,6 +3447,9 @@ the reasons stay below, for the record.
      crashes, and a second person approves it with `kubectl`.
    - **BL5 (done):** BL5 is built. A crash records its thread count, resident memory, and
      open files, and the MCP server compares them with the ranges of the baseline.
+   - **BL6 (part 1 done):** `compare_baseline`, the stats card, and the recorder take
+     `stats` results. Each sample compares with the ranges. Part 2 adds `stacks` and
+     `core` results.
 
 ## Findings from M2
 

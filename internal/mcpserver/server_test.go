@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -33,6 +34,10 @@ func (d dirStore) IDs(context.Context) ([]string, error) {
 
 func (d dirStore) Get(_ context.Context, id, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(string(d), id, name))
+}
+
+func (d dirStore) Open(_ context.Context, id, name string) (io.ReadCloser, error) {
+	return os.Open(filepath.Join(string(d), id, name))
 }
 
 func (d dirStore) Fetch(context.Context, string, string) error {

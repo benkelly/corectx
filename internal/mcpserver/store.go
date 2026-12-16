@@ -18,8 +18,9 @@ import (
 type Store interface {
 	IDs(ctx context.Context) ([]string, error)
 	Get(ctx context.Context, id, name string) ([]byte, error)
-	Fetch(ctx context.Context, id, dir string) error // copy every file of a crash to dir
-	LiveIDs(ctx context.Context) ([]string, error)   // the folders in live/
+	Open(ctx context.Context, id, name string) (io.ReadCloser, error) // the caller limits the read
+	Fetch(ctx context.Context, id, dir string) error                  // copy every file of a crash to dir
+	LiveIDs(ctx context.Context) ([]string, error)                    // the folders in live/
 }
 
 // S3Store reads crashes from Bucket. With Live set, it reads live/ from LiveBucket with

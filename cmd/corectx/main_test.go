@@ -438,7 +438,7 @@ func TestBaselineRecordChecksFlagsFirst(t *testing.T) {
 		want string
 	}{
 		{[]string{"--namespace", "shop", "--name", "web_v1", "--from", crash}, `corectx: --name "web_v1"`},
-		{[]string{"--namespace", "shop", "--name", "web-v1", "--from", "1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8"}, "is a live result"},
+		{[]string{"--namespace", "shop", "--name", "web-v1", "--from", "1796731140-0C09F38D-C8B7-4181-A171-D6C586E4BAE8"}, "bad crash ID or live ID"},
 		{[]string{"--namespace", "shop", "--name", "web-v1", "--from", "../../etc"}, `corectx: --from "../../etc": bad crash ID`},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

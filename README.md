@@ -219,11 +219,11 @@ M6 has eight stages:
 | BL3 | compare the build ID and the mapped files at a crash, with the tool `compare_baseline` | done, 0.15.0 |
 | BL4 | `corectx baseline record`, and the approval flow end to end | done, 0.15.0 |
 | BL5 | ranges for threads, resident memory, and open files | done |
-| BL6 | compare at live results | next |
+| BL6 | compare at live results | part 1 done: `stats` results. Part 2 next: `stacks` and `core` |
 | BL7 | names of environment variables and arguments, off by default | after use on a real cluster |
 | BL8 | hot functions and thread roles | after use on a real cluster |
 
-BL1 to BL5 are built, and BL6 is next. The maintainer decided after the demo: BL7 and
+BL1 to BL5 are built, and the first part of BL6. The maintainer decided after the demo: BL7 and
 BL8 wait for use on a real cluster. A dashed arrow waits for that use. Green is done,
 pink is the wait, and grey is later:
 
@@ -233,7 +233,7 @@ flowchart TD
     bl2["BL2 (done)<br/>InspectBaseline"]:::done --> bl3
     bl3 --> bl4["BL4 (done, 0.15.0)<br/>record and approve"]:::done
     bl4 --> bl5["BL5 (done)<br/>ranges"]:::done
-    bl5 --> bl6["BL6 (next)<br/>live results"]:::later
+    bl5 --> bl6["BL6 (part 1 done)<br/>live results"]:::later
     bl6 --> stop{"use on a<br/>real cluster"}:::person
     stop -.-> bl7["BL7<br/>names"]:::later
     stop -.-> bl8["BL8<br/>hot functions,<br/>thread roles"]:::later

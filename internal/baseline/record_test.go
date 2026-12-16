@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,7 +70,10 @@ type memSources struct {
 
 func (m *memSources) Open(_ context.Context, id, name string) (io.ReadCloser, error) {
 	m.opened = append(m.opened, id+"/"+name)
-	b, ok := m.files[id]
+	b, ok := m.files[id+"/"+name]
+	if !ok && name == "meta.json" {
+		b, ok = m.files[id]
+	}
 	if !ok {
 		return nil, fmt.Errorf("no object %s/%s", id, name)
 	}
@@ -142,7 +146,8 @@ func TestRecordInputs(t *testing.T) {
 		noS3  bool
 		names string // the error also names this
 	}{
-		{name: "a live ID", o: recOpts(recIDs[0], live), want: "BL6", noS3: true, names: live},
+		{name: "a bad live ID", o: recOpts(recIDs[0], strings.ToUpper(live)), want: "bad crash ID or live ID", noS3: true},
+		{name: "a live ID given twice", o: recOpts(live, live), want: "twice", noS3: true, names: live},
 		{name: "a bad crash ID", o: recOpts(recIDs[0], "../../etc"), want: "bad crash ID", noS3: true},
 		{name: "more than 20 sources", o: recOpts(many...), want: "at most 20", noS3: true},
 		{name: "no source", o: recOpts(), want: "--from", noS3: true},
@@ -487,5 +492,157 @@ func TestRecordRanges(t *testing.T) {
 	}
 	if out := e.out.String(); !strings.Contains(out, "no range of open files") || !strings.Contains(out, recIDs[2]) {
 		t.Errorf("a source with no files: no note that names %s:\n%s", recIDs[2], out)
+	}
+}
+
+var liveIDs = []string{"1796731140-0c09f38d-c8b7-4181-a171-d6c586e4bae8", "1796731150-0c09f38d-c8b7-4181-a171-d6c586e4bae9"}
+
+// statsFix is the meta.json of a stats result, as the Job writes it.
+type statsFix struct {
+	Namespace string         `json:"namespace"`
+	Pod       string         `json:"pod"`
+	Kind      string         `json:"kind"`
+	Owner     *analyse.Owner `json:"owner,omitempty"`
+	Container string         `json:"container,omitempty"`
+	ImageID   string         `json:"imageID,omitempty"`
+	Build     *analyse.Build `json:"build,omitempty"`
+}
+
+func fullStats() statsFix {
+	return statsFix{Namespace: "shop", Pod: "web-7d9f8b6c4-x2xkq", Kind: "stats", Owner: &analyse.Owner{Kind: "Deployment", Name: "web"},
+		Container: "app", ImageID: "docker.io/library/web@" + digA, Build: &analyse.Build{ID: "go:aaaa"}}
+}
+
+// addStats puts a stats result in S3. Each sample is threads, rss in kB, and open files.
+func (e *recEnv) addStats(t *testing.T, id string, m statsFix, samples ...[3]int64) {
+	t.Helper()
+	var s []map[string]any
+	for i, v := range samples {
+		s = append(s, map[string]any{"second": i, "threads": v[0], "rssKB": v[1], "files": v[2]})
+	}
+	e.src.files["live/"+id+"/meta.json"] = mustJSON(t, m)
+	e.src.files["live/"+id+"/stats.json"] = mustJSON(t, map[string]any{"pid": 7, "comm": "web", "reason": "the only process", "samples": s})
+}
+
+// TestRecordLive: BL6 criterion 6, and the correction of decision 2 of the review.
+// corectx baseline record takes the live IDs of stats results. It reads meta.json and
+// stats.json with a size limit, and each range goes from the lowest to the highest sample
+// of all sources. A stats source has no mapped list. With no mapped list in any source,
+// the proposal has no mapped files and a note.
+func TestRecordLive(t *testing.T) {
+	r := func(min, max int64) map[string]any { return map[string]any{"min": min, "max": max} }
+	t.Run("a crash and two stats results", func(t *testing.T) {
+		c := recCrash(recIDs[0])
+		c.Threads, c.RSSKB, c.Files = ptr(12), ptr(int64(60<<10)), ptr(10)
+		e := newRecEnv(t, c)
+		e.addStats(t, liveIDs[0], fullStats(), [3]int64{8, 50 << 10, 9}, [3]int64{20, 100 << 10, 12})
+		e.addStats(t, liveIDs[1], fullStats(), [3]int64{30, 150 << 10, 20}, [3]int64{50, 200<<10 + 1, 25}, [3]int64{25, 90 << 10, 11})
+		if err := e.run(recOpts(recIDs[0], liveIDs[0], liveIDs[1])); err != nil {
+			t.Fatal(err)
+		}
+		spec := e.created(t)
+		if got, want := spec["sources"], []any{recIDs[0], liveIDs[0], liveIDs[1]}; !reflect.DeepEqual(got, want) {
+			t.Errorf("sources %v, want %v", got, want)
+		}
+		exp := spec["expected"].(map[string]any)
+		if got, want := exp["ranges"], map[string]any{"threads": r(8, 50), "rssMiB": r(50, 201), "files": r(9, 25)}; !reflect.DeepEqual(got, want) {
+			t.Errorf("ranges %v, want %v", got, want)
+		}
+		if got := len(exp["mapped"].([]any)); got != 2 {
+			t.Errorf("%d mapped files, want the 2 of the crash", got)
+		}
+		out := e.out.String()
+		for _, no := range []string{"of 3 sources", "Ranges from stats results are better"} {
+			if strings.Contains(out, no) {
+				t.Errorf("the proposal says %q:\n%s", no, out)
+			}
+		}
+		for _, id := range liveIDs {
+			for _, name := range []string{"meta.json", "stats.json"} {
+				if !slices.Contains(e.src.opened, "live/"+id+"/"+name) {
+					t.Errorf("did not read live/%s/%s: %v", id, name, e.src.opened)
+				}
+			}
+		}
+	})
+	t.Run("stats results only", func(t *testing.T) {
+		e := newRecEnv(t)
+		e.addStats(t, liveIDs[0], fullStats(), [3]int64{8, 50 << 10, 9})
+		e.addStats(t, liveIDs[1], fullStats(), [3]int64{30, 150 << 10, 20})
+		if err := e.run(recOpts(liveIDs...)); err != nil {
+			t.Fatal(err)
+		}
+		exp := e.created(t)["expected"].(map[string]any)
+		if m, ok := exp["mapped"]; ok {
+			t.Errorf("mapped %v, want none", m)
+		}
+		if got, want := exp["ranges"], map[string]any{"threads": r(8, 30), "rssMiB": r(50, 150), "files": r(9, 20)}; !reflect.DeepEqual(got, want) {
+			t.Errorf("ranges %v, want %v", got, want)
+		}
+		if b, _ := exp["build"].(map[string]any); b["id"] != "go:aaaa" {
+			t.Errorf("build %v, want go:aaaa", exp["build"])
+		}
+		if out := e.out.String(); !strings.Contains(out, "NOTE     no source has a mapped list, so the baseline has no mapped files") {
+			t.Errorf("no note on the mapped files:\n%s", out)
+		}
+	})
+	// A source with no value for an item gives no range for it, and a note that names the
+	// source, as for a crash with no value.
+	t.Run("a stats result with no samples", func(t *testing.T) {
+		c := recCrash(recIDs[0])
+		c.Threads, c.RSSKB, c.Files = ptr(12), ptr(int64(60<<10)), ptr(10)
+		e := newRecEnv(t, c)
+		e.addStats(t, liveIDs[0], fullStats(), [3]int64{8, 50 << 10, 9})
+		e.addStats(t, liveIDs[1], fullStats())
+		if err := e.run(recOpts(recIDs[0], liveIDs[0], liveIDs[1])); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := e.created(t)["expected"].(map[string]any)["ranges"]; ok {
+			t.Errorf("ranges %v, want none", got)
+		}
+		for _, what := range []string{"threads", "resident memory", "open files"} {
+			if want := "no range of " + what + ": no value in " + liveIDs[1]; !strings.Contains(e.out.String(), want) {
+				t.Errorf("no note %q:\n%s", want, e.out.String())
+			}
+		}
+	})
+	for _, c := range []struct {
+		name string
+		mut  func(*recEnv, *statsFix)
+		want []string
+	}{
+		{"a namespace that differs", func(_ *recEnv, m *statsFix) { m.Namespace = "web" }, []string{"namespace", "web"}},
+		{"a stats result without full", func(_ *recEnv, m *statsFix) { m.Build = &analyse.Build{None: "stats reads no executable"} },
+			[]string{"no build ID"}},
+		{"another build ID", func(_ *recEnv, m *statsFix) { m.Build = &analyse.Build{ID: "go:bbbb"} }, []string{"build ID", "go:bbbb"}},
+		{"a stacks result", func(_ *recEnv, m *statsFix) { m.Kind = "stacks" }, []string{"stacks", "second PR of BL6"}},
+		{"a core result", func(_ *recEnv, m *statsFix) { m.Kind = "core" }, []string{"core", "second PR of BL6"}},
+		{"a ping result", func(_ *recEnv, m *statsFix) { m.Kind = "ping" }, []string{"ping"}},
+		{"a stats.json over the size limit", func(e *recEnv, _ *statsFix) {
+			e.src.files["live/"+liveIDs[1]+"/stats.json"] = append(append([]byte(`{"samples":[]`), bytes.Repeat([]byte(" "), 2<<20)...), '}')
+		}, []string{"stats.json is over"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newRecEnv(t, recCrash(recIDs[0]))
+			m := fullStats()
+			e.addStats(t, liveIDs[0], fullStats(), [3]int64{8, 50 << 10, 9})
+			e.addStats(t, liveIDs[1], m, [3]int64{8, 50 << 10, 9})
+			c.mut(e, &m)
+			if c.name != "a stats.json over the size limit" {
+				e.src.files["live/"+liveIDs[1]+"/meta.json"] = mustJSON(t, m)
+			}
+			err := e.run(recOpts(recIDs[0], liveIDs[0], liveIDs[1]))
+			if err == nil {
+				t.Fatal("no error")
+			}
+			for _, w := range append(c.want, liveIDs[1]) {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("err = %v, want %q in it", err, w)
+				}
+			}
+			if n := e.apiCalls(); n != 0 {
+				t.Errorf("%d calls to the API server, want 0", n)
+			}
+		})
 	}
 }

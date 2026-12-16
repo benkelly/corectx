@@ -252,7 +252,7 @@ func (h *handlers) getLive(ctx context.Context, _ *mcp.CallToolRequest, a liveID
 		return nil, nil, fmt.Errorf("bad namespace %q", a.Namespace)
 	}
 	if card, err := h.store.Get(ctx, "live/"+a.ID, "card.md"); err == nil {
-		return text(string(card)), nil, nil
+		return text(h.withBaseline(ctx, a.ID, string(card))), nil, nil
 	}
 	// With a namespace, a user with the requester role in that namespace only can read it.
 	list, err := h.live.Dyn.Resource(live.Resource).Namespace(a.Namespace).List(ctx, metav1.ListOptions{})

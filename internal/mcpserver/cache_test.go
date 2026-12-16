@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -71,6 +72,9 @@ type fetchCount struct{ n int }
 
 func (f *fetchCount) IDs(context.Context) ([]string, error) { return nil, nil }
 func (f *fetchCount) Get(context.Context, string, string) ([]byte, error) {
+	return nil, errors.New("no")
+}
+func (f *fetchCount) Open(context.Context, string, string) (io.ReadCloser, error) {
 	return nil, errors.New("no")
 }
 func (f *fetchCount) Fetch(context.Context, string, string) error {
