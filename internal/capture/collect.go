@@ -70,6 +70,7 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 		m.Errors = append(m.Errors, err.Error())
 	}
 	m.Errors = append(m.Errors, readCounts(procRoot, pid, &m)...)
+	readNames(proc, pid, &m)
 	if err := copyFile(filepath.Join(proc, "exe"), filepath.Join(tmp, "binary")); err != nil {
 		m.Errors = append(m.Errors, "binary: "+err.Error())
 	}
@@ -87,6 +88,23 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 
 // maxStatus is the most bytes of /proc/<pid>/status that the helper reads.
 const maxStatus = 64 << 10
+
+// CollectNames is true when baselines.names is on. Tests set it. The helper reads
+// cmdline and environ only then.
+var CollectNames bool
+
+// ReadProcText reads one cmdline or environ file. Tests replace it, and fail if it
+// is called while names are off.
+var ReadProcText = func(path string, limit int) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+// readNames reads cmdline and environ before the core. The stub always reads.
+func readNames(proc string, pid int, m *Meta) {
+	ReadProcText(filepath.Join(proc, strconv.Itoa(pid), "cmdline"), analyse.MaxProcText)
+	ReadProcText(filepath.Join(proc, strconv.Itoa(pid), "environ"), analyse.MaxProcText)
+	_ = m
+}
 
 // readCounts sets the thread count and the resident memory from /proc/<pid>/status, and
 // the count of names in /proc/<pid>/fd. Both are views of the kernel, not files of the

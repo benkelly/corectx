@@ -41,6 +41,7 @@ type crashFix struct {
 	Threads    *int                `json:"threads,omitempty"`
 	RSSKB      *int64              `json:"rss_kb,omitempty"`
 	Files      *int                `json:"files,omitempty"`
+	Names      *analyse.ProcNames  `json:"names,omitempty"`
 }
 
 // baseCrash is a crash of the Deployment web that equals baseBaseline.
@@ -75,6 +76,7 @@ type bl struct {
 	Ranges   map[string]any
 	Tol      map[string]any // spec.tolerance
 	Compare  []string
+	Names    map[string]any // spec.expected.names
 	Replaces string
 	Keep     string
 	Planted  []time.Time // more managedFields entries that claim spec.approval.at
@@ -113,6 +115,9 @@ func (b bl) obj() *unstructured.Unstructured {
 	}
 	if b.Ranges != nil {
 		expected["ranges"] = b.Ranges
+	}
+	if b.Names != nil {
+		expected["names"] = b.Names
 	}
 	spec := map[string]any{
 		"selector": map[string]any{"kind": "Deployment", "name": "web", "container": "app"},
@@ -687,5 +692,24 @@ func TestBaselineOtherBuild(t *testing.T) {
 	}
 	if card := cardOut(t, cs); !strings.Contains(card, "not compared: other build") {
 		t.Errorf("other build: the card head line does not say so:\n%s", card)
+	}
+
+	// BL7: names of another build are "not compared: other build", and are not shown.
+	// The same build with a new name gives config.
+	c.Names = &analyse.ProcNames{Env: []string{"FEATURE_X"}, Args: []string{"--port"}}
+	nb := rangeBaseline()
+	nb.Names = map[string]any{"env": []any{"PATH"}, "args": []any{"--port"}}
+	o := Options{Baselines: &baseline.Baselines{Names: true,
+		Compare: []string{"build", "mapped", "threads", "rss", "files", "names"},
+		Show:    []string{"config", "version", "unknown"}, KeepReplaced: 168 * time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	out = compareOut(t, blSession(t, blRoot(t, c), o, nb.obj()))
+	if !strings.Contains(out, "names") || !strings.Contains(out, "not compared: other build") || strings.Contains(out, "FEATURE_X") {
+		t.Errorf("other build: names must be \"not compared: other build\" and FEATURE_X must not show:\n%s", out)
+	}
+	c.Build, c.ImageID, c.Mapped[0].ID = &analyse.Build{ID: "go:aaaa"}, digA, "go:aaaa"
+	sameNames := compareOut(t, blSession(t, blRoot(t, c), o, nb.obj()))
+	if !strings.Contains(sameNames, "FEATURE_X") || !strings.Contains(sameNames, "config") {
+		t.Errorf("same build, new name: want FEATURE_X and config:\n%s", sameNames)
 	}
 }
