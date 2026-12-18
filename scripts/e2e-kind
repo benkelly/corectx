@@ -949,6 +949,7 @@ EOF
 named_crash() {
 	id=""
 	for _ in $(seq 60); do
+		# shellcheck disable=SC2016
 		id=$(k -n corectx exec deploy/s3 -- sh -c 'for m in /data/corectx/*/meta.json; do [ -f "$m" ] || continue; tr -d " \n" <"$m"; echo; done' |
 			grep '"owner":{"kind":"Deployment","name":"named"}' | sed 's/^{"id":"\([^"]*\)".*/\1/' | sed -n 1p)
 		[ -n "$id" ] && break
@@ -962,6 +963,7 @@ named_crash() {
 	echo "$m" | grep -q '"AWS_ACCESS_KEY_ID"' || ok=1
 	echo "$m" | grep -q '"--db-url"' || ok=1
 	echo "$m" | grep -Fq '"-p"' || ok=1
+	# shellcheck disable=SC2016
 	hits=$(k -n corectx exec deploy/s3 -- sh -c '
 		id=$1
 		for f in /data/corectx/$id/meta.json /data/corectx/$id/card.md /data/corectx/$id/crash.json /data/corectx/$id/binary /data/corectx/$id/root/* /data/corectx/$id/root/*/* /data/corectx/$id/root/*/*/*; do

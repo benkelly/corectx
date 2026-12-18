@@ -35,6 +35,7 @@ type Meta struct {
 	Threads     *int                `json:"threads,omitempty"`
 	RSSKB       *int64              `json:"rss_kb,omitempty"`
 	Files       *int                `json:"files,omitempty"`
+	Names       *analyse.ProcNames  `json:"names,omitempty"`
 	Errors      []string            `json:"errors,omitempty"`
 }
 
@@ -70,7 +71,7 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 		m.Errors = append(m.Errors, err.Error())
 	}
 	m.Errors = append(m.Errors, readCounts(procRoot, pid, &m)...)
-	readNames(proc, pid, &m)
+	readNames(proc, &m)
 	if err := copyFile(filepath.Join(proc, "exe"), filepath.Join(tmp, "binary")); err != nil {
 		m.Errors = append(m.Errors, "binary: "+err.Error())
 	}
@@ -93,17 +94,69 @@ const maxStatus = 64 << 10
 // cmdline and environ only then.
 var CollectNames bool
 
-// ReadProcText reads one cmdline or environ file. Tests replace it, and fail if it
-// is called while names are off.
-var ReadProcText = func(path string, limit int) ([]byte, bool, error) {
-	return nil, false, nil
+// ReadProcText reads one cmdline or environ file, at most limit bytes. Tests replace
+// it, and fail if it is called while names are off.
+var ReadProcText = readProcTextFile
+
+func readProcTextFile(path string, limit int) ([]byte, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	return analyse.ReadProcText(f, limit)
 }
 
-// readNames reads cmdline and environ before the core. The stub always reads.
-func readNames(proc string, pid int, m *Meta) {
-	ReadProcText(filepath.Join(proc, strconv.Itoa(pid), "cmdline"), analyse.MaxProcText)
-	ReadProcText(filepath.Join(proc, strconv.Itoa(pid), "environ"), analyse.MaxProcText)
-	_ = m
+// readNames reads cmdline and environ before the core, only when names are on. A failed
+// read leaves that list out, names the reason, and never stops the capture.
+func readNames(proc string, m *Meta) {
+	if !CollectNames {
+		return
+	}
+	n := &analyse.ProcNames{}
+	got := false
+	var cuts []string
+	cmd, cmdCut, err := ReadProcText(filepath.Join(proc, "cmdline"), analyse.MaxProcText)
+	if err != nil {
+		m.Errors = append(m.Errors, "cmdline: "+err.Error())
+	} else {
+		got = true
+		args, pos, other := analyse.ArgNames(analyse.SplitNUL(cmd))
+		args, more := capNames(args)
+		n.Args, n.ArgsOther, n.ArgsMore, n.Positional = args, other, more, pos
+		if cmdCut {
+			cuts = append(cuts, "cmdline")
+		}
+	}
+	env, envCut, err := ReadProcText(filepath.Join(proc, "environ"), analyse.MaxProcText)
+	if err != nil {
+		m.Errors = append(m.Errors, "environ: "+err.Error())
+	} else {
+		got = true
+		names, other := analyse.EnvNames(analyse.SplitNUL(env))
+		names, more := capNames(names)
+		n.Env, n.EnvOther, n.EnvMore = names, other, more
+		if envCut {
+			cuts = append(cuts, "environ")
+		}
+	}
+	if !got {
+		return
+	}
+	if len(cuts) > 0 {
+		n.Cut = strings.Join(cuts, " and ") + fmt.Sprintf(" cut at %d KiB", analyse.MaxProcText>>10)
+	}
+	m.Names = n
+}
+
+func capNames(names []string) ([]string, int) {
+	if names == nil {
+		names = []string{}
+	}
+	if len(names) <= analyse.MaxNames {
+		return names, 0
+	}
+	return names[:analyse.MaxNames], len(names) - analyse.MaxNames
 }
 
 // readCounts sets the thread count and the resident memory from /proc/<pid>/status, and

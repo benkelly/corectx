@@ -91,6 +91,9 @@ func AgentFromEnv() (*Agent, error) {
 // The first original values are kept in core_pattern.orig and core_pipe_limit.orig.
 func (a *Agent) Install() error {
 	pattern := "|" + filepath.Join(a.HostDir, "bin", "corectx") + " collect %P %s %t"
+	if os.Getenv("CORECTX_BASELINES_NAMES") == "true" {
+		pattern += " 1"
+	}
 	if len(pattern) >= 128 {
 		return fmt.Errorf("core_pattern %q is longer than the kernel limit of 127 bytes", pattern)
 	}

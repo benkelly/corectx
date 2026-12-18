@@ -1,6 +1,12 @@
 package analyse
 
-import "io"
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+)
 
 // MaxProcText is the most bytes of cmdline or environ that a read keeps.
 const MaxProcText = 256 << 10
@@ -20,15 +26,140 @@ type ProcNames struct {
 	Cut        string   `json:"cut,omitempty"`
 }
 
-// ArgNames splits argv. The stub returns nothing, so the tests fail until the rules exist.
-func ArgNames(argv []string) (names []string, positional, other int) { return nil, 0, 0 }
+var (
+	namePat = regexp.MustCompile(`^-{0,2}[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
+	longRun = regexp.MustCompile(`[A-Za-z0-9+/_=-]{32,}`)
+)
 
-// EnvNames splits environ entries. The stub returns nothing.
-func EnvNames(entries []string) (names []string, other int) { return nil, 0 }
+func keepName(s string) (string, bool) {
+	if !namePat.MatchString(s) || longRun.MatchString(s) {
+		return "", false
+	}
+	return CleanName(s), true
+}
+
+// ArgNames splits argv. It skips argv[0]. A token with two dashes keeps the part before
+// "=". A token with one dash keeps the dash and its first letter only. A bare token, a
+// lone "-", and each token after "--" is positional: counted, never kept.
+func ArgNames(argv []string) (names []string, positional, other int) {
+	if len(argv) == 0 {
+		return nil, 0, 0
+	}
+	seen := map[string]bool{}
+	end := false
+	for _, t := range argv[1:] {
+		if t == "--" && !end {
+			end = true
+			continue
+		}
+		if end || t == "-" || !strings.HasPrefix(t, "-") {
+			positional++
+			continue
+		}
+		name := t
+		if strings.HasPrefix(t, "--") {
+			name, _, _ = strings.Cut(t, "=")
+		} else if r := []rune(t); len(r) >= 2 {
+			name = string(r[:2])
+		}
+		kept, ok := keepName(name)
+		if !ok {
+			other++
+			continue
+		}
+		if seen[kept] {
+			continue
+		}
+		seen[kept] = true
+		names = append(names, kept)
+	}
+	return names, positional, other
+}
+
+// EnvNames splits environ entries at the first "=". An entry with no "=" is other.
+func EnvNames(entries []string) (names []string, other int) {
+	seen := map[string]bool{}
+	for _, e := range entries {
+		name, _, ok := strings.Cut(e, "=")
+		if !ok {
+			other++
+			continue
+		}
+		kept, ok := keepName(name)
+		if !ok {
+			other++
+			continue
+		}
+		if seen[kept] {
+			continue
+		}
+		seen[kept] = true
+		names = append(names, kept)
+	}
+	return names, other
+}
+
+// SplitNUL splits a cmdline or environ blob on NUL, and drops empty parts.
+func SplitNUL(b []byte) []string {
+	if len(b) == 0 {
+		return nil
+	}
+	var out []string
+	for _, p := range bytes.Split(bytes.TrimRight(b, "\x00"), []byte{0}) {
+		if len(p) > 0 {
+			out = append(out, string(p))
+		}
+	}
+	return out
+}
 
 // ReadProcText reads one NUL-separated proc file, at most limit bytes. cut is true when
-// the file is longer. The stub returns nothing.
-func ReadProcText(r io.Reader, limit int) ([]byte, bool, error) { return nil, false, nil }
+// the file is longer. The last incomplete entry is dropped.
+func ReadProcText(r io.Reader, limit int) ([]byte, bool, error) {
+	if limit < 0 {
+		limit = 0
+	}
+	b, err := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(b) <= limit {
+		return b, false, nil
+	}
+	b = b[:limit]
+	if i := bytes.LastIndexByte(b, 0); i >= 0 {
+		b = b[:i+1]
+	} else {
+		b = nil
+	}
+	return b, true, nil
+}
 
-// ParseNames builds ProcNames from the two files. The stub returns nothing.
-func ParseNames(cmdline, environ []byte, cmdCut, envCut bool) ProcNames { return ProcNames{} }
+func capNames(names []string) ([]string, int) {
+	if names == nil {
+		names = []string{}
+	}
+	if len(names) <= MaxNames {
+		return names, 0
+	}
+	return names[:MaxNames], len(names) - MaxNames
+}
+
+// ParseNames builds ProcNames from the two files. A cut file sets Cut.
+func ParseNames(cmdline, environ []byte, cmdCut, envCut bool) ProcNames {
+	args, pos, argOther := ArgNames(SplitNUL(cmdline))
+	env, envOther := EnvNames(SplitNUL(environ))
+	args, argMore := capNames(args)
+	env, envMore := capNames(env)
+	n := ProcNames{Env: env, Args: args, EnvOther: envOther, ArgsOther: argOther,
+		EnvMore: envMore, ArgsMore: argMore, Positional: pos}
+	var cuts []string
+	if cmdCut {
+		cuts = append(cuts, fmt.Sprintf("cmdline cut at %d KiB", MaxProcText>>10))
+	}
+	if envCut {
+		cuts = append(cuts, fmt.Sprintf("environ cut at %d KiB", MaxProcText>>10))
+	}
+	n.Cut = strings.Join(cuts, ", ")
+	return n
+}

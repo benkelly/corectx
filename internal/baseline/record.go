@@ -68,7 +68,15 @@ type proposal struct {
 	withMapped int          // the sources with a mapped list
 	exec       []countRange // no file, deleted, memfd. Nil if no source has a count
 	ranges     []proposedRange
+	names      []proposedName
 	notes      []string
+}
+
+// proposedName is one name in the union. in is the number of sources that have it.
+// with is the number of sources that have a list of that kind.
+type proposedName struct {
+	kind, name string
+	in, with   int
 }
 
 // proposedRange is a range of spec.expected.ranges, from the lowest to the highest value
@@ -325,7 +333,62 @@ func propose(srcs []*recordSource) (*proposal, error) {
 		p.notes = append(p.notes, "no source has a count of executable memory, so the baseline has no range for it")
 	}
 	p.proposeRanges()
+	p.proposeNames()
 	return p, nil
+}
+
+// proposeNames sets the union of names. A source with no list for a kind gives no list
+// for that kind, and a note names the source.
+func (p *proposal) proposeNames() {
+	for _, kind := range []struct {
+		key, label string
+		list       func(*recordSource) []string
+	}{
+		{"env", "env names", func(s *recordSource) []string {
+			if s.Names == nil {
+				return nil
+			}
+			return s.Names.Env
+		}},
+		{"args", "arg names", func(s *recordSource) []string {
+			if s.Names == nil {
+				return nil
+			}
+			return s.Names.Args
+		}},
+	} {
+		var lacking []string
+		counts := map[string]int{}
+		var order []string
+		with := 0
+		for _, s := range p.srcs {
+			list := kind.list(s)
+			if s.Names == nil || list == nil {
+				lacking = append(lacking, s.ID)
+				continue
+			}
+			with++
+			seen := map[string]bool{}
+			for _, n := range list {
+				n = analyse.Clip(n)
+				if n == "" || seen[n] {
+					continue
+				}
+				seen[n] = true
+				if counts[n] == 0 {
+					order = append(order, n)
+				}
+				counts[n]++
+			}
+		}
+		if len(lacking) > 0 {
+			p.notes = append(p.notes, fmt.Sprintf("no %s: no list in %s", kind.label, strings.Join(lacking, ", ")))
+			continue
+		}
+		for _, n := range order {
+			p.names = append(p.names, proposedName{kind.key, n, counts[n], with})
+		}
+	}
 }
 
 // proposeRanges sets each range that every crash and stats source has a value for, from
@@ -406,6 +469,21 @@ func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstru
 		}
 		spec["expected"].(map[string]any)["ranges"] = ranges
 	}
+	if len(p.names) > 0 {
+		names := map[string]any{}
+		for _, kind := range []string{"env", "args"} {
+			var list []any
+			for _, n := range p.names {
+				if n.kind == kind {
+					list = append(list, n.name)
+				}
+			}
+			if list != nil {
+				names[kind] = list
+			}
+		}
+		spec["expected"].(map[string]any)["names"] = names
+	}
 	if o.Replaces != "" {
 		spec["replaces"] = o.Replaces
 	}
@@ -450,6 +528,16 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 	}
 	if o.Replaces != "" {
 		fmt.Fprintf(&b, "REPLACES %s\n", o.Replaces)
+	}
+	if len(p.names) > 0 {
+		b.WriteString("NAMES    A mark shows a name that is not in every source with a list.\n")
+		for _, n := range p.names {
+			line := "  " + n.name
+			if n.in < n.with {
+				line += fmt.Sprintf("  in %d of %d sources", n.in, n.with)
+			}
+			b.WriteString(line + "\n")
+		}
 	}
 	fmt.Fprintf(&b, "MAPPED   %d files. A mark shows a file that is not in every source.\n", len(p.mapped))
 	for _, f := range p.mapped {

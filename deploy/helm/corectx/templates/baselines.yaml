@@ -154,6 +154,24 @@ spec:
                           {{- include "corectx.baselineRange" . | nindent 26 }}
                         memfd:
                           {{- include "corectx.baselineRange" . | nindent 26 }}
+                    names:
+                      # Names only. A value is never stored. BL7.
+                      type: object
+                      properties:
+                        env:
+                          type: array
+                          maxItems: 256
+                          items:
+                            type: string
+                            maxLength: 66
+                            pattern: '^-{0,2}[A-Za-z_][A-Za-z0-9_.-]{0,63}$'
+                        args:
+                          type: array
+                          maxItems: 256
+                          items:
+                            type: string
+                            maxLength: 66
+                            pattern: '^-{0,2}[A-Za-z_][A-Za-z0-9_.-]{0,63}$'
                     ranges:
                       type: object
                       properties:

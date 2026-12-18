@@ -68,7 +68,7 @@ func main() {
 		b := analyse.ReadBuild(context.Background(), args[1], analyse.DefaultHashLimits)
 		c.Build = &b
 		fmt.Print(c.Card())
-	case cmd == "collect" && len(args) == 3:
+	case cmd == "collect" && (len(args) == 3 || len(args) == 4 && args[3] == "1"):
 		collect(args)
 	case cmd == "agent" && len(args) == 0:
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
@@ -146,7 +146,8 @@ func main() {
 		inspect(func(m live.ResultMeta) (map[string][]byte, error) {
 			maxPause := envDuration("CORECTX_LIVE_MAX_PAUSE", 5*time.Second)
 			files, _, err := live.Snapshot(ctx, os.DirFS("/proc"), os.Getenv("CORECTX_LIVE_CONTAINER_ID"), os.Getenv("CORECTX_LIVE_PROCESS"),
-				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot", Deadline: jobDeadline()}, m)
+				live.SnapshotOptions{MaxPause: maxPause, Run: live.RunDebugger(maxPause), Copy: live.CopyFiles, Dir: "/tmp/sysroot", Deadline: jobDeadline(),
+					Names: os.Getenv("CORECTX_BASELINES_NAMES") == "true"}, m)
 			return files, err
 		})
 	case cmd == "inspect" && len(args) == 1 && args[0] == "core":
@@ -159,7 +160,8 @@ func main() {
 				return nil, fmt.Errorf("CORECTX_LIVE_LIVENESS_BUDGET %q is not a liveness budget", os.Getenv("CORECTX_LIVE_LIVENESS_BUDGET"))
 			}
 			o := live.SnapshotOptions{Copy: live.CopyFiles, Dir: "/tmp/core", Budget: budget, Deadline: jobDeadline(),
-				MaxCore: envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi"), DumpRate: envQuantity("CORECTX_LIVE_DUMP_RATE", "128Mi")}
+				MaxCore: envQuantity("CORECTX_LIVE_MAX_CORE_SIZE", "2Gi"), DumpRate: envQuantity("CORECTX_LIVE_DUMP_RATE", "128Mi"),
+				Names: os.Getenv("CORECTX_BASELINES_NAMES") == "true"}
 			if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 				return nil, err
 			}
@@ -335,6 +337,7 @@ func runController(ctx context.Context, events *slog.Logger) {
 		S3:                liveS3Config(),
 		KeepCores:         liveKeepCores(),
 		AllowCore:         os.Getenv("CORECTX_LIVE_ALLOW_CORE") == "true",
+		Names:             os.Getenv("CORECTX_BASELINES_NAMES") == "true",
 	}
 	pruner, err := livePruner()
 	if err != nil {
@@ -632,6 +635,7 @@ func collect(args []string) {
 	unix, err3 := strconv.ParseInt(args[2], 10, 64)
 	err = fmt.Errorf("bad arguments %q", args)
 	if err1 == nil && err2 == nil && err3 == nil {
+		capture.CollectNames = len(args) == 4 && args[3] == "1"
 		err = capture.Collect(base, "/proc", pid, sig, unix, os.Stdin)
 	}
 	if err != nil {
