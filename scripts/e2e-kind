@@ -1019,6 +1019,53 @@ named_crash() {
 expect allow "a crash with baselines.names keeps the names and no value" named_crash
 k -n demo delete deployment named --wait=false >/dev/null
 
+echo "== baseline-profile"
+# BL8: a profile of spin, the C target that spends CPU in hot_inner, is recorded as a
+# baseline and compared with itself. baselines.enabled is already true. recordings is 2,
+# so the baseline needs two profiles. No difference.
+: >"$tmp/profile_ids"
+# profile_spin: one profile of spin, approved by bob. meta.json lists hot_inner.
+profile_spin() {
+	ans=$(mcp_call profile_cpu '{"namespace":"demo","pod":"spin","seconds":2,"reason":"e2e"}')
+	name=$(echo "$ans" | grep -o 'Request profile-[a-z0-9]*' | head -1 | cut -d' ' -f2)
+	id=$(echo "$ans" | grep -o '[0-9]\{10\}-[0-9a-f-]\{36\}' | head -1)
+	[ -n "$name" ] && [ -n "$id" ] || return 1
+	uid=$(k -n demo get inspectrequest "$name" -o jsonpath='{.status.podUID}')
+	as bob -n demo patch inspectrequest "$name" --type merge \
+		-p "{\"spec\":{\"approval\":{\"by\":\"bob\",\"podUID\":\"$uid\"}}}" >/dev/null || return 1
+	for _ in $(seq 40); do
+		card=$(mcp_call get_live "{\"id\":\"$id\",\"namespace\":\"demo\"}")
+		echo "$card" | grep -q "PROFILE" && break
+		sleep 2
+	done
+	echo "$id" >>"$tmp/profile_ids"
+	m=$(k -n corectx exec deploy/s3 -- cat "/data/corectx-live/live/$id/meta.json") || return 1
+	echo "$m" | tr -d '\n' | grep -o '"hot_functions":\[[^]]*\]' | cut -c1-160
+	echo
+	echo "$m" | grep -q '"hot_functions"' && echo "$m" | grep -q 'hot_inner'
+}
+expect allow "a profile of spin lists hot_inner in hot_functions" profile_spin
+expect allow "a second profile of spin lists hot_inner in hot_functions" profile_spin
+p1=$(sed -n 1p "$tmp/profile_ids")
+p2=$(sed -n 2p "$tmp/profile_ids")
+record_profile() {
+	KUBECONFIG=$tmp/kubeconfig S3_ENDPOINT=127.0.0.1:17070 S3_ACCESS_KEY=corectx-agent S3_SECRET_KEY=corectx-agent-secret \
+		CORECTX_LIVE_BUCKET=corectx-live CORECTX_LIVE_S3_ACCESS_KEY=corectx-mcp CORECTX_LIVE_S3_SECRET_KEY=corectx-mcp-secret \
+		"$tmp/corectx" baseline record --namespace demo --name spin-v1 --from "$p1" --from "$p2" >"$tmp/profile_proposal" || return 1
+	grep -E '^(HOT|NOTE|SELECTOR)' "$tmp/profile_proposal"
+}
+expect allow "the kind admin records a baseline from two profiles of spin" record_profile
+expect allow "bob approves the baseline of spin" bapprove bob spin-v1 bob "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# profile_same: compare_baseline on the first profile shows no difference, and hot functions
+# are the same.
+profile_same() {
+	ans=$(mcp_call compare_baseline "{\"namespace\":\"demo\",\"id\":\"$p1\"}")
+	echo "$ans" | grep -o 'BASELINE [^\\]*' | head -1
+	echo "$ans" | grep -o '  hotFunctions  *[^\\]*' | head -1
+	echo "$ans" | grep -q 'No differences' && echo "$ans" | grep -q 'hotFunctions  *same'
+}
+expect allow "compare_baseline on the recorded profile gives no difference" profile_same
+
 kill "$pf"
 wait "$pf" 2>/dev/null || true
 rm -rf "$tmp"

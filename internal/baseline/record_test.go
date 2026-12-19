@@ -772,6 +772,73 @@ func TestRecordLiveStacks(t *testing.T) {
 	}
 }
 
+// TestRecordHotFunctions: the proposal is the union of hot function names, and the union
+// of thread roles with a count range. A source with no list gives no list, and a note
+// names the source.
+func TestRecordHotFunctions(t *testing.T) {
+	profile := func(e *recEnv, id string, hot []string) {
+		t.Helper()
+		m := map[string]any{
+			"namespace": "shop", "kind": "profile", "container": "app",
+			"owner":   map[string]any{"kind": "Deployment", "name": "web"},
+			"imageID": "docker.io/library/web@" + digA, "build": map[string]any{"id": "go:aaaa"},
+		}
+		if hot != nil {
+			m["hot_functions"] = hot
+		}
+		e.src.files["live/"+id+"/meta.json"] = mustJSON(t, m)
+	}
+	ids := []string{"1796731180-0c09f38d-c8b7-4181-a171-d6c586e4bae8", "1796731181-0c09f38d-c8b7-4181-a171-d6c586e4bae9"}
+	t.Run("union", func(t *testing.T) {
+		e := newRecEnv(t)
+		profile(e, ids[0], []string{"hot_inner", "hot_loop"})
+		profile(e, ids[1], []string{"hot_inner", "main"})
+		if err := e.run(recOpts(ids...)); err != nil {
+			t.Fatal(err)
+		}
+		got := e.created(t)["expected"].(map[string]any)["hotFunctions"]
+		if !reflect.DeepEqual(got, []any{"hot_inner", "hot_loop", "main"}) {
+			t.Errorf("hotFunctions %v, want the union", got)
+		}
+	})
+	t.Run("no list", func(t *testing.T) {
+		e := newRecEnv(t)
+		profile(e, ids[0], []string{"hot_inner"})
+		profile(e, ids[1], nil)
+		if err := e.run(recOpts(ids...)); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := e.created(t)["expected"].(map[string]any)["hotFunctions"]; ok {
+			t.Errorf("a source with no list still set hotFunctions")
+		}
+		if out := e.out.String(); !strings.Contains(out, ids[1]) || !strings.Contains(out, "hot function") {
+			t.Errorf("no note that names %s:\n%s", ids[1], out)
+		}
+	})
+
+	role := func(e *recEnv, id string, n int) {
+		t.Helper()
+		c := recCrash(id)
+		raw := mustJSON(t, c)
+		var m map[string]any
+		json.Unmarshal(raw, &m)
+		m["thread_roles"] = []any{map[string]any{"role": "running", "stack": "main → work", "count": n, "app": true}}
+		e.src.files[id] = mustJSON(t, m)
+	}
+	t.Run("thread roles", func(t *testing.T) {
+		e := newRecEnv(t)
+		role(e, recIDs[0], 2)
+		role(e, recIDs[1], 5)
+		if err := e.run(recOpts(recIDs[0], recIDs[1])); err != nil {
+			t.Fatal(err)
+		}
+		want := []any{map[string]any{"role": "running", "stack": "main → work", "count": map[string]any{"min": int64(2), "max": int64(5)}}}
+		if got := e.created(t)["expected"].(map[string]any)["threadRoles"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("threadRoles %v, want %v", got, want)
+		}
+	})
+}
+
 // TestRecordDropsBadName: a name from meta.json that fails the name pattern is not
 // stored and not shown. The fixture name holds the fake secret.
 func TestRecordDropsBadName(t *testing.T) {

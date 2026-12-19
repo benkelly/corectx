@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/benkelly/corectx/internal/baseline"
 	"github.com/benkelly/corectx/internal/live"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -123,6 +124,47 @@ func item(out, name string) string {
 		}
 	}
 	return ""
+}
+
+// TestBaselineHotFunctions: BL8 criterion 1. A profile whose top 5 has a function that is
+// not in the baseline gives one difference, and the shown name is cleaned. A function
+// outside the top 5, and a function that the baseline has but the top 5 does not, are not
+// differences.
+func TestBaselineHotFunctions(t *testing.T) {
+	const id = "1796731180-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+	root := t.TempDir()
+	dir := filepath.Join(root, "live", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := map[string]any{
+		"namespace": "shop", "pod": "web-0", "kind": "profile", "container": "app",
+		"owner":   map[string]any{"kind": "Deployment", "name": "web"},
+		"imageID": "docker.io/library/web@" + digA,
+		"build":   map[string]any{"id": "go:aaaa"},
+		// The first 5 are the top 5. hot\x00fn is new. only_sixth is outside the top 5.
+		"hot_functions": []string{"alpha", "beta", "gamma", "delta", "hot\x00fn", "only_sixth"},
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "card.md"), []byte("PROFILE  cpu of web\n"), 0o644)
+	bln := baseBaseline()
+	bln.Hot = []string{"alpha", "beta", "gamma", "delta", "epsilon"}
+	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{live.Resource: "InspectRequestList"})
+	o := Options{Live: &Live{Dyn: dyn, Requester: "alice", MaxOpen: 20, Wait: time.Second, Poll: 10 * time.Millisecond},
+		Baselines: &baseline.Baselines{Compare: []string{"hotFunctions"},
+			Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+			Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	out, isErr := call(t, blSession(t, root, o, bln.obj()), "compare_baseline", map[string]any{"namespace": "shop", "id": id})
+	if isErr || !strings.Contains(out, "hot?fn") || strings.Contains(out, "only_sixth") || strings.Contains(out, "epsilon") || strings.Count(out, "config") != 1 || strings.Contains(out, "hot\x00fn") {
+		t.Errorf("a new top function must give one config difference, and the shown name must be cleaned:\n%s", out)
+	}
 }
 
 // TestCompareBaselineLive: BL6 criterion 1. compare_baseline takes the live ID of a stats
