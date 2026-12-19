@@ -121,6 +121,12 @@ variable "baselines_enabled" {
   default     = false
 }
 
+variable "baselines_names" {
+  description = "Record and compare the names of environment variables and arguments. Off by default."
+  type        = bool
+  default     = false
+}
+
 variable "redaction_names" {
   description = "More secret names for the values that get_frame and get_locals return."
   type        = list(string)

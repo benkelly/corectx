@@ -2476,8 +2476,8 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1 to BL6 are built. No code exists yet for BL7
-and BL8.
+This section is a proposal for review. BL1 to BL7 are built. BL8 is next. No code exists
+yet for BL8.
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -2553,7 +2553,7 @@ The items, where each one comes from today, and what M6 adds:
 | Mapped files, with the build ID of each library | The helper reads `/proc/<pid>/maps` and copies the executable mappings to `root/`, but writes no list. The live copy (`CopyMapped`) has the same files | BL3 writes the list of executable mappings and their build IDs to `meta.json` |
 | Executable memory with no file, of a deleted file, or of a memfd | `maps` shows it, but no code counts it | BL3 writes a count of each kind to `meta.json` |
 | Ranges: threads, resident memory, open files | Live: `threads` and `rssKB` for each second in `stats.json`. Open files only on the card, with `full`. Crash: nothing | BL5 adds `files` to `stats.json`, and the helper reads `Threads`, `VmRSS`, and the count of `/proc/<pid>/fd` at a crash |
-| Names of environment variables and arguments | Nothing. The Job never reads `cmdline` or `environ` (L1b criterion 8) | BL7, off by default. See "Names of environment variables and arguments" |
+| Names of environment variables and arguments | `names` in `meta.json` when `baselines.names` is true. The helper reads `cmdline` and `environ`. A live Job reads them only for stacks and core | BL7, off by default. See "Names of environment variables and arguments" |
 | Hot functions | `profile.folded` and the card of L4 | BL8 |
 | Thread roles | The groups of the card (`Group.Role`, `Group.Stack`) and `crash.json` | BL8 |
 
@@ -2590,11 +2590,10 @@ name.
 Arguments, from `cmdline`:
 
 - `argv[0]` is skipped. The executable path comes from the mapped files.
-- A token that starts with `--` keeps the part before the first `=`. So
+- A token with two dashes keeps the part before the first `=`.
   `--db-url=postgres://...` gives `--db-url`.
-- A token that starts with one `-` keeps the dash and its first letter, or the part
-  before the first `=`. So `-Xmx2g` gives `-X`, and `-Dconfig.file=/etc/a` gives
-  `-Dconfig.file`. A short flag can hold its value, as `-p8080` does.
+- A token with one dash keeps only the dash and its first letter, always.
+  `-pMyPass=word` gives `-p`. `-kQUJDREVGRw==` gives `-k`. `-Xmx2g` gives `-X`.
 - A bare token, such as `serve` or the `8080` of `--port 8080`, is a positional argument.
   corectx counts positional arguments, and never keeps them. It cannot know if a flag
   takes the next token as its value.
@@ -2606,17 +2605,17 @@ hold a run of 32 or more token characters (the R1 rule). A name that fails is co
 "other", and not shown. Then `CleanName` runs as a second line. A result keeps at most
 256 names of each kind, and counts the rest.
 
-The helper of a crash already runs as root and reads `/proc/<pid>`, so it can read
-these two files. A live Job needs `SYS_PTRACE` for them, so only the kinds that need an
-approval read them. This changes the L1b rule "never `cmdline` or `environ`" for the
+The helper of a crash reads `/proc/<pid>/cmdline` and `/proc/<pid>/environ` only when
+`baselines.names` is true. A live Job reads names only for stacks and core, not for
+profile, ping, or stats. It reads them only when `baselines.names` is true. BL8 can add
+names on a profile Job. This changes the L1b rule "never `cmdline` or `environ`" for the
 chosen process only, and only with `baselines.names: true`.
 
 AGENTS.md says that the helper reads files of the crashed process only through
 `/proc/<pid>/exe` and `/proc/<pid>/map_files`. BL5 reads `status` and `fd`, and BL7
 reads `cmdline` and `environ`. These are views of the kernel, not files of the target.
-The PR of BL5 and the PR of BL7 each change that rule text in AGENTS.md, in the same PR.
-The count of `/proc/<pid>/fd` only lists the names in the folder. It never follows,
-opens, or reads a link.
+The helper keeps names only. It never keeps a value. The count of `/proc/<pid>/fd` only
+lists the names in the folder. It never follows, opens, or reads a link.
 
 ### The InspectBaseline object
 
@@ -2891,10 +2890,10 @@ baseline that a person writes and approves with `kubectl`, before the recorder e
 
 Stop point after BL4. We build BL1 to BL4 first, and use them on the demo. Then Ben
 decides on BL5 to BL8, from what the demo shows. BL4 is built, so the stop point is
-reached. Ben decided on BL5 and BL6, and BL6 is built. So the stop point before BL7 and
-BL8 is reached: they wait for use on a real cluster. BL8 is the stage most likely to give
-false differences, because hot functions and thread roles move with load and traffic.
-The decision is in "Milestones", under M6.
+reached. Ben decided on BL5 and BL6, and BL6 is built. Ben decided to build BL7 and BL8
+now, without a real cluster. BL7 is built. Names stay off unless `baselines.names` is
+true. BL8 is next. BL8 is the stage most likely to give false differences. Hot functions
+and thread roles move with load and traffic. The decision is in "Milestones", under M6.
 
 ### BL1: the build ID
 
@@ -3282,9 +3281,39 @@ What BL6 built, part 2:
 | 2 | A name that fails the pattern, or that holds a long token run, is counted, not shown | `TestNameRules` |
 | 3 | No value reaches `meta.json`, the card, the tool, or a log. The fixture has `AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE` | `TestNamesHoldNoValues` |
 | 4 | Without `baselines.names`, no helper and no Job reads `cmdline` or `environ` | `TestNamesOff` |
-| 5 | A live Job reads the two files of the chosen process only, and only for a kind that needs an approval | `TestLiveNamesOnlyApproved` |
+| 5 | A live Job reads names only for stacks and core, not for profile, ping, or stats | `TestLiveNamesOnlyApproved` |
 | 6 | A result with another build ID marks the names as "not compared: other build" | a case in `TestBaselineOtherBuild` |
 | 7 | The PR changes the helper rule in AGENTS.md: `cmdline` and `environ` are views of the kernel, not files of the target | manual: the AGENTS.md diff in the PR |
+
+What BL7 built:
+
+- `analyse.ArgNames` keeps a token with one dash as the dash and its first letter only.
+  `-pMyPass=word` gives `-p`, and `-kQUJDREVGRw==` gives `-k`. A token with two dashes
+  keeps the part before `=`. `--db-url=postgres://...` gives `--db-url`.
+- `analyse.EnvNames` cuts an entry at the first `=`. An entry with no `=` is counted as
+  other, and it is not shown. A name that fails the pattern, or that holds a run of 32
+  token characters, is counted as other too.
+- `analyse.ReadProcText` reads at most 256 KiB (`MaxProcText`). At that limit, the read
+  removes the last incomplete entry, and `ProcNames.Cut` says that the list is cut. A
+  result keeps at most 256 names of each kind (`MaxNames`).
+- The helper reads `/proc/<pid>/cmdline` and `/proc/<pid>/environ` only when
+  `baselines.names` is true. The agent adds ` 1` to `core_pattern`, and the helper sets
+  `CollectNames` from that argument. It writes names to `meta.json`. It never writes a
+  value. A failed read names the reason, and the capture continues.
+- The controller sets `CORECTX_BASELINES_NAMES=true` on a Job only for stacks and core,
+  and only when `baselines.names` is true. ping, profile, and stats do not read the two
+  files. BL8 can add names on a profile Job.
+- With `baselines.names` off, a comparison shows "not compared: baselines.names is off".
+  Another build shows "not compared: other build". A new name or a missing name is a
+  hint. The same build and the same image digest give the class `config`.
+- `corectx baseline record` writes the union of names. A source with no list for a kind
+  gives no list for that kind, and a note names the source.
+- The chart value `baselines.names` is false by default. The chart sets
+  `CORECTX_BASELINES_NAMES` on the agent, the controller, and the MCP server. The
+  Terraform variable `baselines_names` sets the chart value. The section `baseline-names`
+  of `make e2e-kind` uses a crash of `uaf` with the fake secret `AKIAIOSFODNN7EXAMPLE`.
+  The values `AKIAIOSFODNN7EXAMPLE`, `postgres://`, and `MyPass` are not in the bucket or
+  the agent logs. The names `AWS_ACCESS_KEY_ID`, `--db-url`, and `-p` are in `meta.json`.
 
 ### BL8: hot functions and thread roles
 
@@ -3472,9 +3501,13 @@ the reasons stay below, for the record.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
 7. **M6 (in progress):** baselines. corectx compares a crash or a live result with the
-   approved, expected state of its app, and gives each difference a hint. BL1 to BL6
-   are built. This is the stop point before BL7 and BL8.
-   Decided after the demo on 15 December 2026: BL5 and BL6 go ahead. BL7 and BL8 wait for use on a real cluster. BL7 reads the names of environment variables and arguments, which can reveal private facts, and the demo has no real configuration to judge the value against the risk. BL8 is the stage most likely to give false differences, because hot functions and thread roles move with load, and only real traffic shows that noise.
+   approved, expected state of its app, and gives each difference a hint. BL1 to BL7
+   are built. BL8 is next.
+   Ben decided to build BL7 and BL8 now, without a real cluster. Names stay off unless
+   `baselines.names` is true. BL7 reads the names of environment variables and arguments.
+   A name can reveal a private fact, so names stay off by default. BL8 is the stage most
+   likely to give false differences. Hot functions and thread roles move with load, and
+   only real traffic shows that noise.
    - **BL1 (done):** BL1 is built. The build ID and the Go build information are on the
      cards and in `meta.json`.
    - **BL2 (done):** BL2 is built. The chart installs the `InspectBaseline` resource,
@@ -3489,6 +3522,9 @@ the reasons stay below, for the record.
      recorder take `stats`, `stacks`, and `core` results. Each sample of a `stats` result
      compares with the ranges, and a `stacks` or `core` result compares its mapped files
      and its executable memory.
+   - **BL7 (done):** BL7 is built. No version yet. The helper and the stacks and core Jobs
+     record the names of environment variables and arguments when `baselines.names` is
+     true. Names stay off by default. They never record a value. BL8 is next.
 
 ## Findings from M2
 

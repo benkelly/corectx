@@ -45,7 +45,7 @@ from chart values. The Terraform module sets the chart values.
 | `live.controller.resources` | `{}` | controller resources |
 | `baselines.enabled` | `false` | install the `InspectBaseline` resource, its admission policy, and the roles `corectx-baseline-reader`, `-recorder`, `-approver`, and `-admin`. The MCP server gets the reader role. It does not need `live.enabled`. The MCP server then compares each crash, and each `stats`, `stacks`, and `core` result, with the approved baseline of its workload: the card gets a `BASELINE` section, and the tool `compare_baseline` shows each item. A live result needs `live.enabled` |
 | `baselines.compare` | `[build, mapped, threads, rss, files]` | the items to compare: `build`, `mapped`, `threads`, `rss`, `files`, `names`, `hotFunctions`, `threadRoles`. A baseline can add items, never remove them |
-| `baselines.names` | `false` | compare the names of environment variables and arguments. Off by default, because of the privacy risk |
+| `baselines.names` | `false` | record and compare the names of environment variables and arguments. The helper and the stacks and core Jobs read names only when this value is true. They never store a value. The value stays false, because a name can reveal a private fact |
 | `baselines.tolerance` | `{threads: 50%, rss: 100%, files: 50%}` | the part by which a recorded range is widened on each side, from `0%` to `999%`. The low end is the minimum × (1 − tolerance), rounded down and never below 0. The high end is the maximum × (1 + tolerance), rounded up. So 12 to 40 threads at 50% gives 6 to 60. A baseline can set a smaller value in `spec.tolerance`, never a larger one |
 | `baselines.show` | `[config, version, unknown]` | the hint classes that a card shows. The tool always shows all of them |
 | `baselines.recordings` | `5` | the number of sources that a baseline needs, from 1 to 20. The admission policy refuses a create or an update of a baseline whose `spec.sources` has fewer entries. A baseline with no `spec.sources` passes |
@@ -328,6 +328,7 @@ configure the provider. The module needs these variables:
 | `live_max_core_size` | `live.maxCoreSize` |
 | `live_dump_rate` | `live.dumpRate` |
 | `baselines_enabled` | `baselines.enabled` |
+| `baselines_names` | `baselines.names` |
 | `redaction_names`, `redaction_patterns`, `redaction_strict` | `redaction.*` |
 | `extra_values` | any other value, deep-merged |
 
@@ -401,7 +402,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards and to `stats`, `stacks`, and `core` cards, and lists `compare_baseline`. `baselines.enabled` |
 | `CORECTX_BASELINES_COMPARE` | mcp | `["build","mapped","threads","rss","files"]` | `baselines.compare`, as a JSON list. A value that is not a JSON list turns the comparison off |
 | `CORECTX_BASELINES_SHOW` | mcp | `["config","version","unknown"]` | `baselines.show`, as a JSON list |
-| `CORECTX_BASELINES_NAMES` | mcp | not set | `baselines.names` |
+| `CORECTX_BASELINES_NAMES` | agent, controller, mcp | not set | `baselines.names`. The agent records names only when this is `true`. The controller passes `true` only to a stacks or core Job |
 | `CORECTX_BASELINES_KEEP_REPLACED` | mcp | `168h` | `baselines.keepReplaced`. A value that is not a positive duration stops the server |
 | `CORECTX_LIVE_WAIT` | mcp | `30s` | how long `ping_pod` waits for a result before it returns the live ID |
 | `CORECTX_REDACT_NAMES` | mcp | `[]` | `redaction.names`, as a JSON array of strings. A bad list stops the server |

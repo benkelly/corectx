@@ -17,10 +17,21 @@ run "baselines_enabled" {
   }
 }
 
+run "baselines_names" {
+  command = plan
+  variables {
+    baselines_names = true
+  }
+  assert {
+    condition     = yamldecode(helm_release.corectx.values[0]).baselines.names == true
+    error_message = "baselines_names does not reach baselines.names"
+  }
+}
+
 run "baselines_defaults" {
   command = plan
   assert {
-    condition     = yamldecode(helm_release.corectx.values[0]).baselines.enabled == false
-    error_message = "the default differs from the chart: baselines.enabled false"
+    condition     = yamldecode(helm_release.corectx.values[0]).baselines.enabled == false && yamldecode(helm_release.corectx.values[0]).baselines.names == false
+    error_message = "the default differs from the chart: baselines.enabled false, baselines.names false"
   }
 }

@@ -52,6 +52,8 @@
   The helper also reads `/proc/<pid>/status` and lists the names in `/proc/<pid>/fd`. These are
   views of the kernel, not files of the target. List the names in `fd` only: never follow,
   open, stat, or read a link in it.
+  The helper also reads `/proc/<pid>/cmdline` and `/proc/<pid>/environ` when `baselines.names` is true.
+  These are views of the kernel, not files of the target. It keeps names only, never a value.
   The M5 inspection Jobs have no `SYS_ADMIN` for `map_files`. They open files inside
   `/proc/<pid>/root` only with `openat2` and `RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`, with
   `O_NONBLOCK`, regular files only, and a check that the device and inode from `fstat`
