@@ -223,10 +223,10 @@ M6 has eight stages:
 | BL5 | ranges for threads, resident memory, and open files | done, 0.17.0 |
 | BL6 | compare at live results: `stats`, `stacks`, and `core` | done, 0.17.0 |
 | BL7 | names of environment variables and arguments, off by default | done |
-| BL8 | hot functions and thread roles | next |
+| BL8 | hot functions and thread roles | done |
 
-BL1 to BL7 are built. Names stay off unless `baselines.names` is true. BL8 is next.
-Green is done, and grey is later:
+BL1 to BL8 are built. Names stay off unless `baselines.names` is true.
+Green is done:
 
 ```mermaid
 flowchart TD
@@ -236,9 +236,8 @@ flowchart TD
     bl4 --> bl5["BL5 (done, 0.17.0)<br/>ranges"]:::done
     bl5 --> bl6["BL6 (done, 0.17.0)<br/>live results"]:::done
     bl6 --> bl7["BL7 (done)<br/>names, off by default"]:::done
-    bl7 --> bl8["BL8<br/>hot functions,<br/>thread roles"]:::later
+    bl7 --> bl8["BL8 (done)<br/>hot functions,<br/>thread roles"]:::done
     classDef done fill:#dcfce7,stroke:#16a34a,color:#0b2e17
-    classDef later fill:#e5e7eb,stroke:#6b7280,color:#1f2937
 ```
 
 Later, with no milestone yet:
