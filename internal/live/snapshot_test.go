@@ -417,9 +417,8 @@ func TestSettleLateStop(t *testing.T) {
 			note := settle(p.fs(), 7, before, func(int) error {
 				resumes++
 				if tt.stall && resumes == 1 {
-					setState(p, "S") // the first resume sets the state back to running
-					time.AfterFunc(120*time.Millisecond, func() { setState(p, "T") })
 					time.Sleep(250 * time.Millisecond) // stall before settle checks the clock
+					setState(p, "T")                   // the second stop arrives during the stall
 					return nil
 				}
 				if resumes < tt.resumes {
@@ -440,7 +439,7 @@ func TestSettleLateStop(t *testing.T) {
 }
 
 // TestSettleThirdStopAfterWindow checks the bound after the window (issue 149).
-// Two extra looks resume two stops. The third stop stays stopped.
+// The Job resumes two stops, and the third stays stopped.
 func TestSettleThirdStopAfterWindow(t *testing.T) {
 	p := newFakeProc(t)
 	p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
