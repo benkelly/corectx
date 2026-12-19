@@ -368,7 +368,7 @@ func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 			if item == "hotFunctions" {
 				c.compareHot(b, m, h)
 			} else {
-				c.compareRoles(b, m, h)
+				c.compareRoles(b, m, h, o.percent(b, "threads"))
 			}
 		case "threads", "rss", "files":
 			r := o.rangeOf(b, m, item)
@@ -654,8 +654,9 @@ func (c *Comparison) compareHot(b *baseline, m *CrashMeta, h hint) {
 }
 
 // compareRoles compares the groups of a stack card. A new stack with application code, or
-// a count outside the baseline range, is a difference. A new runtime-only stack is not.
-func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
+// a count outside the baseline range widened by p percent, is a difference. A new
+// runtime-only stack is not. A baseline at MaxThreadRoles does not judge a new stack.
+func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint, p int) {
 	if m.Kind == "profile" || m.Kind == "stats" || m.Kind == "ping" || m.ThreadRoles == nil {
 		c.items = append(c.items, itemState{"threadRoles", "not compared: a " + m.kind() + " result has no thread roles"})
 		return
@@ -670,9 +671,11 @@ func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
 			continue
 		}
 		if k := stackKey(e.Stack); k != "" {
-			want[k] = e.Count
+			want[k] = widen(e.Count, p)
 		}
 	}
+	full := len(b.Spec.Expected.ThreadRoles) >= MaxThreadRoles
+	unjudged := false
 	n := len(c.hints)
 	seen := map[string]bool{}
 	for _, e := range m.ThreadRoles {
@@ -687,6 +690,8 @@ func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
 		r, ok := want[k]
 		nh := h
 		switch {
+		case !ok && e.App && full:
+			unjudged = true
 		case !ok && e.App:
 			nh.what = "new " + k
 			c.hints = append(c.hints, nh)
@@ -700,6 +705,9 @@ func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
 		state = "different"
 	}
 	c.items = append(c.items, itemState{"threadRoles", state})
+	if unjudged {
+		c.items = append(c.items, itemState{"new stacks", fmt.Sprintf("not compared: the baseline holds the limit of %d stacks", MaxThreadRoles)})
+	}
 }
 
 var (
@@ -757,31 +765,35 @@ type seenRange struct {
 	unit string
 }
 
-// rangeOf returns the value of item in m and its range in b, widened by the smaller of
-// the org tolerance and spec.tolerance: a baseline can only narrow it (decision 2).
-func (o *Baselines) rangeOf(b *baseline, m *CrashMeta, item string) seenRange {
-	r := b.Spec.Expected.Ranges
+// percent returns the tolerance of item in percent: the smaller of the org tolerance and
+// spec.tolerance, because a baseline can only narrow it (decision 2).
+func (o *Baselines) percent(b *baseline, item string) int {
 	t := b.Spec.Tolerance
-	var s seenRange
-	var own string
-	s.seen = m.values(item)
-	switch item {
-	case "threads":
-		s.want, own = r.Threads, t.Threads
-	case "rss":
-		s.want, own, s.unit = r.RSSMiB, t.RSS, " MiB"
-	case "files":
-		s.want, own = r.Files, t.Files
-	}
 	p, ok := o.Tolerance[item]
 	if !ok {
 		p = DefaultTolerance[item]
 	}
-	if q, ok := parsePercent(own); ok {
+	if q, ok := parsePercent(map[string]string{"threads": t.Threads, "rss": t.RSS, "files": t.Files}[item]); ok {
 		p = min(p, q)
 	}
+	return p
+}
+
+// rangeOf returns the value of item in m and its range in b, widened by percent.
+func (o *Baselines) rangeOf(b *baseline, m *CrashMeta, item string) seenRange {
+	r := b.Spec.Expected.Ranges
+	var s seenRange
+	s.seen = m.values(item)
+	switch item {
+	case "threads":
+		s.want = r.Threads
+	case "rss":
+		s.want, s.unit = r.RSSMiB, " MiB"
+	case "files":
+		s.want = r.Files
+	}
 	if s.want != nil {
-		s.want = new(widen(*s.want, p))
+		s.want = new(widen(*s.want, o.percent(b, item)))
 	}
 	return s
 }

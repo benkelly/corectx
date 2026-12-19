@@ -180,6 +180,9 @@ func readSource(ctx context.Context, src SourceReader, id, namespace string) (*r
 		if !slices.Contains([]string{"stats", "stacks", "core", "profile"}, m.Kind) {
 			return nil, fmt.Errorf("live result %s is a %s result, which gives no items for a baseline. Give crash IDs, or live IDs of stats, stacks, core, or profile results", id, m.Kind)
 		}
+		if m.Kind == "profile" && m.ProfileSamples < MinProfileSamples {
+			return nil, fmt.Errorf("live result %s is a profile with %d samples. A baseline needs a profile with at least %d samples", id, m.ProfileSamples, MinProfileSamples)
+		}
 		s = recordSource{ID: id, CrashMeta: *m}
 	} else {
 		raw, err := readAtMost(ctx, src, id, "meta.json", maxMetaBytes)
