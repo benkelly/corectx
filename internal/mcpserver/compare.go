@@ -29,8 +29,8 @@ func (h *handlers) crashMeta(ctx context.Context, id string) (*baseline.CrashMet
 	return &m, nil
 }
 
-// resultMeta reads the meta.json of a crash, or of a stats, stacks, or core result, and
-// the stats.json of a stats result. It reads a live result with the read key of the live
+// resultMeta reads the meta.json of a crash, or of a stats, stacks, core, or profile result,
+// and the stats.json of a stats result. It reads a live result with the read key of the live
 // bucket, as get_live does.
 func (h *handlers) resultMeta(ctx context.Context, id string) (*baseline.CrashMeta, error) {
 	if !live.IDPattern.MatchString(id) {
@@ -69,8 +69,8 @@ func (h *handlers) compareResult(ctx context.Context, id string, m *baseline.Cra
 }
 
 // withBaseline adds the BASELINE section after the WHERE line of a crash card, at the end
-// of a stats card, and at the end of the text block of a stacks or core card. A failed
-// comparison, or another kind of live result, leaves the card as it is.
+// of a stats card, and at the end of the text block of a stacks, core, or profile card. A
+// failed comparison, or a ping result, leaves the card as it is.
 func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 	if h.baselines == nil {
 		return card

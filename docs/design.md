@@ -3329,7 +3329,7 @@ difference is a new stack with application code, or a count out of range.
 | --- | --- | --- |
 | 1 | A profile with a new top function gives one difference, with the function name cleaned | `TestBaselineHotFunctions` |
 | 2 | A stack card with a new group of application code, or a count out of range, gives one difference | `TestBaselineThreadRoles` |
-| 3 | A profile of the C target in kind compares with its own recorded baseline, with no difference | `make e2e-kind`: `baseline-profile` |
+| 3 | A second profile of the C target in kind compares with a baseline that is recorded from a first profile, with no difference | `make e2e-kind`: `baseline-profile` |
 | 4 | A result with another build ID marks the hot functions and the thread roles as "not compared: other build" | a case in `TestBaselineOtherBuild` |
 
 What BL8 built:
@@ -3339,6 +3339,7 @@ What BL8 built:
 - A profile has hot functions and no thread roles. A crash, a stacks result, or a core result has thread roles and no hot functions. A stats result has neither. The comparison uses the sentences "has no profile" and "has no thread roles".
 - Another build ID marks both items "not compared: other build". The names are not shown.
 - When the image and the build match, a difference is `config`. Load is already a cause of that hint for a name or a range, and these two items move with load. When the image or the build does not match, the difference is `unknown`. There is no new hint class.
+- `compare_baseline` takes a profile result, and the profile card from `get_live` gets the `BASELINE` section. A ping result stays refused.
 - `corectx baseline record` takes a profile result. The proposal is the union of hot function names. For thread roles, the proposal is the union of stacks, with a count range from the sources. A source with no list for a kind gives no list for that kind, and a note names the source.
 - `spec.expected` adds `hotFunctions` and `threadRoles`. A function name, a role, and a stack summary use the clean-text pattern. The maximum length is 300 characters, the limit already used for a name from the target. A count range uses `corectx.baselineRange`. The rule "only spec.approval can change" compares `spec.expected` as a whole, so it needs no new rule.
 - The default compare list includes `hotFunctions` and `threadRoles`. These items are on when baselines are on. They do not need `baselines.names`. There is no new chart flag.

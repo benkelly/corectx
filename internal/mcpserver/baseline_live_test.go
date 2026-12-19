@@ -162,9 +162,14 @@ func TestBaselineHotFunctions(t *testing.T) {
 		Baselines: &baseline.Baselines{Compare: []string{"hotFunctions"},
 			Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
 			Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
-	out, isErr := call(t, blSession(t, root, o, bln.obj()), "compare_baseline", map[string]any{"namespace": "shop", "id": id})
+	cs := blSession(t, root, o, bln.obj())
+	out, isErr := call(t, cs, "compare_baseline", map[string]any{"namespace": "shop", "id": id})
 	if isErr || !strings.Contains(out, "hot?fn") || strings.Contains(out, "only_sixth") || strings.Contains(out, "epsilon") || strings.Count(out, "config") != 1 || strings.Contains(out, "hot\x00fn") {
 		t.Errorf("a new top function must give one config difference, and the shown name must be cleaned:\n%s", out)
+	}
+	card, isErr := call(t, cs, "get_live", map[string]any{"id": id})
+	if isErr || !strings.HasPrefix(card, "PROFILE  cpu of web") || !strings.Contains(card, "BASELINE shop/web-v1") || !strings.Contains(card, "hot?fn") || strings.Contains(card, "only_sixth") {
+		t.Errorf("the profile card must have the BASELINE section with the new top function:\n%s", card)
 	}
 }
 
@@ -230,7 +235,7 @@ func TestCompareBaselineLive(t *testing.T) {
 }
 
 // TestLiveCardsBaseline: BL6 criterion 2. The stats, stacks, and core cards from get_live
-// have the BASELINE section. A ping or a profile card has none.
+// have the BASELINE section. A ping card has none. TestBaselineHotFunctions has the profile card.
 func TestLiveCardsBaseline(t *testing.T) {
 	samples := steady(11, true)
 	samples[4].Threads = 212
@@ -258,8 +263,6 @@ func TestLiveCardsBaseline(t *testing.T) {
 		t.Errorf("a ping card has a BASELINE section:\n%s", ping)
 	}
 
-	const profileID = "1796731142-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
-	writeLive(t, root, profileID, "profile", "cpu of web")
 	for i, kind := range []string{"stacks", "core"} {
 		id := fmt.Sprintf("179673115%d-0c09f38d-c8b7-4181-a171-d6c586e4bae9", i)
 		m := liveStacks(kind)
@@ -288,9 +291,6 @@ func TestLiveCardsBaseline(t *testing.T) {
 		if !strings.HasSuffix(card, "```\n") || strings.Index(card, "BASELINE") > strings.LastIndex(card, "```") {
 			t.Errorf("%s: the section is not inside the text block:\n%s", kind, card)
 		}
-	}
-	if profile, _ := call(t, cs, "get_live", map[string]any{"id": profileID}); strings.Contains(profile, "BASELINE") {
-		t.Errorf("a profile card has a BASELINE section:\n%s", profile)
 	}
 }
 

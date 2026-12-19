@@ -399,7 +399,7 @@ clusters, this is one more lookup when the process starts.
 | `CORECTX_LIVE_ENABLED` | mcp | not set | `true` lists the live tools `ping_pod`, `get_live`, and `list_live`. Over HTTP, they also need `CORECTX_MCP_TOKEN` |
 | `CORECTX_LIVE_MAX_OPEN_REQUESTS` | mcp | `20` | `live.maxOpenRequests` |
 | `CORECTX_KUBE_CONTEXT` | mcp, record | current context | in stdio mode and for `corectx baseline record`, the kubeconfig context for the live tools and the baselines |
-| `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards and to `stats`, `stacks`, and `core` cards, and lists `compare_baseline`. `baselines.enabled` |
+| `CORECTX_BASELINES_ENABLED` | mcp | not set | `true` reads approved `InspectBaseline` objects, adds the `BASELINE` section to crash cards and to `stats`, `stacks`, `core`, and `profile` cards, and lists `compare_baseline`. `baselines.enabled` |
 | `CORECTX_BASELINES_COMPARE` | mcp | `["build","mapped","threads","rss","files","hotFunctions","threadRoles"]` | `baselines.compare`, as a JSON list. A value that is not a JSON list turns the comparison off |
 | `CORECTX_BASELINES_SHOW` | mcp | `["config","version","unknown"]` | `baselines.show`, as a JSON list |
 | `CORECTX_BASELINES_NAMES` | agent, controller, mcp | not set | `baselines.names`. The chart sets this on the agent and the controller only when `baselines.enabled` and `baselines.names` are both true. The agent records names only when this is `true`. The controller passes `true` only to a stacks or core Job. Names add no value to `meta.json`, the card, the tool, or the logs. The core file holds the values, as it always did |
