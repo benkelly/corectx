@@ -3348,6 +3348,9 @@ What BL8 built:
 - A profile with fewer than 50 samples (`MinProfileSamples`) is not compared. The sentence is `not compared: too few samples`.
 - A function name and a role go through `CleanName`. The length limit is 300 characters. They do not use the pattern of environment names. A C++ name and a Go name are kept.
 - The recorder keeps at most 20 stacks (`MaxThreadRoles`). A note names that cap.
+- The count range of a thread group is widened by the tolerance for threads, as the ranges of BL5 are. Sources with 4 and 4 at 50% give 2 to 6. The recorder writes the plain minimum and maximum.
+- A baseline that holds 20 stacks does not judge a new stack. A result stores at most 20 groups, so a stack that is not in such a baseline can be a stack that missed the cut. The comparison then shows the line `new stacks` with `not compared: the baseline holds the limit of 20 stacks`. The count ranges of the known stacks still compare.
+- `corectx baseline record` refuses a profile with fewer than 50 samples (`MinProfileSamples`), and the message names the source and both numbers.
 - The section `baseline-profile` of `make e2e-kind` records one profile of `spin` and compares a second profile. It does not compare a profile with itself. No difference.
 
 ### Open decisions
