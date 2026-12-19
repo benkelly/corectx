@@ -714,7 +714,10 @@ func TestBaselineRangeHint(t *testing.T) {
 func TestBaselineThreadRoles(t *testing.T) {
 	known := roleFix{Role: "running", Stack: "main → old_work", Count: 1, App: true}
 	base := baseBaseline()
-	base.Roles = []any{map[string]any{"role": "running", "stack": "main → old_work", "count": rng(1, 2)}}
+	base.Roles = []any{
+		map[string]any{"role": "running", "stack": "main → old_work", "count": rng(1, 2)},
+		map[string]any{"role": "running", "stack": "main → pool", "count": rng(4, 4)}, // sources with 4 and 4
+	}
 	o := Options{Baselines: &baseline.Baselines{Compare: []string{"threadRoles"},
 		Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
 		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
@@ -724,6 +727,33 @@ func TestBaselineThreadRoles(t *testing.T) {
 		c.Roles = roles
 		return compareOut(t, blSession(t, blRoot(t, c), o, base.obj()))
 	}
+	// The count range is widened by the tolerance for threads, as the other ranges are.
+	t.Run("count inside the tolerance", func(t *testing.T) {
+		out := run(t, []roleFix{{Role: "running", Stack: "main → pool", Count: 5, App: true}})
+		if !strings.Contains(out, "threadRoles  same") || !strings.Contains(out, "No differences.") {
+			t.Errorf("4 to 4 at 50%% is 2 to 6, so a count of 5 must be the same:\n%s", out)
+		}
+	})
+	t.Run("count far out of the tolerance", func(t *testing.T) {
+		out := run(t, []roleFix{{Role: "running", Stack: "main → pool", Count: 20, App: true}})
+		if !strings.Contains(out, "expected 2 to 6") || !strings.Contains(out, "seen 20") || strings.Count(out, "config") != 1 {
+			t.Errorf("a count of 20 against 2 to 6 must give one config difference:\n%s", out)
+		}
+	})
+	// A baseline at the limit cannot judge a new stack. The count of a known stack still compares.
+	t.Run("new stack at the limit", func(t *testing.T) {
+		full := baseBaseline()
+		for i := range baseline.MaxThreadRoles {
+			full.Roles = append(full.Roles, map[string]any{"role": "running", "stack": fmt.Sprintf("main → work%d", i), "count": rng(1, 1)})
+		}
+		c := baseCrash()
+		c.Roles = []roleFix{{Role: "running", Stack: "main → work0", Count: 9, App: true}, {Role: "running", Stack: "main → fresh", Count: 1, App: true}}
+		out := compareOut(t, blSession(t, blRoot(t, c), o, full.obj()))
+		want := fmt.Sprintf("not compared: the baseline holds the limit of %d stacks", baseline.MaxThreadRoles)
+		if !strings.Contains(out, want) || strings.Contains(out, "fresh") || !strings.Contains(out, "seen 9") || strings.Count(out, "config") != 1 {
+			t.Errorf("want %q, no new stack as a difference, and one config difference for the count:\n%s", want, out)
+		}
+	})
 	t.Run("new application stack", func(t *testing.T) {
 		out := run(t, []roleFix{known, {Role: "running", Stack: "main → new_work", Count: 1, App: true}})
 		if !strings.Contains(out, "new_work") || !strings.Contains(out, "config") || strings.Count(out, "config") != 1 {
@@ -732,7 +762,7 @@ func TestBaselineThreadRoles(t *testing.T) {
 	})
 	t.Run("count out of range", func(t *testing.T) {
 		out := run(t, []roleFix{{Role: "running", Stack: "main → old_work", Count: 9, App: true}})
-		if !strings.Contains(out, "expected 1 to 2") || !strings.Contains(out, "seen 9") || strings.Count(out, "config") != 1 {
+		if !strings.Contains(out, "expected 0 to 3") || !strings.Contains(out, "seen 9") || strings.Count(out, "config") != 1 {
 			t.Errorf("a count out of range must give one config difference:\n%s", out)
 		}
 	})

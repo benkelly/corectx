@@ -779,6 +779,7 @@ func TestRecordHotFunctions(t *testing.T) {
 			"namespace": "shop", "kind": "profile", "container": "app",
 			"owner":   map[string]any{"kind": "Deployment", "name": "web"},
 			"imageID": "docker.io/library/web@" + digA, "build": map[string]any{"id": "go:aaaa"},
+			"samples": MinProfileSamples,
 		}
 		if hot != nil {
 			m["hot_functions"] = hot
@@ -810,6 +811,22 @@ func TestRecordHotFunctions(t *testing.T) {
 		}
 		if out := e.out.String(); !strings.Contains(out, ids[1]) || !strings.Contains(out, "hot function") {
 			t.Errorf("no note that names %s:\n%s", ids[1], out)
+		}
+	})
+	t.Run("too few samples", func(t *testing.T) {
+		e := newRecEnv(t)
+		profile(e, ids[0], []string{"hot_inner"})
+		key := "live/" + ids[0] + "/meta.json"
+		var m map[string]any
+		if err := json.Unmarshal(e.src.files[key], &m); err != nil {
+			t.Fatal(err)
+		}
+		m["samples"] = MinProfileSamples - 1
+		e.src.files[key] = mustJSON(t, m)
+		err := e.run(recOpts(ids[0]))
+		want := fmt.Sprintf("is a profile with %d samples. A baseline needs a profile with at least %d samples", MinProfileSamples-1, MinProfileSamples)
+		if err == nil || !strings.Contains(err.Error(), ids[0]) || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v, want one that names %s and says %q", err, ids[0], want)
 		}
 	})
 
@@ -888,6 +905,7 @@ func TestRecordRoleRules(t *testing.T) {
 			"namespace": "shop", "kind": "profile", "container": "app",
 			"owner":   map[string]any{"kind": "Deployment", "name": "web"},
 			"imageID": "docker.io/library/web@" + digA, "build": map[string]any{"id": "go:aaaa"},
+			"samples":       MinProfileSamples,
 			"hot_functions": []string{"std::vector<int>::push_back", "main.Serve"},
 		})
 		if err := e.run(recOpts(id)); err != nil {
