@@ -119,10 +119,11 @@ func (h *handlers) server(l *Live) *mcp.Server {
 		"Compare two crashes: same crash site or not, and which thread stacks they share."), h.compareCrashes)
 	if h.baselines != nil {
 		mcp.AddTool(s, tool("compare_baseline", "Compare with a baseline",
-			"Compare one crash, or one stats, stacks, or core result, with the approved baseline of its workload: "+
+			"Compare one crash, or one stats, stacks, or core result, or one profile result, with the approved baseline of its workload: "+
 				"the build ID, the mapped files, executable memory with no file, the ranges of threads, resident memory, and open files, "+
+				"the hot functions of a profile, the thread roles of a crash, stacks, or core result, "+
 				"and, when baselines.names is true, the names of environment variables and arguments. "+
-				"Each item is the same, different, or not compared. Each difference is a hint, not a verdict."), h.compareBaseline)
+				"Each item is the same, different, or not compared. Each difference is a hint, not a verdict. A ping result is refused."), h.compareBaseline)
 	}
 	h.addPrompts(s)
 	h.addResources(s)

@@ -537,7 +537,7 @@ func newLive(stdio bool) (*mcpserver.Live, error) {
 // baselines.*, and connects to the Kubernetes API as newLive does.
 func newBaselines(stdio bool) (*baseline.Baselines, error) {
 	var compare, show []string
-	if err := json.Unmarshal([]byte(envOr("CORECTX_BASELINES_COMPARE", `["build","mapped","threads","rss","files"]`)), &compare); err != nil {
+	if err := json.Unmarshal([]byte(envOr("CORECTX_BASELINES_COMPARE", `["build","mapped","threads","rss","files","hotFunctions","threadRoles"]`)), &compare); err != nil {
 		return nil, fmt.Errorf("CORECTX_BASELINES_COMPARE: %w", err)
 	}
 	if err := json.Unmarshal([]byte(envOr("CORECTX_BASELINES_SHOW", `["config","version","unknown"]`)), &show); err != nil {

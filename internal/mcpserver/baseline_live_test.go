@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/benkelly/corectx/internal/analyse"
+	"github.com/benkelly/corectx/internal/baseline"
 	"github.com/benkelly/corectx/internal/live"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -125,6 +126,92 @@ func item(out, name string) string {
 	return ""
 }
 
+// TestBaselineHotFunctions: BL8 criterion 1. A profile whose top 5 has a function that is
+// not in the baseline gives one difference, and the shown name is cleaned. A function
+// outside the top 5, and a function that the baseline has but the top 5 does not, are not
+// differences.
+func TestBaselineHotFunctions(t *testing.T) {
+	const id = "1796731180-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+	root := t.TempDir()
+	dir := filepath.Join(root, "live", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := map[string]any{
+		"namespace": "shop", "pod": "web-0", "kind": "profile", "container": "app",
+		"owner":   map[string]any{"kind": "Deployment", "name": "web"},
+		"imageID": "docker.io/library/web@" + digA,
+		"build":   map[string]any{"id": "go:aaaa"},
+		"samples": baseline.MinProfileSamples,
+		// The first 5 are the top 5. hot\x00fn is new. only_sixth is outside the top 5.
+		"hot_functions": []string{"alpha", "beta", "gamma", "delta", "hot\x00fn", "only_sixth"},
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "card.md"), []byte("PROFILE  cpu of web\n"), 0o644)
+	bln := baseBaseline()
+	bln.Hot = []string{"alpha", "beta", "gamma", "delta", "epsilon"}
+	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{live.Resource: "InspectRequestList"})
+	o := Options{Live: &Live{Dyn: dyn, Requester: "alice", MaxOpen: 20, Wait: time.Second, Poll: 10 * time.Millisecond},
+		Baselines: &baseline.Baselines{Compare: []string{"hotFunctions"},
+			Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+			Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	cs := blSession(t, root, o, bln.obj())
+	out, isErr := call(t, cs, "compare_baseline", map[string]any{"namespace": "shop", "id": id})
+	if isErr || !strings.Contains(out, "hot?fn") || strings.Contains(out, "only_sixth") || strings.Contains(out, "epsilon") || strings.Count(out, "config") != 1 || strings.Contains(out, "hot\x00fn") {
+		t.Errorf("a new top function must give one config difference, and the shown name must be cleaned:\n%s", out)
+	}
+	card, isErr := call(t, cs, "get_live", map[string]any{"id": id})
+	if isErr || !strings.HasPrefix(card, "PROFILE  cpu of web") || !strings.Contains(card, "BASELINE shop/web-v1") || !strings.Contains(card, "hot?fn") || strings.Contains(card, "only_sixth") {
+		t.Errorf("the profile card must have the BASELINE section with the new top function:\n%s", card)
+	}
+}
+
+// TestBaselineTooFewSamples: a profile under MinProfileSamples is not compared. The
+// sentence is "not compared: too few samples".
+func TestBaselineTooFewSamples(t *testing.T) {
+	const id = "1796731182-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+	root := t.TempDir()
+	dir := filepath.Join(root, "live", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := map[string]any{
+		"namespace": "shop", "pod": "web-0", "kind": "profile", "container": "app",
+		"owner":         map[string]any{"kind": "Deployment", "name": "web"},
+		"imageID":       "docker.io/library/web@" + digA,
+		"build":         map[string]any{"id": "go:aaaa"},
+		"samples":       baseline.MinProfileSamples - 1,
+		"hot_functions": []string{"only_here"},
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "card.md"), []byte("PROFILE  cpu of web\n"), 0o644)
+	bln := baseBaseline()
+	bln.Hot = []string{"other"}
+	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{live.Resource: "InspectRequestList"})
+	o := Options{Live: &Live{Dyn: dyn, Requester: "alice", MaxOpen: 20, Wait: time.Second, Poll: 10 * time.Millisecond},
+		Baselines: &baseline.Baselines{Compare: []string{"hotFunctions"},
+			Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+			Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	out, isErr := call(t, blSession(t, root, o, bln.obj()), "compare_baseline", map[string]any{"namespace": "shop", "id": id})
+	if isErr || !strings.Contains(out, "not compared: too few samples") || strings.Contains(out, "only_here") {
+		t.Errorf("want %q and not the function name:\n%s", "not compared: too few samples", out)
+	}
+}
+
 // TestCompareBaselineLive: BL6 criterion 1. compare_baseline takes the live ID of a stats
 // result with full, and compares its build and each range.
 func TestCompareBaselineLive(t *testing.T) {
@@ -148,7 +235,7 @@ func TestCompareBaselineLive(t *testing.T) {
 }
 
 // TestLiveCardsBaseline: BL6 criterion 2. The stats, stacks, and core cards from get_live
-// have the BASELINE section. A ping or a profile card has none.
+// have the BASELINE section. A ping card has none. TestBaselineHotFunctions has the profile card.
 func TestLiveCardsBaseline(t *testing.T) {
 	samples := steady(11, true)
 	samples[4].Threads = 212
@@ -176,8 +263,6 @@ func TestLiveCardsBaseline(t *testing.T) {
 		t.Errorf("a ping card has a BASELINE section:\n%s", ping)
 	}
 
-	const profileID = "1796731142-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
-	writeLive(t, root, profileID, "profile", "cpu of web")
 	for i, kind := range []string{"stacks", "core"} {
 		id := fmt.Sprintf("179673115%d-0c09f38d-c8b7-4181-a171-d6c586e4bae9", i)
 		m := liveStacks(kind)
@@ -206,9 +291,6 @@ func TestLiveCardsBaseline(t *testing.T) {
 		if !strings.HasSuffix(card, "```\n") || strings.Index(card, "BASELINE") > strings.LastIndex(card, "```") {
 			t.Errorf("%s: the section is not inside the text block:\n%s", kind, card)
 		}
-	}
-	if profile, _ := call(t, cs, "get_live", map[string]any{"id": profileID}); strings.Contains(profile, "BASELINE") {
-		t.Errorf("a profile card has a BASELINE section:\n%s", profile)
 	}
 }
 
@@ -371,7 +453,7 @@ func TestBaselineSamples(t *testing.T) {
 
 // TestCompareBaselineLiveInputs: BL6 criterion 7. compare_baseline refuses a bad live
 // ID, a live ID when live inspection is off, a namespace that differs from meta.json,
-// a profile or a ping result (reviewer addition 3), and a stats.json over the size limit.
+// a ping result, and a stats.json over the size limit. A profile result is accepted.
 func TestCompareBaselineLiveInputs(t *testing.T) {
 	root := statsRoot(t, fullStats(), steady(11, true))
 	const profileID = "1796731142-0c09f38d-c8b7-4181-a171-d6c586e4bae9"
@@ -393,8 +475,7 @@ func TestCompareBaselineLiveInputs(t *testing.T) {
 		{"shop", "1796731140-0c09f38d", "bad crash ID or live ID"},
 		{"other", liveID, "differs from the namespace of live result " + liveID},
 		{"Shop", liveID, "bad namespace"},
-		{"shop", profileID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result " + profileID + " is a profile result."},
-		{"shop", pingID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result " + pingID + " is a ping result."},
+		{"shop", pingID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, core, and profile. Live result " + pingID + " is a ping result."},
 		{"shop", bigID, "stats.json is over"},
 		{"shop", "1796731144-0c09f38d-c8b7-4181-a171-d6c586e4bae9", "meta.json"},
 	} {
@@ -409,9 +490,15 @@ func TestCompareBaselineLiveInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range tools.Tools {
-		if tool.Name == "compare_baseline" && !strings.Contains(tool.Description, "one stats, stacks, or core result") {
-			t.Errorf("the description of compare_baseline does not name the stacks and core results: %q", tool.Description)
+		if tool.Name != "compare_baseline" {
+			continue
 		}
+		if !strings.Contains(tool.Description, "one stats, stacks, or core result") || !strings.Contains(tool.Description, "profile") || !strings.Contains(tool.Description, "ping") {
+			t.Errorf("the description must name profile results and say that a ping result is refused: %q", tool.Description)
+		}
+	}
+	if out, isErr := call(t, cs, "compare_baseline", map[string]any{"namespace": "shop", "id": profileID}); isErr {
+		t.Errorf("a profile result is refused: %s", out)
 	}
 
 	off := blSession(t, root, Options{}, rangeBaseline().obj())

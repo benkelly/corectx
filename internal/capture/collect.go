@@ -36,6 +36,7 @@ type Meta struct {
 	RSSKB       *int64              `json:"rss_kb,omitempty"`
 	Files       *int                `json:"files,omitempty"`
 	Names       *analyse.ProcNames  `json:"names,omitempty"`
+	ThreadRoles []analyse.RoleCount `json:"thread_roles,omitempty"`
 	Errors      []string            `json:"errors,omitempty"`
 }
 
