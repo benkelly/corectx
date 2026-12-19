@@ -63,6 +63,10 @@ spec:
                   fieldPath: spec.nodeName
             - name: CORECTX_HOST_DIR
               value: {{ .Values.agent.kernelDir | default .Values.agent.nodeDir | quote }}
+            {{- if and .Values.baselines.enabled .Values.baselines.names }}
+            - name: CORECTX_BASELINES_NAMES
+              value: "true"
+            {{- end }}
             {{- include "corectx.env" . | nindent 12 }}
           {{- with .Values.agent.resources }}
           resources: {{- toYaml . | nindent 12 }}

@@ -54,6 +54,7 @@ type Controller struct {
 	Live              LiveStore     // the live bucket, with the delete key, or nil
 	KeepCores         time.Duration // the controller deletes a live result after this time
 	AllowCore         bool          // live.allowCore: false refuses every core request
+	Names             bool          // baselines.names: the stacks and core Jobs read names only
 	MaxCoreSize       int64         // live.maxCoreSize in bytes. 0 means 2 GiB
 	DumpRate          int64         // live.dumpRate in bytes each second. 0 means 128 MiB
 	Events            *slog.Logger

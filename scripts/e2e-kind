@@ -922,6 +922,103 @@ mapped_same() {
 expect allow "compare_baseline on a second stacks result shows mapped files and exec memory as the same" mapped_same
 k -n demo delete deployment steady --wait=false >/dev/null
 
+echo "== baseline-names"
+# Names stay off unless baselines.enabled is also true. This crash sets only
+# baselines.names, so meta.json has no names.
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 \
+	--set agent.kernelDir="$HOST_DIR" --set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
+	--set baselines.names=true --show-only templates/agent.yaml | k -n corectx apply -f - >/dev/null
+k -n corectx rollout status ds/corectx-agent --timeout=120s >/dev/null
+k apply -f - >/dev/null <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: namesoff, namespace: demo}
+spec:
+  selector: {matchLabels: {app: namesoff}}
+  template:
+    metadata: {labels: {app: namesoff}}
+    spec:
+      containers:
+        - {name: app, image: corectx-crashers:e2e, imagePullPolicy: Never, command: [uaf]}
+EOF
+# names_off: the crash of namesoff has no names key. The chart did not set the variable.
+names_off() {
+	id=""
+	for _ in $(seq 60); do
+		# shellcheck disable=SC2016
+		id=$(k -n corectx exec deploy/s3 -- sh -c 'for m in /data/corectx/*/meta.json; do [ -f "$m" ] || continue; tr -d " \n" <"$m"; echo; done' |
+			grep '"owner":{"kind":"Deployment","name":"namesoff"}' | sed 's/^{"id":"\([^"]*\)".*/\1/' | sed -n 1p)
+		[ -n "$id" ] && break
+		sleep 3
+	done
+	[ -n "$id" ] || { k -n corectx logs ds/corectx-agent --tail 20; return 1; }
+	m=$(k -n corectx exec deploy/s3 -- cat "/data/corectx/$id/meta.json")
+	echo "$m" | tr -d '\n' | cut -c1-180
+	echo
+	echo "$m" | grep -q '"names"' && return 1
+	return 0
+}
+expect allow "a crash with only baselines.names has no names in meta.json" names_off
+k -n demo delete deployment namesoff --wait=false >/dev/null
+# BL7: with both values true, a crash keeps names and never a value. The core file
+# is a copy of process memory, so it holds argv and environ. The check skips that file.
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 \
+	--set agent.kernelDir="$HOST_DIR" --set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
+	--set baselines.enabled=true --set baselines.names=true --show-only templates/agent.yaml | k -n corectx apply -f - >/dev/null
+k -n corectx rollout status ds/corectx-agent --timeout=120s >/dev/null
+k apply -f - >/dev/null <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: named, namespace: demo}
+spec:
+  selector: {matchLabels: {app: named}}
+  template:
+    metadata: {labels: {app: named}}
+    spec:
+      containers:
+        - name: app
+          image: corectx-crashers:e2e
+          imagePullPolicy: Never
+          command: ["uaf", "--db-url=postgres://user:secret@db/app", "-pMyPass=word"]
+          env: [{name: AWS_ACCESS_KEY_ID, value: AKIAIOSFODNN7EXAMPLE}]
+EOF
+# named_crash: meta.json has the names, and the values are not in the bucket or the agent logs.
+named_crash() {
+	id=""
+	for _ in $(seq 60); do
+		# shellcheck disable=SC2016
+		id=$(k -n corectx exec deploy/s3 -- sh -c 'for m in /data/corectx/*/meta.json; do [ -f "$m" ] || continue; tr -d " \n" <"$m"; echo; done' |
+			grep '"owner":{"kind":"Deployment","name":"named"}' | sed 's/^{"id":"\([^"]*\)".*/\1/' | sed -n 1p)
+		[ -n "$id" ] && break
+		sleep 3
+	done
+	[ -n "$id" ] || { k -n corectx logs ds/corectx-agent --tail 20; return 1; }
+	m=$(k -n corectx exec deploy/s3 -- cat "/data/corectx/$id/meta.json")
+	echo "$m" | tr -d '\n' | cut -c1-180
+	echo
+	ok=0
+	echo "$m" | grep -q '"AWS_ACCESS_KEY_ID"' || ok=1
+	echo "$m" | grep -q '"--db-url"' || ok=1
+	echo "$m" | grep -Fq '"-p"' || ok=1
+	# shellcheck disable=SC2016
+	hits=$(k -n corectx exec deploy/s3 -- sh -c '
+		id=$1
+		for f in /data/corectx/$id/meta.json /data/corectx/$id/card.md /data/corectx/$id/crash.json /data/corectx/$id/binary /data/corectx/$id/root/* /data/corectx/$id/root/*/* /data/corectx/$id/root/*/*/*; do
+			[ -f "$f" ] || continue
+			grep -q -e AKIAIOSFODNN7EXAMPLE -e postgres:// -e MyPass "$f" && echo "$f"
+		done
+	' sh "$id" || true)
+	logs=$(k -n corectx logs ds/corectx-agent --tail=400 || true)
+	loghit=$(printf '%s\n' "$logs" | grep -e AKIAIOSFODNN7EXAMPLE -e 'postgres://' -e MyPass || true)
+	if [ -n "$hits" ] || [ -n "$loghit" ]; then
+		echo "value in: $hits $loghit"
+		ok=1
+	fi
+	return "$ok"
+}
+expect allow "a crash with baselines.names keeps the names and no value" named_crash
+k -n demo delete deployment named --wait=false >/dev/null
+
 kill "$pf"
 wait "$pf" 2>/dev/null || true
 rm -rf "$tmp"

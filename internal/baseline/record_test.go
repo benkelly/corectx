@@ -41,6 +41,7 @@ type crashFix struct {
 	Threads    *int                `json:"threads,omitempty"`
 	RSSKB      *int64              `json:"rss_kb,omitempty"`
 	Files      *int                `json:"files,omitempty"`
+	Names      *analyse.ProcNames  `json:"names,omitempty"`
 }
 
 // baseCrash is a complete crash of the Deployment web in the namespace shop.
@@ -768,5 +769,57 @@ func TestRecordLiveStacks(t *testing.T) {
 				t.Errorf("%d calls to the API server, want 0", n)
 			}
 		})
+	}
+}
+
+// TestRecordDropsBadName: a name from meta.json that fails the name pattern is not
+// stored and not shown. The fixture name holds the fake secret.
+func TestRecordDropsBadName(t *testing.T) {
+	a := recCrash(recIDs[0])
+	a.Names = &analyse.ProcNames{Env: []string{"PATH", "AKIAIOSFODNN7EXAMPLE="}, Args: []string{"--port"}}
+	b := recCrash(recIDs[1])
+	b.Names = &analyse.ProcNames{Env: []string{"PATH"}, Args: []string{"--port"}}
+	e := newRecEnv(t, a, b)
+	if err := e.run(recOpts(recIDs[0], recIDs[1])); err != nil {
+		t.Fatal(err)
+	}
+	out := e.out.String() + fmt.Sprint(e.created(t))
+	if strings.Contains(out, "AKIAIOSFODNN7EXAMPLE") {
+		t.Errorf("the recorder stored or showed the fake secret:\n%s", out)
+	}
+}
+
+// TestRecordNames: the proposal is the union of names. A name that is not in every
+// source has a mark. A source with no names gives no list for that kind, and a note
+// names the source.
+func TestRecordNames(t *testing.T) {
+	a := recCrash(recIDs[0])
+	a.Names = &analyse.ProcNames{Env: []string{"PATH", "FEATURE_X"}, Args: []string{"--port"}}
+	b := recCrash(recIDs[1])
+	b.Names = &analyse.ProcNames{Env: []string{"PATH"}, Args: []string{"--port", "--db-url"}}
+	e := newRecEnv(t, a, b)
+	if err := e.run(recOpts(recIDs[0], recIDs[1])); err != nil {
+		t.Fatal(err)
+	}
+	out := e.out.String()
+	for _, want := range []string{"FEATURE_X", "in 1 of 2", "--db-url"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("proposal has no %q:\n%s", want, out)
+		}
+	}
+	if e.created(t)["expected"].(map[string]any)["names"] == nil {
+		t.Fatalf("the object has no names:\n%s", out)
+	}
+	c := recCrash(recIDs[2])
+	e = newRecEnv(t, a, c)
+	if err := e.run(recOpts(recIDs[0], recIDs[2])); err != nil {
+		t.Fatal(err)
+	}
+	out = e.out.String()
+	if !strings.Contains(out, recIDs[2]) || !strings.Contains(out, "no env names") {
+		t.Errorf("a source with no names: want a note that names %s:\n%s", recIDs[2], out)
+	}
+	if got := e.created(t)["expected"].(map[string]any)["names"]; got != nil {
+		t.Errorf("names %v, want no list when a source has none", got)
 	}
 }

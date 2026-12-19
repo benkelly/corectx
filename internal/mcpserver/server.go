@@ -120,7 +120,8 @@ func (h *handlers) server(l *Live) *mcp.Server {
 	if h.baselines != nil {
 		mcp.AddTool(s, tool("compare_baseline", "Compare with a baseline",
 			"Compare one crash, or one stats, stacks, or core result, with the approved baseline of its workload: "+
-				"the build ID, the mapped files, executable memory with no file, and the ranges of threads, resident memory, and open files. "+
+				"the build ID, the mapped files, executable memory with no file, the ranges of threads, resident memory, and open files, "+
+				"and, when baselines.names is true, the names of environment variables and arguments. "+
 				"Each item is the same, different, or not compared. Each difference is a hint, not a verdict."), h.compareBaseline)
 	}
 	h.addPrompts(s)

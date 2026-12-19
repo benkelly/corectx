@@ -237,6 +237,9 @@ func (c *Controller) jobEnv(r *Request, pod *corev1.Pod, owner analyse.Owner) []
 	if scratch(r.Spec) {
 		env = append(env, corev1.EnvVar{Name: "HOME", Value: "/tmp"}) // dlv and perf write under $HOME
 	}
+	if c.Names && (r.Spec.Kind == "stacks" || r.Spec.Kind == "core") {
+		env = append(env, corev1.EnvVar{Name: "CORECTX_BASELINES_NAMES", Value: "true"})
+	}
 	if c.S3.Endpoint == "" {
 		return env
 	}

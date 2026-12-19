@@ -68,6 +68,8 @@ type ResultMeta struct {
 	// counts executable memory, with the JSON names of a crash.
 	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
+	Names      *analyse.ProcNames  `json:"names,omitempty"`
+	Errors     []string            `json:"errors,omitempty"`
 }
 
 // PingResult returns the files of a ping result: card.md and meta.json.

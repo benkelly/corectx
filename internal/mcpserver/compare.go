@@ -23,6 +23,7 @@ func (h *handlers) crashMeta(ctx context.Context, id string) (*baseline.CrashMet
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
 	}
+	analyse.CleanStoredNames(m.Names)
 	return &m, nil
 }
 

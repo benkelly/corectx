@@ -222,12 +222,11 @@ M6 has eight stages:
 | BL4 | `corectx baseline record`, and the approval flow end to end | done, 0.15.0 |
 | BL5 | ranges for threads, resident memory, and open files | done, 0.17.0 |
 | BL6 | compare at live results: `stats`, `stacks`, and `core` | done, 0.17.0 |
-| BL7 | names of environment variables and arguments, off by default | after use on a real cluster |
-| BL8 | hot functions and thread roles | after use on a real cluster |
+| BL7 | names of environment variables and arguments, off by default | done |
+| BL8 | hot functions and thread roles | next |
 
-BL1 to BL6 are built, so this is the stop point. The maintainer decided after the demo: BL7 and
-BL8 wait for use on a real cluster. A dashed arrow waits for that use. Green is done,
-pink is the wait, and grey is later:
+BL1 to BL7 are built. Names stay off unless `baselines.names` is true. BL8 is next.
+Green is done, and grey is later:
 
 ```mermaid
 flowchart TD
@@ -236,12 +235,10 @@ flowchart TD
     bl3 --> bl4["BL4 (done, 0.15.0)<br/>record and approve"]:::done
     bl4 --> bl5["BL5 (done, 0.17.0)<br/>ranges"]:::done
     bl5 --> bl6["BL6 (done, 0.17.0)<br/>live results"]:::done
-    bl6 --> stop{"use on a<br/>real cluster"}:::person
-    stop -.-> bl7["BL7<br/>names"]:::later
-    stop -.-> bl8["BL8<br/>hot functions,<br/>thread roles"]:::later
+    bl6 --> bl7["BL7 (done)<br/>names, off by default"]:::done
+    bl7 --> bl8["BL8<br/>hot functions,<br/>thread roles"]:::later
     classDef done fill:#dcfce7,stroke:#16a34a,color:#0b2e17
     classDef later fill:#e5e7eb,stroke:#6b7280,color:#1f2937
-    classDef person fill:#fce7f3,stroke:#db2777,color:#4a0d2b
 ```
 
 Later, with no milestone yet:

@@ -101,6 +101,7 @@ type CrashMeta struct {
 	Threads    *int                `json:"threads"`
 	RSSKB      *int64              `json:"rss_kb"`
 	Files      *int                `json:"files"`
+	Names      *analyse.ProcNames  `json:"names,omitempty"`
 	Kind       string              `json:"-"` // the kind of a live result, such as stats. Empty for a crash
 	Samples    []Sample            `json:"-"` // the samples of a stats result
 }
@@ -126,6 +127,7 @@ type baseline struct {
 			}
 			ExecMemory *struct{ NoFile, Deleted, Memfd *countRange } // nil: no count. A missing part is 0
 			Ranges     struct{ Threads, RSSMiB, Files *countRange }
+			Names      *struct{ Env, Args []string }
 		}
 		Compare      []string
 		Tolerance    struct{ Threads, RSS, Files string }
@@ -329,6 +331,16 @@ func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 		case "mapped":
 			c.compareMapped(b, m, hint{item: "mapped", fact: fact, class: class, rank: rank})
 			c.compareExec(b, m)
+		case "names":
+			if c.otherBuild || !o.Names {
+				c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, m, c.otherBuild)})
+				continue
+			}
+			h := hint{item: item, fact: fact, class: "unknown", rank: 4}
+			if same && img != "" && img == wantImg {
+				h.fact, h.class, h.rank = "", "config", 3
+			}
+			c.compareNames(b, m, h)
 		case "threads", "rss", "files":
 			r := o.rangeOf(b, m, item)
 			switch {
@@ -521,6 +533,79 @@ func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {
 	c.items = append(c.items, itemState{"exec memory", state})
 }
 
+// compareNames compares the names of environment variables and of arguments. A new or a
+// missing name uses the hint class of h. A nil list was not read.
+func (c *Comparison) compareNames(b *baseline, m *CrashMeta, h hint) {
+	if m.Names == nil {
+		c.items = append(c.items, itemState{"names", "not compared: a " + m.kind() + " result has no names"})
+		return
+	}
+	want := b.Spec.Expected.Names
+	if want == nil {
+		c.items = append(c.items, itemState{"names", "not compared: the baseline has no names"})
+		return
+	}
+	n := len(c.hints)
+	same := true
+	for _, side := range []struct {
+		item, label string
+		seen, want  []string
+	}{
+		{"env names", "env", m.Names.Env, want.Env},
+		{"arg names", "arg", m.Names.Args, want.Args},
+	} {
+		if side.seen == nil {
+			c.items = append(c.items, itemState{side.item, "not compared: the result has no " + side.label + " names"})
+			same = false
+			continue
+		}
+		added, missing := nameDiff(side.seen, side.want)
+		if len(added) == 0 && len(missing) == 0 {
+			continue
+		}
+		same = false
+		if len(added) > 0 {
+			nh := h
+			nh.item, nh.what, nh.names = side.item, fmt.Sprintf("expected %d names, seen %d, new", len(side.want), len(side.seen)), added
+			c.hints = append(c.hints, nh)
+		}
+		if len(missing) > 0 {
+			nh := h
+			nh.item, nh.what, nh.names = side.item, fmt.Sprintf("expected %d names, seen %d, missing", len(side.want), len(side.seen)), missing
+			c.hints = append(c.hints, nh)
+		}
+	}
+	state := fmt.Sprintf("same: %d env names, %d arg names", len(m.Names.Env), len(m.Names.Args))
+	if !same || len(c.hints) > n {
+		state = "different"
+	}
+	c.items = append(c.items, itemState{"names", state})
+}
+
+func nameDiff(seen, want []string) (added, missing []string) {
+	ws, ss := map[string]bool{}, map[string]bool{}
+	for _, n := range want {
+		ws[analyse.Clip(n)] = true
+	}
+	for _, n := range seen {
+		p := analyse.Clip(n)
+		if ss[p] {
+			continue
+		}
+		ss[p] = true
+		if !ws[p] {
+			added = append(added, p)
+		}
+	}
+	for _, n := range want {
+		if p := analyse.Clip(n); !ss[p] {
+			ss[p] = true
+			missing = append(missing, p)
+		}
+	}
+	return added, missing
+}
+
 // seenRange is one range item of a result: the values, the widened range, and the unit.
 type seenRange struct {
 	seen []int
@@ -685,6 +770,14 @@ func (c *Comparison) Section(show []string) string {
 	}
 	lines := []string{cutRunes(c.head(len(c.hints)-len(shown)), lineRunes)}
 	size := utf8.RuneCountInString(lines[0]) + 1
+	for _, it := range c.items {
+		if it.state != "not compared: baselines.names is off" {
+			continue
+		}
+		l := fmt.Sprintf("  %-12s %s", it.name, it.state)
+		lines = append(lines, l)
+		size += utf8.RuneCountInString(l) + 1
+	}
 	for i, h := range shown {
 		room := lineRunes - utf8.RuneCountInString(hintLine(h.item, "", h.class))
 		l := hintLine(h.item, cutRunes(h.text(cardNames, func(s string) string { return cutHead(s, cardNameRunes) }), room), h.class)

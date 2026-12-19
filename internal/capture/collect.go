@@ -35,6 +35,7 @@ type Meta struct {
 	Threads     *int                `json:"threads,omitempty"`
 	RSSKB       *int64              `json:"rss_kb,omitempty"`
 	Files       *int                `json:"files,omitempty"`
+	Names       *analyse.ProcNames  `json:"names,omitempty"`
 	Errors      []string            `json:"errors,omitempty"`
 }
 
@@ -70,6 +71,7 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 		m.Errors = append(m.Errors, err.Error())
 	}
 	m.Errors = append(m.Errors, readCounts(procRoot, pid, &m)...)
+	readNames(proc, &m)
 	if err := copyFile(filepath.Join(proc, "exe"), filepath.Join(tmp, "binary")); err != nil {
 		m.Errors = append(m.Errors, "binary: "+err.Error())
 	}
@@ -87,6 +89,43 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 
 // maxStatus is the most bytes of /proc/<pid>/status that the helper reads.
 const maxStatus = 64 << 10
+
+// CollectNames is true when baselines.names is on. Tests set it. The helper reads
+// cmdline and environ only then.
+var CollectNames bool
+
+// ReadProcText reads one cmdline or environ file, at most limit bytes. Tests replace
+// it, and fail if it is called while names are off.
+var ReadProcText = readProcTextFile
+
+func readProcTextFile(path string, limit int) ([]byte, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	return analyse.ReadProcText(f, limit)
+}
+
+// readNames reads cmdline and environ before the core, only when names are on. A failed
+// read leaves that list out, names the reason, and never stops the capture.
+func readNames(proc string, m *Meta) {
+	if !CollectNames {
+		return
+	}
+	cmd, cmdCut, cmdErr := ReadProcText(filepath.Join(proc, "cmdline"), analyse.MaxProcText)
+	env, envCut, envErr := ReadProcText(filepath.Join(proc, "environ"), analyse.MaxProcText)
+	if cmdErr != nil {
+		m.Errors = append(m.Errors, "cmdline: "+cmdErr.Error())
+	}
+	if envErr != nil {
+		m.Errors = append(m.Errors, "environ: "+envErr.Error())
+	}
+	if cmdErr != nil && envErr != nil {
+		return
+	}
+	m.Names = analyse.NamesFrom(cmd, cmdErr == nil, cmdCut, env, envErr == nil, envCut)
+}
 
 // readCounts sets the thread count and the resident memory from /proc/<pid>/status, and
 // the count of names in /proc/<pid>/fd. Both are views of the kernel, not files of the

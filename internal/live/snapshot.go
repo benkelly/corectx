@@ -55,6 +55,8 @@ type SnapshotOptions struct {
 	Budget time.Duration
 	// Deadline is the end of the Job. Zero means no deadline.
 	Deadline time.Time
+	// Names is true when baselines.names is on. Only stacks and core set it.
+	Names bool
 }
 
 // Snapshot picks the process of a container, and takes the stacks of all its threads.
@@ -148,6 +150,7 @@ func debugTarget(ctx context.Context, proc fs.FS, pid int, start uint64, o Snaps
 // attach, and at the end, so that the debugger never stops another process. Every
 // function name and path in the card is text from the target, so it is cleaned.
 func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+	attachNames(proc, pid, o.Names, &m)
 	rt, name := "c", "gdb"
 	d, err := debugTarget(ctx, proc, pid, start, o, o.Dir, func(exe string) (string, []string, string) {
 		args, stdin := []string{"-batch", "-nx", "-iex", "set auto-load off", "-iex", "set print frame-arguments none",

@@ -31,6 +31,7 @@ func Core(ctx context.Context, proc fs.FS, containerID, process string, o Snapsh
 // <o.Dir>/root, as in a crash. The core stays on disk, for an upload in parts. With no
 // o.Run, gdb runs with RunDebugger at CoreDumpLimit of the pause estimate.
 func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason string, o SnapshotOptions, m ResultMeta) (map[string][]byte, string, error) {
+	attachNames(proc, pid, o.Names, &m)
 	if err := coreLimits(proc, pid, o); err != nil {
 		return nil, "", err
 	}
