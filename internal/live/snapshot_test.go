@@ -394,17 +394,21 @@ func TestSettleLateStop(t *testing.T) {
 		for _, tt := range []struct {
 			name, first, later, want string
 			resumes                  int
+			stall                    bool
 		}{
-			{"runs, then the late SIGSTOP", "S", "T", "the Job resumed it", 1},
-			{"traced, then the late SIGSTOP", "t", "T", "the Job resumed it", 1},
-			{"runs on", "S", "S", "", 0},
-			{"two late SIGSTOPs", "S", "T", "the Job resumed it", 2},
+			{"runs, then the late SIGSTOP", "S", "T", "the Job resumed it", 1, false},
+			{"traced, then the late SIGSTOP", "t", "T", "the Job resumed it", 1, false},
+			{"runs on", "S", "S", "", 0, false},
+			{"two late SIGSTOPs", "S", "T", "the Job resumed it", 2, false},
+			{"two late SIGSTOPs, runner stalls", "T", "T", "the Job resumed it", 2, true},
 		} {
 			p := newFakeProc(t)
 			p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
 			before, _ := ReadProc(p.fs(), 7)
 			setState(p, tt.first)
-			time.AfterFunc(50*time.Millisecond, func() { setState(p, tt.later) })
+			if !tt.stall {
+				time.AfterFunc(50*time.Millisecond, func() { setState(p, tt.later) })
+			}
 			if slow {
 				time.Sleep(200 * time.Millisecond) // a slow runner, before the first look of settle
 			}
@@ -412,6 +416,12 @@ func TestSettleLateStop(t *testing.T) {
 			began := time.Now()
 			note := settle(p.fs(), 7, before, func(int) error {
 				resumes++
+				if tt.stall && resumes == 1 {
+					setState(p, "S") // the first resume sets the state back to running
+					time.AfterFunc(120*time.Millisecond, func() { setState(p, "T") })
+					time.Sleep(250 * time.Millisecond) // stall before settle checks the clock
+					return nil
+				}
 				if resumes < tt.resumes {
 					setState(p, "T") // the SIGSTOP of a second thread, after the first resume
 				} else {
