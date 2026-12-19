@@ -132,7 +132,7 @@ func (c *Crash) ThreadRoles() []RoleCount {
 			break
 		}
 		role, stack := Clip(g.Role), Clip(g.Stack)
-		if role == "" || stack == "" {
+		if role == "" || role == "crashing" || stack == "" {
 			continue
 		}
 		out = append(out, RoleCount{Role: role, Stack: stack, Count: g.Count, App: g.App})

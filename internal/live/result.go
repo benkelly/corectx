@@ -71,6 +71,7 @@ type ResultMeta struct {
 	Names        *analyse.ProcNames  `json:"names,omitempty"`
 	HotFunctions []string            `json:"hot_functions,omitempty"`
 	ThreadRoles  []analyse.RoleCount `json:"thread_roles,omitempty"`
+	Samples      int                 `json:"samples,omitempty"`
 	Errors       []string            `json:"errors,omitempty"`
 }
 

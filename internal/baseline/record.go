@@ -445,8 +445,9 @@ func (p *proposal) proposeHot() {
 func (p *proposal) proposeRoles() {
 	var lacking []string
 	type acc struct {
-		r  countRange
-		in int
+		role string
+		r    countRange
+		in   int
 	}
 	counts := map[string]*acc{}
 	var order []string
@@ -459,20 +460,19 @@ func (p *proposal) proposeRoles() {
 		with++
 		seen := map[string]bool{}
 		for _, e := range s.ThreadRoles {
-			role, stack := analyse.Clip(e.Role), analyse.Clip(e.Stack)
-			if role == "" || stack == "" {
+			role, stack := analyse.Clip(e.Role), stackKey(e.Stack)
+			if role == "" || role == "crashing" || stack == "" {
 				continue
 			}
-			k := role + "\x00" + stack
-			if seen[k] {
+			if seen[stack] {
 				continue
 			}
-			seen[k] = true
-			a := counts[k]
+			seen[stack] = true
+			a := counts[stack]
 			if a == nil {
-				a = &acc{r: countRange{e.Count, e.Count}}
-				counts[k] = a
-				order = append(order, k)
+				a = &acc{role: role, r: countRange{e.Count, e.Count}}
+				counts[stack] = a
+				order = append(order, stack)
 			}
 			a.in++
 			a.r = countRange{min(a.r.Min, e.Count), max(a.r.Max, e.Count)}
@@ -482,10 +482,13 @@ func (p *proposal) proposeRoles() {
 		p.notes = append(p.notes, fmt.Sprintf("no thread roles: no list in %s", strings.Join(lacking, ", ")))
 		return
 	}
-	for _, k := range order {
-		role, stack, _ := strings.Cut(k, "\x00")
-		a := counts[k]
-		p.roles = append(p.roles, proposedRole{role, stack, a.r, a.in, with})
+	if len(order) > MaxThreadRoles {
+		p.notes = append(p.notes, fmt.Sprintf("the union has %d stacks, so the baseline keeps %d", len(order), MaxThreadRoles))
+		order = order[:MaxThreadRoles]
+	}
+	for _, stack := range order {
+		a := counts[stack]
+		p.roles = append(p.roles, proposedRole{a.role, stack, a.r, a.in, with})
 	}
 }
 

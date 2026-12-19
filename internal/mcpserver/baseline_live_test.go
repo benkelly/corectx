@@ -142,6 +142,7 @@ func TestBaselineHotFunctions(t *testing.T) {
 		"owner":   map[string]any{"kind": "Deployment", "name": "web"},
 		"imageID": "docker.io/library/web@" + digA,
 		"build":   map[string]any{"id": "go:aaaa"},
+		"samples": baseline.MinProfileSamples,
 		// The first 5 are the top 5. hot\x00fn is new. only_sixth is outside the top 5.
 		"hot_functions": []string{"alpha", "beta", "gamma", "delta", "hot\x00fn", "only_sixth"},
 	}

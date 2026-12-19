@@ -57,7 +57,7 @@ func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, err
 	analyse.CleanStoredNames(m.Names)
 	c := &CrashMeta{Namespace: m.Namespace, Container: m.Container, ImageID: m.ImageID, Owner: m.Owner, Build: m.Build,
 		Mapped: m.Mapped, ExecMemory: m.ExecMemory, Names: m.Names, HotFunctions: CleanList(m.HotFunctions),
-		ThreadRoles: CleanRoles(m.ThreadRoles), Kind: analyse.Clip(m.Kind)}
+		ThreadRoles: CleanRoles(m.ThreadRoles), ProfileSamples: m.Samples, Kind: analyse.Clip(m.Kind)}
 	if c.Kind != "stats" {
 		return c, nil
 	}

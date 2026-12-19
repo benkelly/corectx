@@ -98,21 +98,22 @@ var baselineItems = []string{"build", "mapped", "threads", "rss", "files", "name
 // CrashMeta is the part of the meta.json of a crash that a comparison reads. ReadLive
 // fills it from a live result.
 type CrashMeta struct {
-	Namespace    string              `json:"namespace"`
-	Container    string              `json:"container"`
-	ImageID      string              `json:"image_id"`
-	Owner        *analyse.Owner      `json:"owner"`
-	Build        *analyse.Build      `json:"build"`
-	Mapped       []analyse.Mapped    `json:"mapped"`
-	ExecMemory   *analyse.ExecMemory `json:"exec_memory"`
-	Threads      *int                `json:"threads"`
-	RSSKB        *int64              `json:"rss_kb"`
-	Files        *int                `json:"files"`
-	Names        *analyse.ProcNames  `json:"names,omitempty"`
-	HotFunctions []string            `json:"hot_functions,omitempty"`
-	ThreadRoles  []analyse.RoleCount `json:"thread_roles,omitempty"`
-	Kind         string              `json:"-"` // the kind of a live result, such as stats. Empty for a crash
-	Samples      []Sample            `json:"-"` // the samples of a stats result
+	Namespace      string              `json:"namespace"`
+	Container      string              `json:"container"`
+	ImageID        string              `json:"image_id"`
+	Owner          *analyse.Owner      `json:"owner"`
+	Build          *analyse.Build      `json:"build"`
+	Mapped         []analyse.Mapped    `json:"mapped"`
+	ExecMemory     *analyse.ExecMemory `json:"exec_memory"`
+	Threads        *int                `json:"threads"`
+	RSSKB          *int64              `json:"rss_kb"`
+	Files          *int                `json:"files"`
+	Names          *analyse.ProcNames  `json:"names,omitempty"`
+	HotFunctions   []string            `json:"hot_functions,omitempty"`
+	ThreadRoles    []analyse.RoleCount `json:"thread_roles,omitempty"`
+	ProfileSamples int                 `json:"samples,omitempty"`
+	Kind           string              `json:"-"` // the kind of a live result, such as stats. Empty for a crash
+	Samples        []Sample            `json:"-"` // the samples of a stats result
 }
 
 func (m *CrashMeta) kind() string { return cmp.Or(m.Kind, "crash") }
@@ -614,6 +615,10 @@ func (c *Comparison) compareNames(b *baseline, m *CrashMeta, h hint) {
 // function in that top 5 that is not in the baseline is a difference. A function that
 // leaves the top 5 is not.
 func (c *Comparison) compareHot(b *baseline, m *CrashMeta, h hint) {
+	if m.Kind == "profile" && m.ProfileSamples < MinProfileSamples {
+		c.items = append(c.items, itemState{"hotFunctions", "not compared: too few samples"})
+		return
+	}
 	if m.Kind != "profile" || m.HotFunctions == nil {
 		c.items = append(c.items, itemState{"hotFunctions", "not compared: a " + m.kind() + " result has no profile"})
 		return
@@ -659,16 +664,23 @@ func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
 		c.items = append(c.items, itemState{"threadRoles", "not compared: the baseline has no thread roles"})
 		return
 	}
-	type key struct{ role, stack string }
-	want := map[key]countRange{}
+	want := map[string]countRange{}
 	for _, e := range b.Spec.Expected.ThreadRoles {
-		want[key{analyse.Clip(e.Role), analyse.Clip(e.Stack)}] = e.Count
+		if analyse.Clip(e.Role) == "crashing" {
+			continue
+		}
+		if k := stackKey(e.Stack); k != "" {
+			want[k] = e.Count
+		}
 	}
 	n := len(c.hints)
-	seen := map[key]bool{}
+	seen := map[string]bool{}
 	for _, e := range m.ThreadRoles {
-		k := key{analyse.Clip(e.Role), analyse.Clip(e.Stack)}
-		if k.role == "" || k.stack == "" || seen[k] {
+		if analyse.Clip(e.Role) == "crashing" {
+			continue
+		}
+		k := stackKey(e.Stack)
+		if k == "" || seen[k] {
 			continue
 		}
 		seen[k] = true
@@ -676,7 +688,7 @@ func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
 		nh := h
 		switch {
 		case !ok && e.App:
-			nh.what = "new " + k.stack
+			nh.what = "new " + k
 			c.hints = append(c.hints, nh)
 		case ok && (e.Count < r.Min || e.Count > r.Max):
 			nh.what = fmt.Sprintf("expected %d to %d seen %d", r.Min, r.Max, e.Count)
@@ -688,6 +700,30 @@ func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
 		state = "different"
 	}
 	c.items = append(c.items, itemState{"threadRoles", state})
+}
+
+var (
+	frameOffset = regexp.MustCompile(`\+0x[0-9a-fA-F]+`)
+	frameAddr   = regexp.MustCompile(`(?i)^0x[0-9a-f]+\s+in\s+`)
+	frameAt     = regexp.MustCompile(`\s+at\s+.+:\d+$`)
+)
+
+// stackKey keeps the function names of a stack summary. An address, a line number, and
+// an offset are not part of the key.
+func stackKey(stack string) string {
+	var parts []string
+	for _, frame := range strings.Split(stack, " → ") {
+		f := strings.TrimSpace(frame)
+		f = frameAddr.ReplaceAllString(f, "")
+		f = frameAt.ReplaceAllString(f, "")
+		f = frameOffset.ReplaceAllString(f, "")
+		f = strings.TrimSpace(strings.TrimSuffix(f, "()"))
+		f = analyse.Clip(f)
+		if f != "" {
+			parts = append(parts, f)
+		}
+	}
+	return strings.Join(parts, " → ")
 }
 
 func nameDiff(seen, want []string) (added, missing []string) {

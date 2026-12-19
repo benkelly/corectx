@@ -177,6 +177,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	b.WriteString("TOP FUNCTIONS (own samples)\n")
 	self := byCount(p.Self)
 	m.HotFunctions = hotNames(self)
+	m.Samples = p.Samples
 	for _, f := range self[:min(len(self), 10)] {
 		fmt.Fprintf(&b, "  %5.1f%%  %s\n", pct(p.Self[f]), f)
 	}
