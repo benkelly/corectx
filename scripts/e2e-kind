@@ -923,11 +923,48 @@ expect allow "compare_baseline on a second stacks result shows mapped files and 
 k -n demo delete deployment steady --wait=false >/dev/null
 
 echo "== baseline-names"
-# BL7: with baselines.names true, a crash keeps names and never a value. The core file
-# is a copy of process memory, so it holds argv and environ. The check skips that file.
+# Names stay off unless baselines.enabled is also true. This crash sets only
+# baselines.names, so meta.json has no names.
 helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 \
 	--set agent.kernelDir="$HOST_DIR" --set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
 	--set baselines.names=true --show-only templates/agent.yaml | k -n corectx apply -f - >/dev/null
+k -n corectx rollout status ds/corectx-agent --timeout=120s >/dev/null
+k apply -f - >/dev/null <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: namesoff, namespace: demo}
+spec:
+  selector: {matchLabels: {app: namesoff}}
+  template:
+    metadata: {labels: {app: namesoff}}
+    spec:
+      containers:
+        - {name: app, image: corectx-crashers:e2e, imagePullPolicy: Never, command: [uaf]}
+EOF
+# names_off: the crash of namesoff has no names key. The chart did not set the variable.
+names_off() {
+	id=""
+	for _ in $(seq 60); do
+		# shellcheck disable=SC2016
+		id=$(k -n corectx exec deploy/s3 -- sh -c 'for m in /data/corectx/*/meta.json; do [ -f "$m" ] || continue; tr -d " \n" <"$m"; echo; done' |
+			grep '"owner":{"kind":"Deployment","name":"namesoff"}' | sed 's/^{"id":"\([^"]*\)".*/\1/' | sed -n 1p)
+		[ -n "$id" ] && break
+		sleep 3
+	done
+	[ -n "$id" ] || { k -n corectx logs ds/corectx-agent --tail 20; return 1; }
+	m=$(k -n corectx exec deploy/s3 -- cat "/data/corectx/$id/meta.json")
+	echo "$m" | tr -d '\n' | cut -c1-180
+	echo
+	echo "$m" | grep -q '"names"' && return 1
+	return 0
+}
+expect allow "a crash with only baselines.names has no names in meta.json" names_off
+k -n demo delete deployment namesoff --wait=false >/dev/null
+# BL7: with both values true, a crash keeps names and never a value. The core file
+# is a copy of process memory, so it holds argv and environ. The check skips that file.
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=s3.corectx:7070 \
+	--set agent.kernelDir="$HOST_DIR" --set image.repository=corectx --set image.tag=e2e --set image.pullPolicy=Never \
+	--set baselines.enabled=true --set baselines.names=true --show-only templates/agent.yaml | k -n corectx apply -f - >/dev/null
 k -n corectx rollout status ds/corectx-agent --timeout=120s >/dev/null
 k apply -f - >/dev/null <<'EOF'
 apiVersion: apps/v1
