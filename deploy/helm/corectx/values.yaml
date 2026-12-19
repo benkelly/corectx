@@ -102,7 +102,7 @@ baselines:
   # The MCP server compares each crash with the approved baseline of its workload.
   enabled: false
   # Items to compare: build, mapped, threads, rss, files, names, hotFunctions, threadRoles.
-  compare: [build, mapped, threads, rss, files]
+  compare: [build, mapped, threads, rss, files, hotFunctions, threadRoles]
   # Compare the names of environment variables and arguments. Off, because of the privacy risk.
   names: false
   # The recorded range is widened by this part on each side, from 0% to 999%.

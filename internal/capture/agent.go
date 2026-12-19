@@ -295,6 +295,7 @@ func card(ctx context.Context, dir string, m *Meta) (string, *analyse.Crash) {
 		c.Pod = fmt.Sprintf("%s/%s (container %s)", m.Namespace, m.Pod, m.Container)
 		c.Image = m.ImageID
 	}
+	m.ThreadRoles = c.ThreadRoles()
 	return c.Card(), c
 }
 

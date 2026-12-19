@@ -69,7 +69,16 @@ type proposal struct {
 	exec       []countRange // no file, deleted, memfd. Nil if no source has a count
 	ranges     []proposedRange
 	names      []proposedName
+	hot        []proposedName
+	roles      []proposedRole
 	notes      []string
+}
+
+// proposedRole is one stack in the union, with a count range from the sources that have it.
+type proposedRole struct {
+	role, stack string
+	r           countRange
+	in, with    int
 }
 
 // proposedName is one name in the union. in is the number of sources that have it.
@@ -168,8 +177,8 @@ func readSource(ctx context.Context, src SourceReader, id, namespace string) (*r
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains([]string{"stats", "stacks", "core"}, m.Kind) {
-			return nil, fmt.Errorf("live result %s is a %s result, which gives no items for a baseline. Give crash IDs, or live IDs of stats, stacks, or core results", id, m.Kind)
+		if !slices.Contains([]string{"stats", "stacks", "core", "profile"}, m.Kind) {
+			return nil, fmt.Errorf("live result %s is a %s result, which gives no items for a baseline. Give crash IDs, or live IDs of stats, stacks, core, or profile results", id, m.Kind)
 		}
 		s = recordSource{ID: id, CrashMeta: *m}
 	} else {
@@ -181,6 +190,8 @@ func readSource(ctx context.Context, src SourceReader, id, namespace string) (*r
 			return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
 		}
 		analyse.CleanStoredNames(s.Names)
+		s.HotFunctions = CleanList(s.HotFunctions)
+		s.ThreadRoles = CleanRoles(s.ThreadRoles)
 		if s.ID != id {
 			return nil, fmt.Errorf("crash %s: meta.json has the id %q", id, analyse.Clip(s.ID))
 		}
@@ -194,7 +205,7 @@ func readSource(ctx context.Context, src SourceReader, id, namespace string) (*r
 // missing names the items that a source needs and does not have. A stats result has no
 // mapped list and no count of executable memory.
 func (s *recordSource) missing() []string {
-	maps := s.Kind != "stats" // a crash, a stacks result, or a core result
+	maps := s.Kind != "stats" && s.Kind != "profile" // a crash, a stacks result, or a core result
 	var m []string
 	for _, c := range []struct {
 		bad  bool
@@ -335,6 +346,8 @@ func propose(srcs []*recordSource) (*proposal, error) {
 	}
 	p.proposeRanges()
 	p.proposeNames()
+	p.proposeHot()
+	p.proposeRoles()
 	return p, nil
 }
 
@@ -389,6 +402,93 @@ func (p *proposal) proposeNames() {
 		for _, n := range order {
 			p.names = append(p.names, proposedName{kind.key, n, counts[n], with})
 		}
+	}
+}
+
+// proposeHot sets the union of hot function names. A source with no list gives no list,
+// and a note names the source.
+func (p *proposal) proposeHot() {
+	var lacking []string
+	counts := map[string]int{}
+	var order []string
+	with := 0
+	for _, s := range p.srcs {
+		if s.HotFunctions == nil {
+			lacking = append(lacking, s.ID)
+			continue
+		}
+		with++
+		seen := map[string]bool{}
+		for _, n := range s.HotFunctions {
+			n = analyse.Clip(n)
+			if n == "" || seen[n] {
+				continue
+			}
+			seen[n] = true
+			if counts[n] == 0 {
+				order = append(order, n)
+			}
+			counts[n]++
+		}
+	}
+	if len(lacking) > 0 {
+		p.notes = append(p.notes, fmt.Sprintf("no hot functions: no list in %s", strings.Join(lacking, ", ")))
+		return
+	}
+	for _, n := range order {
+		p.hot = append(p.hot, proposedName{name: n, in: counts[n], with: with})
+	}
+}
+
+// proposeRoles sets the union of stacks, with a count range from the sources that have
+// each stack. A source with no list gives no list, and a note names the source.
+func (p *proposal) proposeRoles() {
+	var lacking []string
+	type acc struct {
+		role string
+		r    countRange
+		in   int
+	}
+	counts := map[string]*acc{}
+	var order []string
+	with := 0
+	for _, s := range p.srcs {
+		if s.ThreadRoles == nil {
+			lacking = append(lacking, s.ID)
+			continue
+		}
+		with++
+		seen := map[string]bool{}
+		for _, e := range s.ThreadRoles {
+			role, stack := analyse.Clip(e.Role), stackKey(e.Stack)
+			if role == "" || role == "crashing" || stack == "" {
+				continue
+			}
+			if seen[stack] {
+				continue
+			}
+			seen[stack] = true
+			a := counts[stack]
+			if a == nil {
+				a = &acc{role: role, r: countRange{e.Count, e.Count}}
+				counts[stack] = a
+				order = append(order, stack)
+			}
+			a.in++
+			a.r = countRange{min(a.r.Min, e.Count), max(a.r.Max, e.Count)}
+		}
+	}
+	if len(lacking) > 0 {
+		p.notes = append(p.notes, fmt.Sprintf("no thread roles: no list in %s", strings.Join(lacking, ", ")))
+		return
+	}
+	if len(order) > MaxThreadRoles {
+		p.notes = append(p.notes, fmt.Sprintf("the union has %d stacks, so the baseline keeps %d", len(order), MaxThreadRoles))
+		order = order[:MaxThreadRoles]
+	}
+	for _, stack := range order {
+		a := counts[stack]
+		p.roles = append(p.roles, proposedRole{a.role, stack, a.r, a.in, with})
 	}
 }
 
@@ -470,6 +570,20 @@ func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstru
 		}
 		spec["expected"].(map[string]any)["ranges"] = ranges
 	}
+	if len(p.hot) > 0 {
+		hot := make([]any, len(p.hot))
+		for i, n := range p.hot {
+			hot[i] = n.name
+		}
+		spec["expected"].(map[string]any)["hotFunctions"] = hot
+	}
+	if len(p.roles) > 0 {
+		roles := make([]any, len(p.roles))
+		for i, e := range p.roles {
+			roles[i] = map[string]any{"role": e.role, "stack": e.stack, "count": r(e.r)}
+		}
+		spec["expected"].(map[string]any)["threadRoles"] = roles
+	}
 	if len(p.names) > 0 {
 		names := map[string]any{}
 		for _, kind := range []string{"env", "args"} {
@@ -529,6 +643,23 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 	}
 	if o.Replaces != "" {
 		fmt.Fprintf(&b, "REPLACES %s\n", o.Replaces)
+	}
+	if len(p.hot) > 0 {
+		var parts []string
+		for _, n := range p.hot {
+			parts = append(parts, n.name)
+		}
+		fmt.Fprintf(&b, "HOT      %s\n", strings.Join(parts, ", "))
+	}
+	if len(p.roles) > 0 {
+		b.WriteString("ROLES    A mark shows a stack that is not in every source with a list.\n")
+		for _, e := range p.roles {
+			line := fmt.Sprintf("  %s  %s  %d to %d", e.role, e.stack, e.r.Min, e.r.Max)
+			if e.in < e.with {
+				line += fmt.Sprintf("  in %d of %d sources", e.in, e.with)
+			}
+			b.WriteString(line + "\n")
+		}
 	}
 	if len(p.names) > 0 {
 		b.WriteString("NAMES    A mark shows a name that is not in every source with a list.\n")

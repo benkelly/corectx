@@ -42,6 +42,16 @@ type crashFix struct {
 	RSSKB      *int64              `json:"rss_kb,omitempty"`
 	Files      *int                `json:"files,omitempty"`
 	Names      *analyse.ProcNames  `json:"names,omitempty"`
+	Hot        []string            `json:"hot_functions,omitempty"`
+	Roles      []roleFix           `json:"thread_roles,omitempty"`
+}
+
+// roleFix is one thread role in meta.json.
+type roleFix struct {
+	Role  string `json:"role"`
+	Stack string `json:"stack"`
+	Count int    `json:"count"`
+	App   bool   `json:"app,omitempty"`
 }
 
 // baseCrash is a crash of the Deployment web that equals baseBaseline.
@@ -77,6 +87,8 @@ type bl struct {
 	Tol      map[string]any // spec.tolerance
 	Compare  []string
 	Names    map[string]any // spec.expected.names
+	Hot      []string       // spec.expected.hotFunctions
+	Roles    []any          // spec.expected.threadRoles
 	Replaces string
 	Keep     string
 	Planted  []time.Time // more managedFields entries that claim spec.approval.at
@@ -118,6 +130,16 @@ func (b bl) obj() *unstructured.Unstructured {
 	}
 	if b.Names != nil {
 		expected["names"] = b.Names
+	}
+	if b.Hot != nil {
+		var hot []any
+		for _, n := range b.Hot {
+			hot = append(hot, n)
+		}
+		expected["hotFunctions"] = hot
+	}
+	if b.Roles != nil {
+		expected["threadRoles"] = b.Roles
 	}
 	spec := map[string]any{
 		"selector": map[string]any{"kind": "Deployment", "name": "web", "container": "app"},
@@ -687,6 +709,105 @@ func TestBaselineRangeHint(t *testing.T) {
 	}
 }
 
+// TestBaselineThreadRoles: BL8 criterion 2. A new stack with application code gives one
+// difference. A count out of range gives one difference. A new runtime-only stack does not.
+func TestBaselineThreadRoles(t *testing.T) {
+	known := roleFix{Role: "running", Stack: "main → old_work", Count: 1, App: true}
+	base := baseBaseline()
+	base.Roles = []any{
+		map[string]any{"role": "running", "stack": "main → old_work", "count": rng(1, 2)},
+		map[string]any{"role": "running", "stack": "main → pool", "count": rng(4, 4)}, // sources with 4 and 4
+	}
+	o := Options{Baselines: &baseline.Baselines{Compare: []string{"threadRoles"},
+		Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	run := func(t *testing.T, roles []roleFix) string {
+		t.Helper()
+		c := baseCrash()
+		c.Roles = roles
+		return compareOut(t, blSession(t, blRoot(t, c), o, base.obj()))
+	}
+	// The count range is widened by the tolerance for threads, as the other ranges are.
+	t.Run("count inside the tolerance", func(t *testing.T) {
+		out := run(t, []roleFix{{Role: "running", Stack: "main → pool", Count: 5, App: true}})
+		if !strings.Contains(out, "threadRoles  same") || !strings.Contains(out, "No differences.") {
+			t.Errorf("4 to 4 at 50%% is 2 to 6, so a count of 5 must be the same:\n%s", out)
+		}
+	})
+	t.Run("count far out of the tolerance", func(t *testing.T) {
+		out := run(t, []roleFix{{Role: "running", Stack: "main → pool", Count: 20, App: true}})
+		if !strings.Contains(out, "expected 2 to 6") || !strings.Contains(out, "seen 20") || strings.Count(out, "config") != 1 {
+			t.Errorf("a count of 20 against 2 to 6 must give one config difference:\n%s", out)
+		}
+	})
+	// A baseline at the limit cannot judge a new stack. The count of a known stack still compares.
+	t.Run("new stack at the limit", func(t *testing.T) {
+		full := baseBaseline()
+		for i := range baseline.MaxThreadRoles {
+			full.Roles = append(full.Roles, map[string]any{"role": "running", "stack": fmt.Sprintf("main → work%d", i), "count": rng(1, 1)})
+		}
+		c := baseCrash()
+		c.Roles = []roleFix{{Role: "running", Stack: "main → work0", Count: 9, App: true}, {Role: "running", Stack: "main → fresh", Count: 1, App: true}}
+		out := compareOut(t, blSession(t, blRoot(t, c), o, full.obj()))
+		want := fmt.Sprintf("not compared: the baseline holds the limit of %d stacks", baseline.MaxThreadRoles)
+		if !strings.Contains(out, want) || strings.Contains(out, "fresh") || !strings.Contains(out, "seen 9") || strings.Count(out, "config") != 1 {
+			t.Errorf("want %q, no new stack as a difference, and one config difference for the count:\n%s", want, out)
+		}
+	})
+	t.Run("new application stack", func(t *testing.T) {
+		out := run(t, []roleFix{known, {Role: "running", Stack: "main → new_work", Count: 1, App: true}})
+		if !strings.Contains(out, "new_work") || !strings.Contains(out, "config") || strings.Count(out, "config") != 1 {
+			t.Errorf("a new application stack must give one config difference:\n%s", out)
+		}
+	})
+	t.Run("count out of range", func(t *testing.T) {
+		out := run(t, []roleFix{{Role: "running", Stack: "main → old_work", Count: 9, App: true}})
+		if !strings.Contains(out, "expected 0 to 3") || !strings.Contains(out, "seen 9") || strings.Count(out, "config") != 1 {
+			t.Errorf("a count out of range must give one config difference:\n%s", out)
+		}
+	})
+	t.Run("new runtime stack", func(t *testing.T) {
+		out := run(t, []roleFix{known, {Role: "running", Stack: "libc_start_only", Count: 3}})
+		if !strings.Contains(out, "threadRoles  same") || !strings.Contains(out, "No differences.") || strings.Contains(out, "libc_start_only") {
+			t.Errorf("a new runtime-only stack must not be a difference:\n%s", out)
+		}
+	})
+	t.Run("crashing stack", func(t *testing.T) {
+		out := run(t, []roleFix{known, {Role: "crashing", Stack: "main → boom", Count: 1, App: true}})
+		if !strings.Contains(out, "threadRoles  same") || !strings.Contains(out, "No differences.") || strings.Contains(out, "boom") {
+			t.Errorf("a new crashing stack must not be a thread-role difference:\n%s", out)
+		}
+	})
+}
+
+// TestBaselineStackKey: two stacks are the same when their function names are the same.
+// Addresses, line numbers, and offsets are not part of the key. A stack that is missing
+// from the result is not a difference.
+func TestBaselineStackKey(t *testing.T) {
+	base := baseBaseline()
+	base.Roles = []any{
+		map[string]any{"role": "running", "stack": "main → work", "count": rng(1, 2)},
+		map[string]any{"role": "running", "stack": "main → gone", "count": rng(1, 1)},
+	}
+	o := Options{Baselines: &baseline.Baselines{Compare: []string{"threadRoles"},
+		Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	run := func(t *testing.T, stack string) string {
+		t.Helper()
+		c := baseCrash()
+		c.Roles = []roleFix{{Role: "running", Stack: stack, Count: 1, App: true}}
+		return compareOut(t, blSession(t, blRoot(t, c), o, base.obj()))
+	}
+	for _, stack := range []string{"main+0x20 → work at app.go:9", "0x401136 in main → work"} {
+		t.Run(stack, func(t *testing.T) {
+			out := run(t, stack)
+			if !strings.Contains(out, "No differences.") || strings.Contains(out, "gone") || strings.Contains(out, "0x20") || strings.Contains(out, "app.go") || strings.Contains(out, "0x401136") {
+				t.Errorf("same function names must match, and a missing stack must not be a difference:\n%s", out)
+			}
+		})
+	}
+}
+
 // TestBaselineOtherBuild: BL5 criterion 5. A result with another build ID shows one
 // build line, and marks the ranges as "not compared: other build". With the same build,
 // the ranges compare.
@@ -738,5 +859,28 @@ func TestBaselineOtherBuild(t *testing.T) {
 	sameNames := compareOut(t, blSession(t, blRoot(t, c), o, nb.obj()))
 	if !strings.Contains(sameNames, "FEATURE_X") || !strings.Contains(sameNames, "config") {
 		t.Errorf("same build, new name: want FEATURE_X and config:\n%s", sameNames)
+	}
+
+	// BL8: another build marks hot functions and thread roles as not compared, and
+	// does not show the function or the stack.
+	other := rangeCrash()
+	other.Build, other.ImageID, other.Mapped[0].ID = &analyse.Build{ID: "go:bbbb"}, digB, "go:bbbb"
+	other.Hot = []string{"HOTFN"}
+	other.Roles = []roleFix{{Role: "running", Stack: "app_stack", Count: 4, App: true}}
+	ob := rangeBaseline()
+	ob.Hot = []string{"other_fn"}
+	ob.Roles = []any{map[string]any{"role": "running", "stack": "other_stack", "count": rng(1, 2)}}
+	oo := Options{Baselines: &baseline.Baselines{
+		Compare: []string{"build", "mapped", "threads", "rss", "files", "hotFunctions", "threadRoles"},
+		Show:    []string{"config", "version", "unknown"}, KeepReplaced: 168 * time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	out = compareOut(t, blSession(t, blRoot(t, other), oo, ob.obj()))
+	for _, item := range []string{"hotFunctions", "threadRoles"} {
+		if !strings.Contains(out, fmt.Sprintf("%-12s not compared: other build", item)) {
+			t.Errorf("other build: %s is not \"not compared: other build\":\n%s", item, out)
+		}
+	}
+	if strings.Contains(out, "HOTFN") || strings.Contains(out, "app_stack") {
+		t.Errorf("other build shows a function or a stack:\n%s", out)
 	}
 }

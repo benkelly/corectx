@@ -85,25 +85,35 @@ const (
 	approvalSkew = time.Minute
 )
 
+const (
+	// MinProfileSamples is the fewest samples before hot functions are compared.
+	MinProfileSamples = 50
+	// MaxThreadRoles is the most stacks a baseline stores.
+	MaxThreadRoles = 20
+)
+
 // baselineItems are the items of a baseline, in the order of a result.
 var baselineItems = []string{"build", "mapped", "threads", "rss", "files", "names", "hotFunctions", "threadRoles"}
 
 // CrashMeta is the part of the meta.json of a crash that a comparison reads. ReadLive
 // fills it from a live result.
 type CrashMeta struct {
-	Namespace  string              `json:"namespace"`
-	Container  string              `json:"container"`
-	ImageID    string              `json:"image_id"`
-	Owner      *analyse.Owner      `json:"owner"`
-	Build      *analyse.Build      `json:"build"`
-	Mapped     []analyse.Mapped    `json:"mapped"`
-	ExecMemory *analyse.ExecMemory `json:"exec_memory"`
-	Threads    *int                `json:"threads"`
-	RSSKB      *int64              `json:"rss_kb"`
-	Files      *int                `json:"files"`
-	Names      *analyse.ProcNames  `json:"names,omitempty"`
-	Kind       string              `json:"-"` // the kind of a live result, such as stats. Empty for a crash
-	Samples    []Sample            `json:"-"` // the samples of a stats result
+	Namespace      string              `json:"namespace"`
+	Container      string              `json:"container"`
+	ImageID        string              `json:"image_id"`
+	Owner          *analyse.Owner      `json:"owner"`
+	Build          *analyse.Build      `json:"build"`
+	Mapped         []analyse.Mapped    `json:"mapped"`
+	ExecMemory     *analyse.ExecMemory `json:"exec_memory"`
+	Threads        *int                `json:"threads"`
+	RSSKB          *int64              `json:"rss_kb"`
+	Files          *int                `json:"files"`
+	Names          *analyse.ProcNames  `json:"names,omitempty"`
+	HotFunctions   []string            `json:"hot_functions,omitempty"`
+	ThreadRoles    []analyse.RoleCount `json:"thread_roles,omitempty"`
+	ProfileSamples int                 `json:"samples,omitempty"`
+	Kind           string              `json:"-"` // the kind of a live result, such as stats. Empty for a crash
+	Samples        []Sample            `json:"-"` // the samples of a stats result
 }
 
 func (m *CrashMeta) kind() string { return cmp.Or(m.Kind, "crash") }
@@ -125,9 +135,14 @@ type baseline struct {
 				Path    string
 				BuildID string
 			}
-			ExecMemory *struct{ NoFile, Deleted, Memfd *countRange } // nil: no count. A missing part is 0
-			Ranges     struct{ Threads, RSSMiB, Files *countRange }
-			Names      *struct{ Env, Args []string }
+			ExecMemory   *struct{ NoFile, Deleted, Memfd *countRange } // nil: no count. A missing part is 0
+			Ranges       struct{ Threads, RSSMiB, Files *countRange }
+			Names        *struct{ Env, Args []string }
+			HotFunctions []string
+			ThreadRoles  []struct {
+				Role, Stack string
+				Count       countRange
+			}
 		}
 		Compare      []string
 		Tolerance    struct{ Threads, RSS, Files string }
@@ -341,6 +356,20 @@ func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 				h.fact, h.class, h.rank = "", "config", 3
 			}
 			c.compareNames(b, m, h)
+		case "hotFunctions", "threadRoles":
+			if c.otherBuild {
+				c.items = append(c.items, itemState{item, "not compared: " + o.notCompared(item, m, true)})
+				continue
+			}
+			h := hint{item: item, fact: fact, class: "unknown", rank: 4}
+			if same && img != "" && img == wantImg {
+				h.fact, h.class, h.rank = "", "config", 3
+			}
+			if item == "hotFunctions" {
+				c.compareHot(b, m, h)
+			} else {
+				c.compareRoles(b, m, h)
+			}
 		case "threads", "rss", "files":
 			r := o.rangeOf(b, m, item)
 			switch {
@@ -580,6 +609,121 @@ func (c *Comparison) compareNames(b *baseline, m *CrashMeta, h hint) {
 		state = "different"
 	}
 	c.items = append(c.items, itemState{"names", state})
+}
+
+// compareHot compares the top 5 hot functions of a profile with the baseline list. A
+// function in that top 5 that is not in the baseline is a difference. A function that
+// leaves the top 5 is not.
+func (c *Comparison) compareHot(b *baseline, m *CrashMeta, h hint) {
+	if m.Kind == "profile" && m.ProfileSamples < MinProfileSamples {
+		c.items = append(c.items, itemState{"hotFunctions", "not compared: too few samples"})
+		return
+	}
+	if m.Kind != "profile" || m.HotFunctions == nil {
+		c.items = append(c.items, itemState{"hotFunctions", "not compared: a " + m.kind() + " result has no profile"})
+		return
+	}
+	if len(b.Spec.Expected.HotFunctions) == 0 {
+		c.items = append(c.items, itemState{"hotFunctions", "not compared: the baseline has no hot functions"})
+		return
+	}
+	want := map[string]bool{}
+	for _, n := range b.Spec.Expected.HotFunctions {
+		want[analyse.Clip(n)] = true
+	}
+	var added []string
+	seen := map[string]bool{}
+	top := m.HotFunctions[:min(5, len(m.HotFunctions))]
+	for _, n := range top {
+		p := analyse.Clip(n)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		if !want[p] {
+			added = append(added, p)
+		}
+	}
+	if len(added) == 0 {
+		c.items = append(c.items, itemState{"hotFunctions", fmt.Sprintf("same: %d functions", len(m.HotFunctions))})
+		return
+	}
+	c.items = append(c.items, itemState{"hotFunctions", "different"})
+	h.what, h.names = "new", added
+	c.hints = append(c.hints, h)
+}
+
+// compareRoles compares the groups of a stack card. A new stack with application code, or
+// a count outside the baseline range, is a difference. A new runtime-only stack is not.
+func (c *Comparison) compareRoles(b *baseline, m *CrashMeta, h hint) {
+	if m.Kind == "profile" || m.Kind == "stats" || m.Kind == "ping" || m.ThreadRoles == nil {
+		c.items = append(c.items, itemState{"threadRoles", "not compared: a " + m.kind() + " result has no thread roles"})
+		return
+	}
+	if len(b.Spec.Expected.ThreadRoles) == 0 {
+		c.items = append(c.items, itemState{"threadRoles", "not compared: the baseline has no thread roles"})
+		return
+	}
+	want := map[string]countRange{}
+	for _, e := range b.Spec.Expected.ThreadRoles {
+		if analyse.Clip(e.Role) == "crashing" {
+			continue
+		}
+		if k := stackKey(e.Stack); k != "" {
+			want[k] = e.Count
+		}
+	}
+	n := len(c.hints)
+	seen := map[string]bool{}
+	for _, e := range m.ThreadRoles {
+		if analyse.Clip(e.Role) == "crashing" {
+			continue
+		}
+		k := stackKey(e.Stack)
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		r, ok := want[k]
+		nh := h
+		switch {
+		case !ok && e.App:
+			nh.what = "new " + k
+			c.hints = append(c.hints, nh)
+		case ok && (e.Count < r.Min || e.Count > r.Max):
+			nh.what = fmt.Sprintf("expected %d to %d seen %d", r.Min, r.Max, e.Count)
+			c.hints = append(c.hints, nh)
+		}
+	}
+	state := fmt.Sprintf("same: %d groups", len(m.ThreadRoles))
+	if len(c.hints) > n {
+		state = "different"
+	}
+	c.items = append(c.items, itemState{"threadRoles", state})
+}
+
+var (
+	frameOffset = regexp.MustCompile(`\+0x[0-9a-fA-F]+`)
+	frameAddr   = regexp.MustCompile(`(?i)^0x[0-9a-f]+\s+in\s+`)
+	frameAt     = regexp.MustCompile(`\s+at\s+.+:\d+$`)
+)
+
+// stackKey keeps the function names of a stack summary. An address, a line number, and
+// an offset are not part of the key.
+func stackKey(stack string) string {
+	var parts []string
+	for _, frame := range strings.Split(stack, " → ") {
+		f := strings.TrimSpace(frame)
+		f = frameAddr.ReplaceAllString(f, "")
+		f = frameAt.ReplaceAllString(f, "")
+		f = frameOffset.ReplaceAllString(f, "")
+		f = strings.TrimSpace(strings.TrimSuffix(f, "()"))
+		f = analyse.Clip(f)
+		if f != "" {
+			parts = append(parts, f)
+		}
+	}
+	return strings.Join(parts, " → ")
 }
 
 func nameDiff(seen, want []string) (added, missing []string) {

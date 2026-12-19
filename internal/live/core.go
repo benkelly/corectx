@@ -275,6 +275,13 @@ func coreResultPID(ctx context.Context, proc fs.FS, pid int, start uint64, reaso
 		if b, jerr := json.Marshal(c); jerr == nil {
 			files["crash.json"] = b
 		}
+		var meta ResultMeta
+		if json.Unmarshal(files["meta.json"], &meta) == nil {
+			meta.ThreadRoles = c.ThreadRoles()
+			if b, jerr := json.Marshal(meta); jerr == nil {
+				files["meta.json"] = b
+			}
+		}
 	}
 	if err := upload(o.Dir); err != nil {
 		return nil, err

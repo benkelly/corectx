@@ -56,7 +56,8 @@ func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, err
 	}
 	analyse.CleanStoredNames(m.Names)
 	c := &CrashMeta{Namespace: m.Namespace, Container: m.Container, ImageID: m.ImageID, Owner: m.Owner, Build: m.Build,
-		Mapped: m.Mapped, ExecMemory: m.ExecMemory, Names: m.Names, Kind: analyse.Clip(m.Kind)}
+		Mapped: m.Mapped, ExecMemory: m.ExecMemory, Names: m.Names, HotFunctions: CleanList(m.HotFunctions),
+		ThreadRoles: CleanRoles(m.ThreadRoles), ProfileSamples: m.Samples, Kind: analyse.Clip(m.Kind)}
 	if c.Kind != "stats" {
 		return c, nil
 	}
@@ -71,6 +72,37 @@ func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, err
 	}
 	c.Samples = s.Samples
 	return c, nil
+}
+
+// CleanList cleans names from a target and drops blanks. Nil stays nil, so a missing list
+// stays missing.
+func CleanList(in []string) []string {
+	if in == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range in {
+		p := analyse.Clip(n)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+// CleanRoles cleans the role and the stack summary of each group. Nil stays nil.
+func CleanRoles(in []analyse.RoleCount) []analyse.RoleCount {
+	if in == nil {
+		return nil
+	}
+	out := make([]analyse.RoleCount, len(in))
+	for i, e := range in {
+		out[i] = analyse.RoleCount{Role: analyse.Clip(e.Role), Stack: analyse.Clip(e.Stack), Count: e.Count, App: e.App}
+	}
+	return out
 }
 
 // full reports whether a stats result ran with full: only then does it copy the

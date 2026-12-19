@@ -617,7 +617,6 @@ func TestRecordLive(t *testing.T) {
 			[]string{"no build ID"}},
 		{"another build ID", func(_ *recEnv, m *statsFix) { m.Build = &analyse.Build{ID: "go:bbbb"} }, []string{"build ID", "go:bbbb"}},
 		{"a ping result", func(_ *recEnv, m *statsFix) { m.Kind = "ping" }, []string{"ping"}},
-		{"a profile result", func(_ *recEnv, m *statsFix) { m.Kind = "profile" }, []string{"profile"}},
 		{"a stats.json over the size limit", func(e *recEnv, _ *statsFix) {
 			e.src.files["live/"+liveIDs[1]+"/stats.json"] = append(append([]byte(`{"samples":[]`), bytes.Repeat([]byte(" "), 2<<20)...), '}')
 		}, []string{"stats.json is over"}},
@@ -673,7 +672,7 @@ func (e *recEnv) addLive(t *testing.T, id string, m stacksFix) {
 // TestRecordLiveStacks: BL6 criterion 6, second PR. corectx baseline record takes the
 // live IDs of stacks and core results. They give mapped files and executable memory, a
 // stats result gives ranges, and a crash gives both. All sources have the same build. A
-// profile or a ping result is refused.
+// ping result is refused. A profile result is a source (BL8).
 func TestRecordLiveStacks(t *testing.T) {
 	r := func(min, max int64) map[string]any { return map[string]any{"min": min, "max": max} }
 	t.Run("two stats results and a stacks result", func(t *testing.T) {
@@ -746,8 +745,6 @@ func TestRecordLiveStacks(t *testing.T) {
 		{"no build ID", func(m *stacksFix) { m.Build = &analyse.Build{None: "no copy of the executable"} }, []string{"no build ID"}},
 		{"no mapped list", func(m *stacksFix) { m.Mapped = nil }, []string{"no mapped list"}},
 		{"no count of executable memory", func(m *stacksFix) { m.ExecMemory = nil }, []string{"no count of executable memory"}},
-		{"a profile result", func(m *stacksFix) { m.Kind = "profile" },
-			[]string{"is a profile result", "Give crash IDs, or live IDs of stats, stacks, or core results"}},
 		{"a ping result", func(m *stacksFix) { m.Kind = "ping" }, []string{"is a ping result"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -770,6 +767,157 @@ func TestRecordLiveStacks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRecordHotFunctions: the proposal is the union of hot function names, and the union
+// of thread roles with a count range. A source with no list gives no list, and a note
+// names the source.
+func TestRecordHotFunctions(t *testing.T) {
+	profile := func(e *recEnv, id string, hot []string) {
+		t.Helper()
+		m := map[string]any{
+			"namespace": "shop", "kind": "profile", "container": "app",
+			"owner":   map[string]any{"kind": "Deployment", "name": "web"},
+			"imageID": "docker.io/library/web@" + digA, "build": map[string]any{"id": "go:aaaa"},
+			"samples": MinProfileSamples,
+		}
+		if hot != nil {
+			m["hot_functions"] = hot
+		}
+		e.src.files["live/"+id+"/meta.json"] = mustJSON(t, m)
+	}
+	ids := []string{"1796731180-0c09f38d-c8b7-4181-a171-d6c586e4bae8", "1796731181-0c09f38d-c8b7-4181-a171-d6c586e4bae9"}
+	t.Run("union", func(t *testing.T) {
+		e := newRecEnv(t)
+		profile(e, ids[0], []string{"hot_inner", "hot_loop"})
+		profile(e, ids[1], []string{"hot_inner", "main"})
+		if err := e.run(recOpts(ids...)); err != nil {
+			t.Fatal(err)
+		}
+		got := e.created(t)["expected"].(map[string]any)["hotFunctions"]
+		if !reflect.DeepEqual(got, []any{"hot_inner", "hot_loop", "main"}) {
+			t.Errorf("hotFunctions %v, want the union", got)
+		}
+	})
+	t.Run("no list", func(t *testing.T) {
+		e := newRecEnv(t)
+		profile(e, ids[0], []string{"hot_inner"})
+		profile(e, ids[1], nil)
+		if err := e.run(recOpts(ids...)); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := e.created(t)["expected"].(map[string]any)["hotFunctions"]; ok {
+			t.Errorf("a source with no list still set hotFunctions")
+		}
+		if out := e.out.String(); !strings.Contains(out, ids[1]) || !strings.Contains(out, "hot function") {
+			t.Errorf("no note that names %s:\n%s", ids[1], out)
+		}
+	})
+	t.Run("too few samples", func(t *testing.T) {
+		e := newRecEnv(t)
+		profile(e, ids[0], []string{"hot_inner"})
+		key := "live/" + ids[0] + "/meta.json"
+		var m map[string]any
+		if err := json.Unmarshal(e.src.files[key], &m); err != nil {
+			t.Fatal(err)
+		}
+		m["samples"] = MinProfileSamples - 1
+		e.src.files[key] = mustJSON(t, m)
+		err := e.run(recOpts(ids[0]))
+		want := fmt.Sprintf("is a profile with %d samples. A baseline needs a profile with at least %d samples", MinProfileSamples-1, MinProfileSamples)
+		if err == nil || !strings.Contains(err.Error(), ids[0]) || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v, want one that names %s and says %q", err, ids[0], want)
+		}
+	})
+
+	role := func(e *recEnv, id string, n int) {
+		t.Helper()
+		c := recCrash(id)
+		raw := mustJSON(t, c)
+		var m map[string]any
+		json.Unmarshal(raw, &m)
+		m["thread_roles"] = []any{map[string]any{"role": "running", "stack": "main → work", "count": n, "app": true}}
+		e.src.files[id] = mustJSON(t, m)
+	}
+	t.Run("thread roles", func(t *testing.T) {
+		e := newRecEnv(t)
+		role(e, recIDs[0], 2)
+		role(e, recIDs[1], 5)
+		if err := e.run(recOpts(recIDs[0], recIDs[1])); err != nil {
+			t.Fatal(err)
+		}
+		want := []any{map[string]any{"role": "running", "stack": "main → work", "count": map[string]any{"min": int64(2), "max": int64(5)}}}
+		if got := e.created(t)["expected"].(map[string]any)["threadRoles"]; !reflect.DeepEqual(got, want) {
+			t.Errorf("threadRoles %v, want %v", got, want)
+		}
+	})
+}
+
+// TestRecordRoleRules: the recorder leaves out a crashing stack, caps the union, and keeps
+// a C++ name and a Go name. Those names do not use the environment-name pattern.
+func TestRecordRoleRules(t *testing.T) {
+	put := func(e *recEnv, id string, roles []any) {
+		t.Helper()
+		c := recCrash(id)
+		raw := mustJSON(t, c)
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		m["thread_roles"] = roles
+		e.src.files[id] = mustJSON(t, m)
+	}
+	t.Run("crashing left out", func(t *testing.T) {
+		e := newRecEnv(t)
+		put(e, recIDs[0], []any{
+			map[string]any{"role": "running", "stack": "main → work", "count": 2, "app": true},
+			map[string]any{"role": "crashing", "stack": "main → boom", "count": 1, "app": true},
+		})
+		put(e, recIDs[1], []any{
+			map[string]any{"role": "running", "stack": "main → work", "count": 2, "app": true},
+		})
+		if err := e.run(recOpts(recIDs[0], recIDs[1])); err != nil {
+			t.Fatal(err)
+		}
+		if out := e.out.String() + fmt.Sprint(e.created(t)); strings.Contains(out, "boom") {
+			t.Errorf("the recorder kept the crashing stack:\n%s", e.out.String())
+		}
+	})
+	t.Run("cap", func(t *testing.T) {
+		e := newRecEnv(t)
+		roles := make([]any, MaxThreadRoles+1)
+		for i := range roles {
+			roles[i] = map[string]any{"role": "running", "stack": fmt.Sprintf("main → work%d", i), "count": 1, "app": true}
+		}
+		put(e, recIDs[0], roles)
+		if err := e.run(recOpts(recIDs[0])); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := e.created(t)["expected"].(map[string]any)["threadRoles"].([]any)
+		if len(got) != MaxThreadRoles || !strings.Contains(e.out.String(), fmt.Sprint(MaxThreadRoles)) {
+			t.Errorf("%d stacks, want %d, and the note must name the cap:\n%s", len(got), MaxThreadRoles, e.out.String())
+		}
+	})
+	t.Run("c++ and go names", func(t *testing.T) {
+		const id = "1796731183-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+		e := newRecEnv(t)
+		e.src.files["live/"+id+"/meta.json"] = mustJSON(t, map[string]any{
+			"namespace": "shop", "kind": "profile", "container": "app",
+			"owner":   map[string]any{"kind": "Deployment", "name": "web"},
+			"imageID": "docker.io/library/web@" + digA, "build": map[string]any{"id": "go:aaaa"},
+			"samples":       MinProfileSamples,
+			"hot_functions": []string{"std::vector<int>::push_back", "main.Serve"},
+		})
+		if err := e.run(recOpts(id)); err != nil {
+			t.Fatal(err)
+		}
+		got := fmt.Sprint(e.created(t)["expected"].(map[string]any)["hotFunctions"])
+		for _, name := range []string{"std::vector<int>::push_back", "main.Serve"} {
+			if !strings.Contains(got, name) {
+				t.Errorf("the proposal dropped %s: %s", name, got)
+			}
+		}
+	})
 }
 
 // TestRecordDropsBadName: a name from meta.json that fails the name pattern is not

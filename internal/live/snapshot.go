@@ -224,6 +224,7 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 		notes = append(notes, fmt.Sprintf("SKIPPED  %s: %s", CleanName(s.Path), CleanName(s.Reason)))
 	}
 	card := c.SnapshotCard(pause, notes)
+	m.ThreadRoles = c.ThreadRoles()
 	summary := fmt.Sprintf("stacks of %s (pid %d): %d threads, %d unique stacks, pause %d ms",
 		before.Comm, pid, len(threads), len(c.Groups()), pause.Milliseconds())
 	m.Summary = summary

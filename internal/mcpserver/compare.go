@@ -24,11 +24,13 @@ func (h *handlers) crashMeta(ctx context.Context, id string) (*baseline.CrashMet
 		return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
 	}
 	analyse.CleanStoredNames(m.Names)
+	m.HotFunctions = baseline.CleanList(m.HotFunctions)
+	m.ThreadRoles = baseline.CleanRoles(m.ThreadRoles)
 	return &m, nil
 }
 
-// resultMeta reads the meta.json of a crash, or of a stats, stacks, or core result, and
-// the stats.json of a stats result. It reads a live result with the read key of the live
+// resultMeta reads the meta.json of a crash, or of a stats, stacks, core, or profile result,
+// and the stats.json of a stats result. It reads a live result with the read key of the live
 // bucket, as get_live does.
 func (h *handlers) resultMeta(ctx context.Context, id string) (*baseline.CrashMeta, error) {
 	if !live.IDPattern.MatchString(id) {
@@ -41,8 +43,8 @@ func (h *handlers) resultMeta(ctx context.Context, id string) (*baseline.CrashMe
 	if err != nil {
 		return nil, errors.New(clean(err.Error(), 300))
 	}
-	if !slices.Contains([]string{"stats", "stacks", "core"}, m.Kind) {
-		return nil, fmt.Errorf("compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result %s is a %s result.", id, clean(m.Kind, 16))
+	if !slices.Contains([]string{"stats", "stacks", "core", "profile"}, m.Kind) {
+		return nil, fmt.Errorf("compare_baseline takes crash IDs and live results of the kinds stats, stacks, core, and profile. Live result %s is a %s result.", id, clean(m.Kind, 16))
 	}
 	return m, nil
 }
@@ -67,8 +69,8 @@ func (h *handlers) compareResult(ctx context.Context, id string, m *baseline.Cra
 }
 
 // withBaseline adds the BASELINE section after the WHERE line of a crash card, at the end
-// of a stats card, and at the end of the text block of a stacks or core card. A failed
-// comparison, or another kind of live result, leaves the card as it is.
+// of a stats card, and at the end of the text block of a stacks, core, or profile card. A
+// failed comparison, or a ping result, leaves the card as it is.
 func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 	if h.baselines == nil {
 		return card
@@ -103,7 +105,7 @@ func (h *handlers) withBaseline(ctx context.Context, id, card string) string {
 
 type compareBaselineArgs struct {
 	Namespace string `json:"namespace" jsonschema:"Kubernetes namespace of the crash or the live result"`
-	ID        string `json:"id" jsonschema:"crash ID from list_crashes, such as 1796653023-10255, or live ID of a stats, stacks, or core result from list_live"`
+	ID        string `json:"id" jsonschema:"crash ID from list_crashes, such as 1796653023-10255, or live ID of a stats, stacks, core, or profile result from list_live"`
 }
 
 func (h *handlers) compareBaseline(ctx context.Context, _ *mcp.CallToolRequest, a compareBaselineArgs) (*mcp.CallToolResult, any, error) {
