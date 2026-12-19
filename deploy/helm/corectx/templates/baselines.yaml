@@ -172,6 +172,26 @@ spec:
                             type: string
                             maxLength: 66
                             pattern: '^-{0,2}[A-Za-z_][A-Za-z0-9_.-]{0,63}$'
+                    hotFunctions:
+                      # The 10 functions with the most samples of their own. BL8.
+                      type: array
+                      maxItems: 10
+                      items:
+                        {{- include "corectx.baselineText" . | nindent 24 }}
+                    threadRoles:
+                      # Groups of a stack card: the role, the stack summary, and a count. BL8.
+                      type: array
+                      maxItems: 20
+                      items:
+                        type: object
+                        required: [role, stack, count]
+                        properties:
+                          role:
+                            {{- include "corectx.baselineText" . | nindent 28 }}
+                          stack:
+                            {{- include "corectx.baselineText" . | nindent 28 }}
+                          count:
+                            {{- include "corectx.baselineRange" . | nindent 28 }}
                     ranges:
                       type: object
                       properties:

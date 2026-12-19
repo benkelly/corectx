@@ -66,10 +66,12 @@ type ResultMeta struct {
 	ImageID   string         `json:"imageID,omitempty"`
 	// A stacks or core result lists the executable mappings with their build IDs, and
 	// counts executable memory, with the JSON names of a crash.
-	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
-	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
-	Names      *analyse.ProcNames  `json:"names,omitempty"`
-	Errors     []string            `json:"errors,omitempty"`
+	Mapped       []analyse.Mapped    `json:"mapped,omitempty"`
+	ExecMemory   *analyse.ExecMemory `json:"exec_memory,omitempty"`
+	Names        *analyse.ProcNames  `json:"names,omitempty"`
+	HotFunctions []string            `json:"hot_functions,omitempty"`
+	ThreadRoles  []analyse.RoleCount `json:"thread_roles,omitempty"`
+	Errors       []string            `json:"errors,omitempty"`
 }
 
 // PingResult returns the files of a ping result: card.md and meta.json.

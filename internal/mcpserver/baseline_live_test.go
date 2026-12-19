@@ -435,8 +435,7 @@ func TestCompareBaselineLiveInputs(t *testing.T) {
 		{"shop", "1796731140-0c09f38d", "bad crash ID or live ID"},
 		{"other", liveID, "differs from the namespace of live result " + liveID},
 		{"Shop", liveID, "bad namespace"},
-		{"shop", profileID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result " + profileID + " is a profile result."},
-		{"shop", pingID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, and core. Live result " + pingID + " is a ping result."},
+		{"shop", pingID, "compare_baseline takes crash IDs and live results of the kinds stats, stacks, core, and profile. Live result " + pingID + " is a ping result."},
 		{"shop", bigID, "stats.json is over"},
 		{"shop", "1796731144-0c09f38d-c8b7-4181-a171-d6c586e4bae9", "meta.json"},
 	} {

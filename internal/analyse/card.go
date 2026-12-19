@@ -28,6 +28,16 @@ type Group struct {
 	Rank  int
 	Role  string
 	Stack string
+	App   bool // application code, from own
+}
+
+// RoleCount is one group stored for a baseline: the role, the stack summary, the count,
+// and whether the stack has application code.
+type RoleCount struct {
+	Role  string `json:"role"`
+	Stack string `json:"stack"`
+	Count int    `json:"count"`
+	App   bool   `json:"app,omitempty"`
 }
 
 // own reports whether f is application code and not runtime or library code.
@@ -101,7 +111,8 @@ func (c *Crash) Groups() []Group {
 		}
 		rank, role := c.rank(t)
 		index[key] = len(groups)
-		groups = append(groups, Group{Count: 1, IDs: []string{t.ID}, Rank: rank, Role: role, Stack: c.summary(t)})
+		groups = append(groups, Group{Count: 1, IDs: []string{t.ID}, Rank: rank, Role: role, Stack: c.summary(t),
+			App: slices.ContainsFunc(t.Frames, c.own)})
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
 		if groups[i].Rank != groups[j].Rank {
@@ -110,6 +121,23 @@ func (c *Crash) Groups() []Group {
 		return groups[i].Count > groups[j].Count
 	})
 	return groups
+}
+
+// ThreadRoles returns the groups a baseline stores, at most maxGroups. Role and stack are
+// cleaned. App comes from own.
+func (c *Crash) ThreadRoles() []RoleCount {
+	var out []RoleCount
+	for _, g := range c.Groups() {
+		if len(out) == maxGroups {
+			break
+		}
+		role, stack := Clip(g.Role), Clip(g.Stack)
+		if role == "" || stack == "" {
+			continue
+		}
+		out = append(out, RoleCount{Role: role, Stack: stack, Count: g.Count, App: g.App})
+	}
+	return out
 }
 
 // Where names the crash site: the first application frame of the crashing thread.

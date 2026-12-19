@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/benkelly/corectx/internal/analyse"
 )
 
 // Perf is what perf script printed, folded: each stack from the root to the leaf, joined
@@ -174,6 +176,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	}
 	b.WriteString("TOP FUNCTIONS (own samples)\n")
 	self := byCount(p.Self)
+	m.HotFunctions = hotNames(self)
 	for _, f := range self[:min(len(self), 10)] {
 		fmt.Fprintf(&b, "  %5.1f%%  %s\n", pct(p.Self[f]), f)
 	}
@@ -190,6 +193,24 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	m.Summary = summary
 	meta, _ := json.Marshal(m)
 	return map[string][]byte{"card.md": []byte(b.String()), "meta.json": meta, "profile.folded": []byte(folded.String())}, summary, nil
+}
+
+// hotNames keeps the 10 functions with the most own samples, cleaned. Order is the rank.
+func hotNames(ranked []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range ranked {
+		n := analyse.Clip(f)
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+		if len(out) == 10 {
+			break
+		}
+	}
+	return out
 }
 
 // byCount returns the keys of m, the largest count first.

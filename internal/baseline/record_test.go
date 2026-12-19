@@ -617,7 +617,6 @@ func TestRecordLive(t *testing.T) {
 			[]string{"no build ID"}},
 		{"another build ID", func(_ *recEnv, m *statsFix) { m.Build = &analyse.Build{ID: "go:bbbb"} }, []string{"build ID", "go:bbbb"}},
 		{"a ping result", func(_ *recEnv, m *statsFix) { m.Kind = "ping" }, []string{"ping"}},
-		{"a profile result", func(_ *recEnv, m *statsFix) { m.Kind = "profile" }, []string{"profile"}},
 		{"a stats.json over the size limit", func(e *recEnv, _ *statsFix) {
 			e.src.files["live/"+liveIDs[1]+"/stats.json"] = append(append([]byte(`{"samples":[]`), bytes.Repeat([]byte(" "), 2<<20)...), '}')
 		}, []string{"stats.json is over"}},
@@ -673,7 +672,7 @@ func (e *recEnv) addLive(t *testing.T, id string, m stacksFix) {
 // TestRecordLiveStacks: BL6 criterion 6, second PR. corectx baseline record takes the
 // live IDs of stacks and core results. They give mapped files and executable memory, a
 // stats result gives ranges, and a crash gives both. All sources have the same build. A
-// profile or a ping result is refused.
+// ping result is refused. A profile result is a source (BL8).
 func TestRecordLiveStacks(t *testing.T) {
 	r := func(min, max int64) map[string]any { return map[string]any{"min": min, "max": max} }
 	t.Run("two stats results and a stacks result", func(t *testing.T) {
@@ -746,8 +745,6 @@ func TestRecordLiveStacks(t *testing.T) {
 		{"no build ID", func(m *stacksFix) { m.Build = &analyse.Build{None: "no copy of the executable"} }, []string{"no build ID"}},
 		{"no mapped list", func(m *stacksFix) { m.Mapped = nil }, []string{"no mapped list"}},
 		{"no count of executable memory", func(m *stacksFix) { m.ExecMemory = nil }, []string{"no count of executable memory"}},
-		{"a profile result", func(m *stacksFix) { m.Kind = "profile" },
-			[]string{"is a profile result", "Give crash IDs, or live IDs of stats, stacks, or core results"}},
 		{"a ping result", func(m *stacksFix) { m.Kind = "ping" }, []string{"is a ping result"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
