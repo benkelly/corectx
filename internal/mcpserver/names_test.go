@@ -62,14 +62,9 @@ func TestNamesHoldNoValues(t *testing.T) {
 
 	c := baseCrash()
 	c.Names = &analyse.ProcNames{Env: []string{"AWS_ACCESS_KEY_ID"}, Args: []string{"--db-url", "-p"}}
-	// A leaked value in the crash meta must not reach the card or the tool.
-	raw, err := os.ReadFile(filepath.Join(dir, "meta.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "AKIAIOSFODNN7EXAMPLE") {
-		c.Names.Env = append(c.Names.Env, "AKIAIOSFODNN7EXAMPLE")
-	}
+	// A value stored as a name in the bucket must not reach the card or the tool.
+	// The trailing "=" fails the name pattern. The bare secret matches that pattern.
+	c.Names.Env = append(c.Names.Env, "AKIAIOSFODNN7EXAMPLE=")
 	root := blRoot(t, c)
 	var events bytes.Buffer
 	o := Options{Events: slog.New(slog.NewTextHandler(&events, nil)),

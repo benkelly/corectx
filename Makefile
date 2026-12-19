@@ -47,6 +47,8 @@ lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --set baselines.names=true --show-only templates/mcp.yaml | grep -A1 CORECTX_BASELINES_NAMES | grep -q 'value: "true"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.names=true --show-only templates/agent.yaml | grep -A1 CORECTX_BASELINES_NAMES | grep -q 'value: "true"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set baselines.names=true --show-only templates/controller.yaml | grep -A1 CORECTX_BASELINES_NAMES | grep -q 'value: "true"'
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=false --set baselines.names=true --show-only templates/agent.yaml | grep -A1 CORECTX_BASELINES_NAMES | grep -q 'value: "true"'
+	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set live.enabled=true --set baselines.enabled=false --set baselines.names=true --show-only templates/controller.yaml | grep -A1 CORECTX_BASELINES_NAMES | grep -q 'value: "true"'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 --show-only templates/agent.yaml | grep -A1 CORECTX_BASELINES_NAMES | grep -q 'value: "true"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --show-only templates/mcp.yaml | grep -A1 CORECTX_BASELINES_KEEP_REPLACED | grep -q 'value: "168h"'
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set baselines.enabled=true --set baselines.tolerance.rss=20% --show-only templates/mcp.yaml | grep -A1 CORECTX_BASELINES_TOLERANCE | grep -qF 'value: "{\"files\":\"50%\",\"rss\":\"20%\",\"threads\":\"50%\"}"'

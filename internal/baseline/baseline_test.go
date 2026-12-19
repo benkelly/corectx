@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/benkelly/corectx/internal/analyse"
 )
 
 // TestBaselineSectionLimits: the card section keeps its limits with more hints than a
@@ -27,6 +30,33 @@ func TestBaselineSectionLimits(t *testing.T) {
 		}
 		if len(sec) > 11 || size > 2000 || !strings.Contains(sec[len(sec)-1], "more lines: call compare_baseline") {
 			t.Errorf("15 hints with names of %d runes: %d lines after the head, %d characters:\n%s", n, len(sec)-1, size, strings.Join(sec, "\n"))
+		}
+	}
+}
+
+// TestNamesOffNotCompared: with Names false, the tool and the card show the exact
+// sentence, and no name from the fixture.
+func TestNamesOffNotCompared(t *testing.T) {
+	var b baseline
+	b.Metadata.Name = "web-v1"
+	b.Spec.Approval = &struct{ By, At string }{By: "bob", At: "2026-12-14T09:00:00Z"}
+	b.Spec.Expected.Build.ID = "go:aaaa"
+	b.Spec.Expected.Names = &struct{ Env, Args []string }{Env: []string{"PATH"}, Args: []string{"--port"}}
+	m := &CrashMeta{Container: "app", Build: &analyse.Build{ID: "go:aaaa"},
+		Names: &analyse.ProcNames{Env: []string{"FEATURE_X"}, Args: []string{"--port"}}}
+	o := &Baselines{Names: false, Compare: []string{"build", "names"}, Show: []string{"config", "version", "unknown"}}
+	c := o.compare(&approvedBaseline{b: &b, at: time.Unix(1, 0).UTC()}, m)
+	const sentence = "not compared: baselines.names is off"
+	tool, card := c.Full(nil), c.Section(o.Show)
+	if !strings.Contains(tool, sentence) {
+		t.Errorf("tool has no %q:\n%s", sentence, tool)
+	}
+	if !strings.Contains(card, sentence) {
+		t.Errorf("card has no %q:\n%s", sentence, card)
+	}
+	for _, name := range []string{"FEATURE_X", "PATH", "--port"} {
+		if strings.Contains(tool+card, name) {
+			t.Errorf("name %q is shown with baselines.names off:\n%s\n%s", name, tool, card)
 		}
 	}
 }

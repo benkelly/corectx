@@ -642,6 +642,33 @@ func TestBaselineTolerance(t *testing.T) {
 	}
 }
 
+// TestBaselineNamesOff: with baselines.names off, the tool and the card show the exact
+// sentence, and no name from the fixture.
+func TestBaselineNamesOff(t *testing.T) {
+	c := baseCrash()
+	c.Names = &analyse.ProcNames{Env: []string{"FEATURE_X"}, Args: []string{"--port"}}
+	b := baseBaseline()
+	b.Names = map[string]any{"env": []any{"PATH"}, "args": []any{"--port"}}
+	o := Options{Baselines: &baseline.Baselines{Names: false,
+		Compare: []string{"build", "mapped", "threads", "rss", "files", "names"},
+		Show:    []string{"config", "version", "unknown"}, KeepReplaced: 168 * time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	cs := blSession(t, blRoot(t, c), o, b.obj())
+	const sentence = "not compared: baselines.names is off"
+	tool, card := compareOut(t, cs), cardOut(t, cs)
+	if !strings.Contains(tool, sentence) {
+		t.Errorf("tool has no %q:\n%s", sentence, tool)
+	}
+	if !strings.Contains(card, sentence) {
+		t.Errorf("card has no %q:\n%s", sentence, card)
+	}
+	for _, name := range []string{"FEATURE_X", "PATH", "--port"} {
+		if strings.Contains(tool+card, name) {
+			t.Errorf("name %q is shown with baselines.names off:\n%s\n%s", name, tool, card)
+		}
+	}
+}
+
 // TestBaselineRangeHint: BL5 criterion 4. A value out of range with the same build and
 // the same image gives config. The same build in a new image gives unknown.
 func TestBaselineRangeHint(t *testing.T) {

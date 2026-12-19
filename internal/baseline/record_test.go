@@ -772,6 +772,23 @@ func TestRecordLiveStacks(t *testing.T) {
 	}
 }
 
+// TestRecordDropsBadName: a name from meta.json that fails the name pattern is not
+// stored and not shown. The fixture name holds the fake secret.
+func TestRecordDropsBadName(t *testing.T) {
+	a := recCrash(recIDs[0])
+	a.Names = &analyse.ProcNames{Env: []string{"PATH", "AKIAIOSFODNN7EXAMPLE="}, Args: []string{"--port"}}
+	b := recCrash(recIDs[1])
+	b.Names = &analyse.ProcNames{Env: []string{"PATH"}, Args: []string{"--port"}}
+	e := newRecEnv(t, a, b)
+	if err := e.run(recOpts(recIDs[0], recIDs[1])); err != nil {
+		t.Fatal(err)
+	}
+	out := e.out.String() + fmt.Sprint(e.created(t))
+	if strings.Contains(out, "AKIAIOSFODNN7EXAMPLE") {
+		t.Errorf("the recorder stored or showed the fake secret:\n%s", out)
+	}
+}
+
 // TestRecordNames: the proposal is the union of names. A name that is not in every
 // source has a mark. A source with no names gives no list for that kind, and a note
 // names the source.
