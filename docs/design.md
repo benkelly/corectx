@@ -3342,7 +3342,12 @@ What BL8 built:
 - `corectx baseline record` takes a profile result. The proposal is the union of hot function names. For thread roles, the proposal is the union of stacks, with a count range from the sources. A source with no list for a kind gives no list for that kind, and a note names the source.
 - `spec.expected` adds `hotFunctions` and `threadRoles`. A function name, a role, and a stack summary use the clean-text pattern. The maximum length is 300 characters, the limit already used for a name from the target. A count range uses `corectx.baselineRange`. The rule "only spec.approval can change" compares `spec.expected` as a whole, so it needs no new rule.
 - The default compare list includes `hotFunctions` and `threadRoles`. These items are on when baselines are on. They do not need `baselines.names`. There is no new chart flag.
-- The section `baseline-profile` of `make e2e-kind` records two profiles of `spin` and compares the first with that baseline. No difference.
+- A crashing stack is not a thread role. The comparison and the recorder leave it out.
+- Two stacks are the same when their function names are the same. An address, a line number, and an offset are not part of the key. A stack that is missing from a result is not a difference.
+- A profile with fewer than 50 samples (`MinProfileSamples`) is not compared. The sentence is `not compared: too few samples`.
+- A function name and a role go through `CleanName`. The length limit is 300 characters. They do not use the pattern of environment names. A C++ name and a Go name are kept.
+- The recorder keeps at most 20 stacks (`MaxThreadRoles`). A note names that cap.
+- The section `baseline-profile` of `make e2e-kind` records one profile of `spin` and compares a second profile. It does not compare a profile with itself. No difference.
 
 ### Open decisions
 
