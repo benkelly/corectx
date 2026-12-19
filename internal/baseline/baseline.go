@@ -85,6 +85,13 @@ const (
 	approvalSkew = time.Minute
 )
 
+const (
+	// MinProfileSamples is the fewest samples before hot functions are compared.
+	MinProfileSamples = 50
+	// MaxThreadRoles is the most stacks a baseline stores.
+	MaxThreadRoles = 20
+)
+
 // baselineItems are the items of a baseline, in the order of a result.
 var baselineItems = []string{"build", "mapped", "threads", "rss", "files", "names", "hotFunctions", "threadRoles"}
 

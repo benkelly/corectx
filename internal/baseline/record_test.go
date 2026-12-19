@@ -836,6 +836,72 @@ func TestRecordHotFunctions(t *testing.T) {
 	})
 }
 
+// TestRecordRoleRules: the recorder leaves out a crashing stack, caps the union, and keeps
+// a C++ name and a Go name. Those names do not use the environment-name pattern.
+func TestRecordRoleRules(t *testing.T) {
+	put := func(e *recEnv, id string, roles []any) {
+		t.Helper()
+		c := recCrash(id)
+		raw := mustJSON(t, c)
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		m["thread_roles"] = roles
+		e.src.files[id] = mustJSON(t, m)
+	}
+	t.Run("crashing left out", func(t *testing.T) {
+		e := newRecEnv(t)
+		put(e, recIDs[0], []any{
+			map[string]any{"role": "running", "stack": "main → work", "count": 2, "app": true},
+			map[string]any{"role": "crashing", "stack": "main → boom", "count": 1, "app": true},
+		})
+		put(e, recIDs[1], []any{
+			map[string]any{"role": "running", "stack": "main → work", "count": 2, "app": true},
+		})
+		if err := e.run(recOpts(recIDs[0], recIDs[1])); err != nil {
+			t.Fatal(err)
+		}
+		if out := e.out.String() + fmt.Sprint(e.created(t)); strings.Contains(out, "boom") {
+			t.Errorf("the recorder kept the crashing stack:\n%s", e.out.String())
+		}
+	})
+	t.Run("cap", func(t *testing.T) {
+		e := newRecEnv(t)
+		roles := make([]any, MaxThreadRoles+1)
+		for i := range roles {
+			roles[i] = map[string]any{"role": "running", "stack": fmt.Sprintf("main → work%d", i), "count": 1, "app": true}
+		}
+		put(e, recIDs[0], roles)
+		if err := e.run(recOpts(recIDs[0])); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := e.created(t)["expected"].(map[string]any)["threadRoles"].([]any)
+		if len(got) != MaxThreadRoles || !strings.Contains(e.out.String(), fmt.Sprint(MaxThreadRoles)) {
+			t.Errorf("%d stacks, want %d, and the note must name the cap:\n%s", len(got), MaxThreadRoles, e.out.String())
+		}
+	})
+	t.Run("c++ and go names", func(t *testing.T) {
+		const id = "1796731183-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+		e := newRecEnv(t)
+		e.src.files["live/"+id+"/meta.json"] = mustJSON(t, map[string]any{
+			"namespace": "shop", "kind": "profile", "container": "app",
+			"owner":   map[string]any{"kind": "Deployment", "name": "web"},
+			"imageID": "docker.io/library/web@" + digA, "build": map[string]any{"id": "go:aaaa"},
+			"hot_functions": []string{"std::vector<int>::push_back", "main.Serve"},
+		})
+		if err := e.run(recOpts(id)); err != nil {
+			t.Fatal(err)
+		}
+		got := fmt.Sprint(e.created(t)["expected"].(map[string]any)["hotFunctions"])
+		for _, name := range []string{"std::vector<int>::push_back", "main.Serve"} {
+			if !strings.Contains(got, name) {
+				t.Errorf("the proposal dropped %s: %s", name, got)
+			}
+		}
+	})
+}
+
 // TestRecordDropsBadName: a name from meta.json that fails the name pattern is not
 // stored and not shown. The fixture name holds the fake secret.
 func TestRecordDropsBadName(t *testing.T) {

@@ -1020,9 +1020,19 @@ expect allow "a crash with baselines.names keeps the names and no value" named_c
 k -n demo delete deployment named --wait=false >/dev/null
 
 echo "== baseline-profile"
-# BL8: a profile of spin, the C target that spends CPU in hot_inner, is recorded as a
-# baseline and compared with itself. baselines.enabled is already true. recordings is 2,
-# so the baseline needs two profiles. No difference.
+# BL8: record a baseline from one profile of spin, and compare a second profile.
+# Do not compare a profile with a baseline that includes that profile.
+# The earlier sections need recordings 2. This section needs one source.
+helm template corectx deploy/helm/corectx --namespace corectx --set s3.endpoint=x:1 \
+	--set baselines.enabled=true --set baselines.recordings=1 --show-only templates/baselines.yaml | k apply -f - >/dev/null
+one_source() { baseline alice one-src-probe alice "  sources: [1796653023-10255-node-a]" >/dev/null 2>&1; }
+ready=0
+for _ in $(seq 30); do
+	if one_source; then ready=1; break; fi
+	sleep 2
+done
+[ "$ready" = 1 ]
+k -n demo delete inspectbaseline one-src-probe --ignore-not-found >/dev/null
 : >"$tmp/profile_ids"
 # profile_spin: one profile of spin, approved by bob. meta.json lists hot_inner.
 profile_spin() {
@@ -1049,22 +1059,26 @@ expect allow "a second profile of spin lists hot_inner in hot_functions" profile
 p1=$(sed -n 1p "$tmp/profile_ids")
 p2=$(sed -n 2p "$tmp/profile_ids")
 record_profile() {
+	[ -n "$p1" ] && [ -n "$p2" ] && [ "$p1" != "$p2" ] || return 1
 	KUBECONFIG=$tmp/kubeconfig S3_ENDPOINT=127.0.0.1:17070 S3_ACCESS_KEY=corectx-agent S3_SECRET_KEY=corectx-agent-secret \
 		CORECTX_LIVE_BUCKET=corectx-live CORECTX_LIVE_S3_ACCESS_KEY=corectx-mcp CORECTX_LIVE_S3_SECRET_KEY=corectx-mcp-secret \
-		"$tmp/corectx" baseline record --namespace demo --name spin-v1 --from "$p1" --from "$p2" >"$tmp/profile_proposal" || return 1
+		"$tmp/corectx" baseline record --namespace demo --name spin-v1 --from "$p1" >"$tmp/profile_proposal" || return 1
 	grep -E '^(HOT|NOTE|SELECTOR)' "$tmp/profile_proposal"
+	grep -q "$p1" "$tmp/profile_proposal" || return 1
+	grep -q "$p2" "$tmp/profile_proposal" && return 1
+	return 0
 }
-expect allow "the kind admin records a baseline from two profiles of spin" record_profile
+expect allow "the kind admin records a baseline from one profile of spin" record_profile
 expect allow "bob approves the baseline of spin" bapprove bob spin-v1 bob "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-# profile_same: compare_baseline on the first profile shows no difference, and hot functions
-# are the same.
+# profile_same: compare the second profile, not the one that was recorded.
 profile_same() {
-	ans=$(mcp_call compare_baseline "{\"namespace\":\"demo\",\"id\":\"$p1\"}")
+	[ "$p1" != "$p2" ] || return 1
+	ans=$(mcp_call compare_baseline "{\"namespace\":\"demo\",\"id\":\"$p2\"}")
 	echo "$ans" | grep -o 'BASELINE [^\\]*' | head -1
 	echo "$ans" | grep -o '  hotFunctions  *[^\\]*' | head -1
 	echo "$ans" | grep -q 'No differences' && echo "$ans" | grep -q 'hotFunctions  *same'
 }
-expect allow "compare_baseline on the recorded profile gives no difference" profile_same
+expect allow "compare_baseline on a second profile gives no difference" profile_same
 
 kill "$pf"
 wait "$pf" 2>/dev/null || true

@@ -742,6 +742,40 @@ func TestBaselineThreadRoles(t *testing.T) {
 			t.Errorf("a new runtime-only stack must not be a difference:\n%s", out)
 		}
 	})
+	t.Run("crashing stack", func(t *testing.T) {
+		out := run(t, []roleFix{known, {Role: "crashing", Stack: "main → boom", Count: 1, App: true}})
+		if !strings.Contains(out, "threadRoles  same") || !strings.Contains(out, "No differences.") || strings.Contains(out, "boom") {
+			t.Errorf("a new crashing stack must not be a thread-role difference:\n%s", out)
+		}
+	})
+}
+
+// TestBaselineStackKey: two stacks are the same when their function names are the same.
+// Addresses, line numbers, and offsets are not part of the key. A stack that is missing
+// from the result is not a difference.
+func TestBaselineStackKey(t *testing.T) {
+	base := baseBaseline()
+	base.Roles = []any{
+		map[string]any{"role": "running", "stack": "main → work", "count": rng(1, 2)},
+		map[string]any{"role": "running", "stack": "main → gone", "count": rng(1, 1)},
+	}
+	o := Options{Baselines: &baseline.Baselines{Compare: []string{"threadRoles"},
+		Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	run := func(t *testing.T, stack string) string {
+		t.Helper()
+		c := baseCrash()
+		c.Roles = []roleFix{{Role: "running", Stack: stack, Count: 1, App: true}}
+		return compareOut(t, blSession(t, blRoot(t, c), o, base.obj()))
+	}
+	for _, stack := range []string{"main+0x20 → work at app.go:9", "0x401136 in main → work"} {
+		t.Run(stack, func(t *testing.T) {
+			out := run(t, stack)
+			if !strings.Contains(out, "No differences.") || strings.Contains(out, "gone") || strings.Contains(out, "0x20") || strings.Contains(out, "app.go") || strings.Contains(out, "0x401136") {
+				t.Errorf("same function names must match, and a missing stack must not be a difference:\n%s", out)
+			}
+		})
+	}
 }
 
 // TestBaselineOtherBuild: BL5 criterion 5. A result with another build ID shows one
