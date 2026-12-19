@@ -2581,8 +2581,9 @@ that range.
 
 ### Names of environment variables and arguments
 
-A name says which settings an app got, without the values. corectx keeps names only,
-and never writes a value to disk, to S3, or to a log.
+A name says which settings an app got, without the values. Names add no value to
+`meta.json`, the card, the tool, or the logs. The core file is a copy of memory. It
+holds `argv` and `environ`, as it always did.
 
 Environment: each entry of `environ` is cut at the first `=`. The part before it is the
 name.
@@ -3309,11 +3310,14 @@ What BL7 built:
 - `corectx baseline record` writes the union of names. A source with no list for a kind
   gives no list for that kind, and a note names the source.
 - The chart value `baselines.names` is false by default. The chart sets
-  `CORECTX_BASELINES_NAMES` on the agent, the controller, and the MCP server. The
-  Terraform variable `baselines_names` sets the chart value. The section `baseline-names`
+  `CORECTX_BASELINES_NAMES` on the agent and the controller only when `baselines.enabled`
+  and `baselines.names` are both true. The MCP server gets the variable when
+  `baselines.enabled` is true. The Terraform variable `baselines_names` sets the chart value. The section `baseline-names`
   of `make e2e-kind` uses a crash of `uaf` with the fake secret `AKIAIOSFODNN7EXAMPLE`.
-  The values `AKIAIOSFODNN7EXAMPLE`, `postgres://`, and `MyPass` are not in the bucket or
-  the agent logs. The names `AWS_ACCESS_KEY_ID`, `--db-url`, and `-p` are in `meta.json`.
+  The values `AKIAIOSFODNN7EXAMPLE`, `postgres://`, and `MyPass` are not in `meta.json`,
+  the card, the tool, or the agent logs. The core file holds those values, as it always
+  did. The kind check skips the core for that reason. The names `AWS_ACCESS_KEY_ID`,
+  `--db-url`, and `-p` are in `meta.json`.
 
 ### BL8: hot functions and thread roles
 

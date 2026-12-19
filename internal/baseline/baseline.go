@@ -770,6 +770,14 @@ func (c *Comparison) Section(show []string) string {
 	}
 	lines := []string{cutRunes(c.head(len(c.hints)-len(shown)), lineRunes)}
 	size := utf8.RuneCountInString(lines[0]) + 1
+	for _, it := range c.items {
+		if it.state != "not compared: baselines.names is off" {
+			continue
+		}
+		l := fmt.Sprintf("  %-12s %s", it.name, it.state)
+		lines = append(lines, l)
+		size += utf8.RuneCountInString(l) + 1
+	}
 	for i, h := range shown {
 		room := lineRunes - utf8.RuneCountInString(hintLine(h.item, "", h.class))
 		l := hintLine(h.item, cutRunes(h.text(cardNames, func(s string) string { return cutHead(s, cardNameRunes) }), room), h.class)

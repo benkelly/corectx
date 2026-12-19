@@ -54,6 +54,7 @@ func ReadLive(ctx context.Context, src SourceReader, id string) (*CrashMeta, err
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, fmt.Errorf("live result %s: bad meta.json: %w", id, err)
 	}
+	analyse.CleanStoredNames(m.Names)
 	c := &CrashMeta{Namespace: m.Namespace, Container: m.Container, ImageID: m.ImageID, Owner: m.Owner, Build: m.Build,
 		Mapped: m.Mapped, ExecMemory: m.ExecMemory, Names: m.Names, Kind: analyse.Clip(m.Kind)}
 	if c.Kind != "stats" {

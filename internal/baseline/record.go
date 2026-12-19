@@ -180,6 +180,7 @@ func readSource(ctx context.Context, src SourceReader, id, namespace string) (*r
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return nil, fmt.Errorf("crash %s: bad meta.json: %w", id, err)
 		}
+		analyse.CleanStoredNames(s.Names)
 		if s.ID != id {
 			return nil, fmt.Errorf("crash %s: meta.json has the id %q", id, analyse.Clip(s.ID))
 		}

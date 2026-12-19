@@ -113,50 +113,18 @@ func readNames(proc string, m *Meta) {
 	if !CollectNames {
 		return
 	}
-	n := &analyse.ProcNames{}
-	got := false
-	var cuts []string
-	cmd, cmdCut, err := ReadProcText(filepath.Join(proc, "cmdline"), analyse.MaxProcText)
-	if err != nil {
-		m.Errors = append(m.Errors, "cmdline: "+err.Error())
-	} else {
-		got = true
-		args, pos, other := analyse.ArgNames(analyse.SplitNUL(cmd))
-		args, more := capNames(args)
-		n.Args, n.ArgsOther, n.ArgsMore, n.Positional = args, other, more, pos
-		if cmdCut {
-			cuts = append(cuts, "cmdline")
-		}
+	cmd, cmdCut, cmdErr := ReadProcText(filepath.Join(proc, "cmdline"), analyse.MaxProcText)
+	env, envCut, envErr := ReadProcText(filepath.Join(proc, "environ"), analyse.MaxProcText)
+	if cmdErr != nil {
+		m.Errors = append(m.Errors, "cmdline: "+cmdErr.Error())
 	}
-	env, envCut, err := ReadProcText(filepath.Join(proc, "environ"), analyse.MaxProcText)
-	if err != nil {
-		m.Errors = append(m.Errors, "environ: "+err.Error())
-	} else {
-		got = true
-		names, other := analyse.EnvNames(analyse.SplitNUL(env))
-		names, more := capNames(names)
-		n.Env, n.EnvOther, n.EnvMore = names, other, more
-		if envCut {
-			cuts = append(cuts, "environ")
-		}
+	if envErr != nil {
+		m.Errors = append(m.Errors, "environ: "+envErr.Error())
 	}
-	if !got {
+	if cmdErr != nil && envErr != nil {
 		return
 	}
-	if len(cuts) > 0 {
-		n.Cut = strings.Join(cuts, " and ") + fmt.Sprintf(" cut at %d KiB", analyse.MaxProcText>>10)
-	}
-	m.Names = n
-}
-
-func capNames(names []string) ([]string, int) {
-	if names == nil {
-		names = []string{}
-	}
-	if len(names) <= analyse.MaxNames {
-		return names, 0
-	}
-	return names[:analyse.MaxNames], len(names) - analyse.MaxNames
+	m.Names = analyse.NamesFrom(cmd, cmdErr == nil, cmdCut, env, envErr == nil, envCut)
 }
 
 // readCounts sets the thread count and the resident memory from /proc/<pid>/status, and

@@ -145,21 +145,65 @@ func capNames(names []string) ([]string, int) {
 	return names[:MaxNames], len(names) - MaxNames
 }
 
+// NamesFrom builds ProcNames from the files that were read. cmdOK false leaves Args
+// nil. A cut file sets Cut.
+func NamesFrom(cmd []byte, cmdOK, cmdCut bool, env []byte, envOK, envCut bool) *ProcNames {
+	n := &ProcNames{}
+	var cuts []string
+	if cmdOK {
+		args, pos, other := ArgNames(SplitNUL(cmd))
+		args, more := capNames(args)
+		n.Args, n.ArgsOther, n.ArgsMore, n.Positional = args, other, more, pos
+		if cmdCut {
+			cuts = append(cuts, "cmdline")
+		}
+	}
+	if envOK {
+		names, other := EnvNames(SplitNUL(env))
+		names, more := capNames(names)
+		n.Env, n.EnvOther, n.EnvMore = names, other, more
+		if envCut {
+			cuts = append(cuts, "environ")
+		}
+	}
+	if len(cuts) > 0 {
+		n.Cut = strings.Join(cuts, " and ") + fmt.Sprintf(" cut at %d KiB", MaxProcText>>10)
+	}
+	return n
+}
+
 // ParseNames builds ProcNames from the two files. A cut file sets Cut.
 func ParseNames(cmdline, environ []byte, cmdCut, envCut bool) ProcNames {
-	args, pos, argOther := ArgNames(SplitNUL(cmdline))
-	env, envOther := EnvNames(SplitNUL(environ))
-	args, argMore := capNames(args)
-	env, envMore := capNames(env)
-	n := ProcNames{Env: env, Args: args, EnvOther: envOther, ArgsOther: argOther,
-		EnvMore: envMore, ArgsMore: argMore, Positional: pos}
-	var cuts []string
-	if cmdCut {
-		cuts = append(cuts, fmt.Sprintf("cmdline cut at %d KiB", MaxProcText>>10))
+	return *NamesFrom(cmdline, true, cmdCut, environ, true, envCut)
+}
+
+// CleanStoredNames drops each name that fails the name pattern. A dropped name counts
+// as other. The dropped text is not logged.
+func CleanStoredNames(n *ProcNames) {
+	if n == nil {
+		return
 	}
-	if envCut {
-		cuts = append(cuts, fmt.Sprintf("environ cut at %d KiB", MaxProcText>>10))
+	n.Env, n.EnvOther = dropBadNames(n.Env, n.EnvOther)
+	n.Args, n.ArgsOther = dropBadNames(n.Args, n.ArgsOther)
+}
+
+func dropBadNames(names []string, other int) ([]string, int) {
+	if names == nil {
+		return nil, other
 	}
-	n.Cut = strings.Join(cuts, ", ")
-	return n
+	kept := make([]string, 0, len(names))
+	seen := map[string]bool{}
+	for _, s := range names {
+		k, ok := keepName(s)
+		if !ok {
+			other++
+			continue
+		}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		kept = append(kept, k)
+	}
+	return kept, other
 }
