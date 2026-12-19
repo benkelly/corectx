@@ -434,6 +434,10 @@ func ModuleOf(maps []byte, addr uint64) (string, uint64, bool) {
 // leave a SIGSTOP that arrives after the end (issue #64).
 var settleFor = time.Second
 
+// settleExtraLooks is the number of looks after that window, after a resume.
+// Each look sleeps 10 ms, so two looks add at most 20 ms.
+const settleExtraLooks = 2
+
 // pidEndedNote is the note for a changed start time. It names SIGCONT only after the
 // Job sent that signal to the old process.
 func pidEndedNote(pid int, resumed bool) string {
@@ -446,10 +450,12 @@ func pidEndedNote(pid int, resumed bool) string {
 // settle watches the target for settleFor after the debugger ended, and returns a note,
 // or "" if the target runs. A debugger that dies during the attach can leave a SIGSTOP
 // behind, also more than one. So a target that ran before and goes to state T gets
-// SIGCONT, each time. A target that its owner stopped stays stopped. ptrace(2) calls the
-// resume of a tracee buggy, so every note states what /proc shows.
+// SIGCONT, each time. A target that its owner stopped stays stopped. After a resume, it
+// looks again, at most settleExtraLooks times, also when the window is over. ptrace(2)
+// calls the resume of a tracee buggy, so every note states what /proc shows.
 func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 	end, resumed := time.Now().Add(settleFor), false
+	extra := 0
 	for {
 		p, err := ReadProc(proc, pid)
 		if err != nil {
@@ -461,14 +467,23 @@ func settle(proc fs.FS, pid int, before Proc, resume func(int) error) string {
 		if (p.State == "T" || p.State == "t") && before.State == "T" {
 			return fmt.Sprintf("The process %d was stopped before the snapshot (state T), so the Job left it stopped", pid)
 		}
+		// A further stop after the bound stays stopped. The look after the loop does not resume.
+		if time.Now().After(end) && extra >= settleExtraLooks {
+			break
+		}
+		resumedNow := false
 		if p.State == "T" {
 			if resume(pid) != nil {
 				break
 			}
 			resumed = true
+			resumedNow = true
 		}
 		if time.Now().After(end) {
-			break
+			if !resumedNow {
+				break
+			}
+			extra++
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
