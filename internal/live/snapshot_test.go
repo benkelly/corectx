@@ -439,6 +439,31 @@ func TestSettleLateStop(t *testing.T) {
 	}
 }
 
+// TestSettleThirdStopAfterWindow checks the bound after the window (issue 149).
+// Two extra looks resume two stops. The third stop stays stopped.
+func TestSettleThirdStopAfterWindow(t *testing.T) {
+	p := newFakeProc(t)
+	p.add(7, 1, "serve", cgroupOf(cid), 20, 1000, 3, 100)
+	before, _ := ReadProc(p.fs(), 7)
+	setState(p, "T")
+	old := settleFor
+	settleFor = -time.Millisecond // the window is over before the first look
+	defer func() { settleFor = old }()
+	resumes := 0
+	note := settle(p.fs(), 7, before, func(int) error {
+		resumes++
+		if resumes < 3 {
+			setState(p, "T") // the next stop waits for the next look
+		} else {
+			setState(p, "S")
+		}
+		return nil
+	})
+	if resumes != 2 || !strings.Contains(note, "still stopped") || !strings.Contains(note, "kill -CONT 7") {
+		t.Errorf("third stop after the window: note %q, %d resumes; want the still-stopped note, kill -CONT, and 2 resumes (two extra looks)", note, resumes)
+	}
+}
+
 // TestSettleLastLookNewProcess: the target ends, and a new process gets its PID, after
 // the last look of the loop. A failed resume ends the loop at once, so only the look
 // after the loop sees the new start time (issue #70).
