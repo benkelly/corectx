@@ -106,6 +106,7 @@ type CrashMeta struct {
 	Owner          *analyse.Owner      `json:"owner"`
 	Build          *analyse.Build      `json:"build"`
 	Mapped         []analyse.Mapped    `json:"mapped"`
+	MappedMore     int                 `json:"mapped_more"` // mapped files after the cut at analyse.MaxMapped
 	ExecMemory     *analyse.ExecMemory `json:"exec_memory"`
 	Threads        *int                `json:"threads"`
 	RSSKB          *int64              `json:"rss_kb"`
@@ -221,11 +222,15 @@ func (b *baseline) sameBuild(m *CrashMeta) (same, compared bool) {
 // stricter keepReplaced after the approval of its successor. notes say why a matching
 // baseline does not count.
 func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*approvedBaseline, []string) {
-	var notes []string
+	var notes, waiting []string
 	approved := map[string]approvedBaseline{}
 	for i := range list {
 		b := &list[i]
 		if b.Spec.Approval == nil {
+			// The name only: a value of a baseline with no approval never reaches the output.
+			if b.matches(m) {
+				waiting = append(waiting, cutRunes(analyse.Clip(b.Metadata.Name), 63))
+			}
 			continue
 		}
 		at, err := approvalTime(b, now)
@@ -252,6 +257,9 @@ func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*appro
 		return cmp.Or(y.at.Compare(x.at), strings.Compare(x.b.Metadata.Name, y.b.Metadata.Name))
 	})
 	slices.Sort(notes)
+	if note := waitingNote(waiting); note != "" {
+		notes = append(notes, note)
+	}
 	for i := range active {
 		if same, _ := active[i].b.sameBuild(m); same {
 			return &active[i], notes
@@ -261,6 +269,23 @@ func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*appro
 		return nil, notes
 	}
 	return &active[0], notes
+}
+
+// maxWaiting is the most names of baselines that wait for an approval in one note.
+const maxWaiting = 5
+
+// waitingNote names the matching baselines with no approval, at most maxWaiting.
+func waitingNote(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	slices.Sort(names)
+	shown := names[:min(len(names), maxWaiting)]
+	s := "baselines that match and wait for an approval: " + strings.Join(shown, ", ")
+	if more := len(names) - len(shown); more > 0 {
+		s += fmt.Sprintf(" and %d more", more)
+	}
+	return s
 }
 
 // CompareResult compares a crash or a live result with its active baseline. It returns nil if
@@ -346,7 +371,9 @@ func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 		case "build":
 			c.compareBuild(b, m, same, compared, hint{item: "build", fact: fact, class: class, rank: rank})
 		case "mapped":
-			c.compareMapped(b, m, hint{item: "mapped", fact: fact, class: class, rank: rank})
+			// A rebuilt binary is one difference: the build line has it.
+			skipExe := c.otherBuild && slices.Contains(items, "build")
+			c.compareMapped(b, m, hint{item: "mapped", fact: fact, class: class, rank: rank}, skipExe)
 			c.compareExec(b, m)
 		case "names":
 			if c.otherBuild || !o.Names {
@@ -422,6 +449,25 @@ func shortID(id string) string {
 	return id
 }
 
+// differentIDs shows two IDs that differ so that a reader sees the difference: the start
+// and the end of each, or the full IDs when those are the same.
+func differentIDs(a, b string) (string, string) {
+	ends := func(id string) string {
+		r := []rune(id)
+		if len(r) <= 16+idEndRunes {
+			return id
+		}
+		return string(r[:16]) + "..." + string(r[len(r)-idEndRunes:])
+	}
+	if ea, eb := ends(a), ends(b); ea != eb {
+		return ea, eb
+	}
+	return a, b
+}
+
+// idEndRunes is the end of an ID that differentIDs shows after the start.
+const idEndRunes = 8
+
 func (c *Comparison) compareBuild(b *baseline, m *CrashMeta, same, compared bool, h hint) {
 	seen, want := "", b.Spec.Expected.Build.ID
 	if m.Build != nil {
@@ -439,9 +485,17 @@ func (c *Comparison) compareBuild(b *baseline, m *CrashMeta, same, compared bool
 		c.items = append(c.items, itemState{"build", "not compared: no build ID and no image digest on one side"})
 		return
 	case seen == "" || want == "":
-		seen, want = "image "+shortID(digest(m.ImageID)), "image "+shortID(digest(b.Spec.Expected.Image))
-	default:
+		seen, want = digest(m.ImageID), digest(b.Spec.Expected.Image)
+		if !same {
+			seen, want = differentIDs(seen, want)
+			seen, want = "image "+seen, "image "+want
+		} else {
+			seen, want = "image "+shortID(seen), "image "+shortID(want)
+		}
+	case same:
 		seen, want = shortID(analyse.Clip(seen)), shortID(analyse.Clip(want))
+	default:
+		seen, want = differentIDs(analyse.Clip(seen), analyse.Clip(want))
 	}
 	if same {
 		c.items = append(c.items, itemState{"build", "same: " + seen})
@@ -462,7 +516,9 @@ func outsideImage(path string) bool {
 	return false
 }
 
-func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
+// compareMapped compares the mapped files. With skipExe, the executable of another build
+// ID is no difference, because the build line counts it.
+func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint, skipExe bool) {
 	reason := ""
 	switch {
 	case len(b.Spec.Expected.Mapped) == 0:
@@ -496,12 +552,19 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
 			outside = append(outside, p)
 		case !ok:
 			added = append(added, p)
-		case w != "" && e.ID != "" && w != e.ID:
+		case w != "" && e.ID != "" && w != e.ID && !(e.Exe && skipExe):
 			changed = append(changed, p)
 		}
 	}
+	unlisted := 0
 	for _, e := range b.Spec.Expected.Mapped {
-		if p := analyse.Clip(e.Path); !seen[p] {
+		p := analyse.Clip(e.Path)
+		switch {
+		case seen[p]:
+		case m.MappedMore > 0: // the file can be after the cut of the list
+			seen[p] = true
+			unlisted++
+		default:
 			seen[p] = true
 			missing = append(missing, p)
 		}
@@ -520,10 +583,43 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
 		}
 	}
 	state := fmt.Sprintf("same: %d files", len(want))
+	if m.MappedMore > 0 {
+		state = fmt.Sprintf("same in the list: %d files", len(want)-unlisted)
+	}
 	if len(c.hints) > n {
-		state = fmt.Sprintf("different: expected %d files, seen %d", len(want), len(seen)-len(missing))
+		var texts []string
+		for _, d := range c.hints[n:] {
+			t := d.text(cardNames, func(s string) string { return cutHead(s, cardNameRunes) })
+			texts = append(texts, strings.TrimSuffix(t, d.fact)) // the hint line has the fact
+		}
+		state = "different: " + strings.Join(texts, ", ")
+		if got := len(seen) - len(missing) - unlisted; got != len(want) && unlisted == 0 {
+			state = fmt.Sprintf("different: expected %d files, seen %d: %s", len(want), got, strings.Join(texts, ", "))
+		}
 	}
 	c.items = append(c.items, itemState{"mapped", state})
+	if m.MappedMore > 0 {
+		cut := fmt.Sprintf("not compared: %s of the process %s not in the list, which stops at %d mapped files",
+			nFiles(m.MappedMore), isAre(m.MappedMore), analyse.MaxMapped)
+		if unlisted > 0 {
+			cut += fmt.Sprintf(", and %s of the baseline %s not in it", nFiles(unlisted), isAre(unlisted))
+		}
+		c.items = append(c.items, itemState{"mapped cut", cut})
+	}
+}
+
+func nFiles(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+func isAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
 }
 
 func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {

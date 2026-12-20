@@ -310,10 +310,10 @@ func TestBaselineHints(t *testing.T) {
 		{"same", func(*crashFix) {}, nil, "0 of 3 items differ"},
 		{"new build, new image", func(c *crashFix) {
 			c.Build, c.ImageID, c.Mapped[0].ID = &analyse.Build{ID: "go:bbbb"}, digB, "go:bbbb"
-		}, []string{"build version", "mapped version"}, "new image digest"},
+		}, []string{"build version"}, "new image digest"},
 		{"new build, same image", func(c *crashFix) {
 			c.Build, c.Mapped[0].ID = &analyse.Build{ID: "go:bbbb"}, "go:bbbb"
-		}, []string{"build unknown", "mapped unknown"}, "same image digest"},
+		}, []string{"build unknown"}, "same image digest"},
 		{"new mapped file, same image", func(c *crashFix) {
 			c.Mapped = append(c.Mapped, analyse.Mapped{Path: "/usr/lib/libx.so.1", None: "file over 512 MiB"})
 		}, []string{"mapped unknown"}, "new /usr/lib/libx.so.1"},
@@ -329,6 +329,99 @@ func TestBaselineHints(t *testing.T) {
 		if got := hints(out); !slices.Equal(got, tc.want) || !strings.Contains(out, tc.fact) {
 			t.Errorf("%s: hints %q, want %q and %q:\n%s", tc.name, got, tc.want, tc.fact, out)
 		}
+	}
+}
+
+// TestBaselineRebuiltBinary: a rebuilt binary is one difference, on the build line. The
+// executable does not count again under mapped. A mapped line names the files that
+// differ, and gives no counts when the counts are the same (issue 137).
+func TestBaselineRebuiltBinary(t *testing.T) {
+	c := baseCrash()
+	c.Build, c.Mapped[0].ID = &analyse.Build{ID: "go:bbbb"}, "go:bbbb"
+	cs := blSession(t, blRoot(t, c), Options{}, baseBaseline().obj())
+	out := compareOut(t, cs)
+	if got := hints(out); !slices.Equal(got, []string{"build unknown"}) || !strings.Contains(out, "mapped       same: 2 files") ||
+		!strings.Contains(out, "1 of 3 items differ") {
+		t.Errorf("a rebuilt binary: hints %q, want build unknown only, mapped the same, and 1 of 3 items:\n%s", got, out)
+	}
+	if card := cardOut(t, cs); strings.Count(strings.Join(section(card), "\n"), "   unknown") != 1 {
+		t.Errorf("a rebuilt binary gives more than one line on the card:\n%s", card)
+	}
+
+	// With build not in the compare list, nothing else shows the new build. So the
+	// executable of another build ID is a mapped difference.
+	o := Options{Baselines: &baseline.Baselines{Compare: []string{"mapped"},
+		Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	out = compareOut(t, blSession(t, blRoot(t, c), o, baseBaseline().obj()))
+	if !strings.Contains(out, "mapped       different: other build ID of /app") || strings.Contains(out, "  build  ") {
+		t.Errorf("build not compared: want the executable on the mapped line:\n%s", out)
+	}
+
+	// With the same build, a library of another build ID is named on the mapped line.
+	c = baseCrash()
+	c.Mapped[1].ID = "gnu:22"
+	out = compareOut(t, blSession(t, blRoot(t, c), Options{}, baseBaseline().obj()))
+	if !strings.Contains(out, "mapped       different: other build ID of /lib/libc.so.6") || strings.Contains(out, "expected 2 files, seen 2") {
+		t.Errorf("one library of another build ID: want the file on the mapped line, and no counts:\n%s", out)
+	}
+
+	// With another count, the line keeps the counts, and names the file.
+	c = baseCrash()
+	c.Mapped = append(c.Mapped, analyse.Mapped{Path: "/usr/lib/libx.so.1", ID: "gnu:33"})
+	out = compareOut(t, blSession(t, blRoot(t, c), Options{}, baseBaseline().obj()))
+	if !strings.Contains(out, "mapped       different: expected 2 files, seen 3: new /usr/lib/libx.so.1") {
+		t.Errorf("a new library: want the counts and the file on the mapped line:\n%s", out)
+	}
+
+	// A file name on the mapped line is cleaned and cut, as on a hint line.
+	c = baseCrash()
+	long := "/usr/lib/" + strings.Repeat("x", 60) + "\x1b[2J.so"
+	c.Mapped[1] = analyse.Mapped{Path: "/lib/libc.so.6", ID: "gnu:11"}
+	c.Mapped = append(c.Mapped, analyse.Mapped{Path: long, ID: "gnu:44"})
+	out = compareOut(t, blSession(t, blRoot(t, c), Options{}, baseBaseline().obj()))
+	line := ""
+	for l := range strings.Lines(out) {
+		if strings.HasPrefix(l, "  mapped       different") {
+			line = l
+		}
+	}
+	if strings.ContainsRune(line, '\x1b') || !strings.Contains(line, "…") || len([]rune(line)) > 120 {
+		t.Errorf("the mapped line %q: want a clean name, cut to the card limit", line)
+	}
+}
+
+// TestBaselineBuildIDs: two build IDs that differ look different, also when they share
+// the first 12 characters. The same ID keeps the cut after 12 characters (issue 138).
+func TestBaselineBuildIDs(t *testing.T) {
+	hex := func(mid, end string) string {
+		return "gnu:000000000000" + strings.Repeat(mid, 20) + strings.Repeat(end, 8)
+	}
+	base := hex("a", "1")
+	for _, tc := range []struct {
+		name, seen, want string
+	}{
+		{"other end", hex("a", "2"), "expected gnu:000000000000...11111111 seen gnu:000000000000...22222222"},
+		{"other middle", hex("b", "1"), "expected " + base + " seen " + hex("b", "1")},
+	} {
+		c := baseCrash()
+		c.Build, c.Mapped[0].ID = &analyse.Build{ID: tc.seen}, tc.seen
+		b := baseBaseline()
+		b.Build, b.Mapped[0][1] = base, base
+		cs := blSession(t, blRoot(t, c), Options{}, b.obj())
+		if out := compareOut(t, cs); !strings.Contains(out, tc.want) {
+			t.Errorf("%s: want %q:\n%s", tc.name, tc.want, out)
+		}
+		if card := cardOut(t, cs); !strings.Contains(card, tc.want) {
+			t.Errorf("%s: the card has no %q:\n%s", tc.name, tc.want, card)
+		}
+	}
+	c := baseCrash()
+	c.Build, c.Mapped[0].ID = &analyse.Build{ID: base}, base
+	b := baseBaseline()
+	b.Build, b.Mapped[0][1] = base, base
+	if out := compareOut(t, blSession(t, blRoot(t, c), Options{}, b.obj())); !strings.Contains(out, "build        same: gnu:000000000000...\n") {
+		t.Errorf("the same build ID: want the cut after 12 characters:\n%s", out)
 	}
 }
 

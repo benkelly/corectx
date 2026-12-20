@@ -173,7 +173,7 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	}
 	before, note, pause, skipped := d.before, d.note, d.pause, d.skipped
 	m.Build = readBuild(ctx, copiedExe(proc, pid, o.Dir), o.Deadline)
-	m.Mapped, m.ExecMemory = readMapped(ctx, proc, pid, d.maps, m.Build, o.Dir, skipped, o.Deadline)
+	m.Mapped, m.ExecMemory, m.MappedMore = readMapped(ctx, proc, pid, d.maps, m.Build, o.Dir, skipped, o.Deadline)
 	stdout, stderr := splitStderr(d.out)
 	threads := analyse.ParseStacks(rt, stdout)
 	if len(threads) == 0 {
@@ -208,6 +208,9 @@ func SnapshotPID(ctx context.Context, proc fs.FS, pid int, start uint64, reason 
 	notes := []string{"WHY      " + reason}
 	if total > maxThreads {
 		notes = append(notes, fmt.Sprintf("LIMIT    the card and crash.json show the first %d of %d threads", maxThreads, total))
+	}
+	if n := mappedNote(&m); n != "" {
+		notes = append(notes, "LIMIT    "+n)
 	}
 	if note != "" {
 		label := "STATE    "
@@ -359,9 +362,9 @@ func readBuild(ctx context.Context, exe string, deadline time.Time) *analyse.Bui
 // adds to the pause. The hashes keep MappedHashTotal, and stop hashMargin before the Job
 // deadline. A path that Clip changes gets no build ID, as at a crash.
 func readMapped(ctx context.Context, proc fs.FS, pid int, maps []byte, build *analyse.Build, root string, skipped []Skip,
-	deadline time.Time) ([]analyse.Mapped, *analyse.ExecMemory) {
+	deadline time.Time) ([]analyse.Mapped, *analyse.ExecMemory, int) {
 	if maps == nil {
-		return nil, nil
+		return nil, nil, 0
 	}
 	files, mem := analyse.ExecMaps(string(maps))
 	exe, _ := fs.ReadLink(proc, fmt.Sprintf("%d/exe", pid))
@@ -376,12 +379,14 @@ func readMapped(ctx context.Context, proc fs.FS, pid int, maps []byte, build *an
 	}
 	var out []analyse.Mapped
 	var rels []string
+	more := 0
 	for _, e := range files {
 		if e.Memfd {
 			continue
 		}
 		if len(out) == analyse.MaxMapped {
-			break
+			more++
+			continue
 		}
 		m, rel := analyse.Mapped{Path: analyse.Clip(e.Path), Exe: e.Path == exe}, ""
 		switch {
@@ -408,7 +413,18 @@ func readMapped(ctx context.Context, proc fs.FS, pid int, maps []byte, build *an
 			out[i].ID, out[i].None = b.ID, b.None
 		}
 	}
-	return out, &mem
+	return out, &mem, more
+}
+
+// mappedNote adds the note of a mapped list that stops at analyse.MaxMapped to the errors
+// of m, as the crash side writes it, and returns it. It returns "" for a whole list.
+func mappedNote(m *ResultMeta) string {
+	if m.MappedMore == 0 {
+		return ""
+	}
+	n := fmt.Sprintf("mapped: %d more files over the limit of %d are not listed", m.MappedMore, analyse.MaxMapped)
+	m.Errors = append(m.Errors, n)
+	return n
 }
 
 // ModuleOf names the file that maps addr in /proc/<pid>/maps, and the offset in that file.

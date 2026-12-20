@@ -72,6 +72,7 @@ type ResultMeta struct {
 	HotFunctions []string            `json:"hot_functions,omitempty"`
 	ThreadRoles  []analyse.RoleCount `json:"thread_roles,omitempty"`
 	Samples      int                 `json:"samples,omitempty"`
+	MappedMore   int                 `json:"mapped_more,omitempty"` // executable mappings after the cut at analyse.MaxMapped
 	Errors       []string            `json:"errors,omitempty"`
 }
 

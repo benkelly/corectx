@@ -453,3 +453,17 @@ func TestBaselineRecordChecksFlagsFirst(t *testing.T) {
 		}
 	}
 }
+
+// TestRecordContext: the approval hint names a --context only when the record used a
+// kubeconfig context. In a cluster it names none (issue 140).
+func TestRecordContext(t *testing.T) {
+	for where, want := range map[string]string{
+		"context kind-corectx": "kind-corectx",
+		"in-cluster":           "",
+		"context ":             "",
+	} {
+		if got := recordContext(where); got != want {
+			t.Errorf("recordContext(%q) = %q, want %q", where, got, want)
+		}
+	}
+}

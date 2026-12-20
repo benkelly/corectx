@@ -2569,6 +2569,15 @@ refuses a file with more than 256 program headers or more than 4,096 section hea
 Only then do `debug/elf` and `buildinfo.ReadFile` see the file. It reads only the
 `PT_NOTE` program headers, and at most 4 KiB of notes for each file.
 
+When a crash, a `stacks` result, or a `core` result has more than 512 executable mappings,
+its list stops at 512. `meta.json` then has `mapped_more` with the count of the other
+files, and the note `mapped: N more files over the limit of 512 are not listed`. The card
+of a `stacks` or `core` result shows the note on a `LIMIT` line. A cut list is never a
+plain "same": the `mapped` line says `same in the list`, and `compare_baseline` always
+shows the line `mapped cut` with `not compared:`. That line counts the files of the
+process after the cut, and the files of the baseline that are not in the list. The
+comparison does not give such a file of the baseline as missing.
+
 Executable memory with no file behind it is the strongest sign of code that the image
 did not bring. BL3 counts three kinds of executable mappings in `maps`: no path (an
 anonymous mapping, also `[heap]` or `[stack]`, but not `[vdso]` or `[vsyscall]`), a path
@@ -2782,6 +2791,15 @@ ranges, the names, the hot functions, and the thread roles as "not compared: oth
 build". A new version changes them all, so after a rollout each of them only adds
 noise. If one of the two has no build ID, the image digest stands in for it.
 
+A rebuilt binary is one difference. The executable of another build ID counts on the
+`build` line only, and not again under `mapped`. The `mapped` line of `compare_baseline`
+names the files that differ, such as `different: other build ID of /lib/libc.so.6`. It
+gives the counts only when they differ, such as `expected 14 files, seen 15`.
+
+The `build` line cuts a build ID after 12 characters when the two IDs are the same. When
+they differ, it shows the start and the last 8 characters of each. When those are the
+same too, it shows the full IDs. So two IDs that differ never look the same.
+
 The hint classes, in this order:
 
 - `unknown` for a path outside the image: a new mapped file under `/tmp`, `/dev/shm`, or
@@ -2833,6 +2851,10 @@ Size limits, inside the B1 budget:
   not shown.
 - `compare_baseline` shows every item. Its result keeps the B1 budget, and a cut result
   ends with the B1 note.
+- `compare_baseline` names the matching baselines that wait for an approval, in one note,
+  at most 5 names, then "and n more". A name passes through `Clip`. The note holds the
+  names only. No value of such a baseline reaches the output, and the comparison never
+  uses it.
 - No line holds a value of the process. A line holds names, counts, ranges, paths, and
   build IDs only.
 

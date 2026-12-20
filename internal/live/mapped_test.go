@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -154,6 +155,38 @@ func TestLiveMetaMapped(t *testing.T) {
 	o.Copy = copyMaps(t, p, maps, files, nil)
 	if m := metaOf(t, take(t, "stacks", p, o)); len(m.Mapped) != analyse.MaxMapped {
 		t.Errorf("%d mapped files, want %d", len(m.Mapped), analyse.MaxMapped)
+	}
+}
+
+// TestLiveMappedCut: a stacks or a core result with 513 executable mappings lists 512. It
+// says so on the card and in meta.json, with the note of the crash side (issue 144).
+func TestLiveMappedCut(t *testing.T) {
+	maps := testMaps
+	for i := range 508 { // testMaps has 5 mapped files, so 513 in all
+		maps += fmt.Sprintf("%x-%x r-xp 00000000 00:1f %d /usr/lib/lib%d.so\n", 0x1000+2*i, 0x1001+2*i, 100+i, i)
+	}
+	const note = "mapped: 1 more files over the limit of 512 are not listed"
+	for _, kind := range liveKinds {
+		p := newProc7(t)
+		o := liveOpts(t, kind, &fakeDebugger{})
+		o.Copy = copyMaps(t, p, maps, map[string]string{"usr/bin/checkout": "CHECKOUT"}, nil)
+		files := take(t, kind, p, o)
+		m := metaOf(t, files)
+		if len(m.Mapped) != analyse.MaxMapped || m.MappedMore != 1 || !slices.Contains(m.Errors, note) {
+			t.Errorf("%s: %d mapped, %d more, errors %q; want 512, 1 more, and %q", kind, len(m.Mapped), m.MappedMore, m.Errors, note)
+		}
+		if card := string(files["card.md"]); !strings.Contains(card, "LIMIT    "+note) {
+			t.Errorf("%s: the card has no LIMIT line:\n%s", kind, card)
+		}
+	}
+	// 512 mappings are not cut.
+	p := newProc7(t)
+	o := liveOpts(t, "stacks", &fakeDebugger{})
+	o.Copy = copyMaps(t, p, strings.TrimSuffix(maps, fmt.Sprintf("%x-%x r-xp 00000000 00:1f %d /usr/lib/lib%d.so\n", 0x1000+2*507, 0x1001+2*507, 100+507, 507)),
+		map[string]string{"usr/bin/checkout": "CHECKOUT"}, nil)
+	files := take(t, "stacks", p, o)
+	if m := metaOf(t, files); len(m.Mapped) != analyse.MaxMapped || m.MappedMore != 0 || strings.Contains(string(files["card.md"]), "LIMIT    mapped") {
+		t.Errorf("512 mappings: %d mapped, %d more; want 512, no note, and no LIMIT line", len(m.Mapped), m.MappedMore)
 	}
 }
 

@@ -123,7 +123,8 @@ func (h *handlers) server(l *Live) *mcp.Server {
 				"the build ID, the mapped files, executable memory with no file, the ranges of threads, resident memory, and open files, "+
 				"the hot functions of a profile, the thread roles of a crash, stacks, or core result, "+
 				"and, when baselines.names is true, the names of environment variables and arguments. "+
-				"Each item is the same, different, or not compared. Each difference is a hint, not a verdict. A ping result is refused."), h.compareBaseline)
+				"Each item is the same, different, or not compared. Each difference is a hint, not a verdict. A ping result is refused. "+
+				"A note names the matching baselines that wait for an approval, and only an approved baseline is compared."), h.compareBaseline)
 	}
 	h.addPrompts(s)
 	h.addResources(s)
