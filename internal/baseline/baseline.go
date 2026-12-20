@@ -424,6 +424,25 @@ func shortID(id string) string {
 	return id
 }
 
+// differentIDs shows two IDs that differ so that a reader sees the difference: the start
+// and the end of each, or the full IDs when those are the same.
+func differentIDs(a, b string) (string, string) {
+	ends := func(id string) string {
+		r := []rune(id)
+		if len(r) <= 16+idEndRunes {
+			return id
+		}
+		return string(r[:16]) + "..." + string(r[len(r)-idEndRunes:])
+	}
+	if ea, eb := ends(a), ends(b); ea != eb {
+		return ea, eb
+	}
+	return a, b
+}
+
+// idEndRunes is the end of an ID that differentIDs shows after the start.
+const idEndRunes = 8
+
 func (c *Comparison) compareBuild(b *baseline, m *CrashMeta, same, compared bool, h hint) {
 	seen, want := "", b.Spec.Expected.Build.ID
 	if m.Build != nil {
@@ -441,9 +460,17 @@ func (c *Comparison) compareBuild(b *baseline, m *CrashMeta, same, compared bool
 		c.items = append(c.items, itemState{"build", "not compared: no build ID and no image digest on one side"})
 		return
 	case seen == "" || want == "":
-		seen, want = "image "+shortID(digest(m.ImageID)), "image "+shortID(digest(b.Spec.Expected.Image))
-	default:
+		seen, want = digest(m.ImageID), digest(b.Spec.Expected.Image)
+		if !same {
+			seen, want = differentIDs(seen, want)
+			seen, want = "image "+seen, "image "+want
+		} else {
+			seen, want = "image "+shortID(seen), "image "+shortID(want)
+		}
+	case same:
 		seen, want = shortID(analyse.Clip(seen)), shortID(analyse.Clip(want))
+	default:
+		seen, want = differentIDs(analyse.Clip(seen), analyse.Clip(want))
 	}
 	if same {
 		c.items = append(c.items, itemState{"build", "same: " + seen})

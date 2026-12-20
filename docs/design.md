@@ -2787,6 +2787,10 @@ A rebuilt binary is one difference. The executable of another build ID counts on
 names the files that differ, such as `different: other build ID of /lib/libc.so.6`. It
 gives the counts only when they differ, such as `expected 14 files, seen 15`.
 
+The `build` line cuts a build ID after 12 characters when the two IDs are the same. When
+they differ, it shows the start and the last 8 characters of each. When those are the
+same too, it shows the full IDs. So two IDs that differ never look the same.
+
 The hint classes, in this order:
 
 - `unknown` for a path outside the image: a new mapped file under `/tmp`, `/dev/shm`, or

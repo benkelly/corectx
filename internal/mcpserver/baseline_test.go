@@ -384,7 +384,9 @@ func TestBaselineRebuiltBinary(t *testing.T) {
 // TestBaselineBuildIDs: two build IDs that differ look different, also when they share
 // the first 12 characters. The same ID keeps the cut after 12 characters (issue 138).
 func TestBaselineBuildIDs(t *testing.T) {
-	hex := func(mid, end string) string { return "gnu:000000000000" + strings.Repeat(mid, 20) + strings.Repeat(end, 8) }
+	hex := func(mid, end string) string {
+		return "gnu:000000000000" + strings.Repeat(mid, 20) + strings.Repeat(end, 8)
+	}
 	base := hex("a", "1")
 	for _, tc := range []struct {
 		name, seen, want string
