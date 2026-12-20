@@ -24,7 +24,8 @@ fmt: ## Format the Go and Terraform files
 lint: ## Check formatting, go vet, shell scripts, the Helm chart, and Terraform
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; echo "Run make fmt." >&2; exit 1; }
 	go vet ./...
-	shellcheck scripts/demo scripts/e2e scripts/e2e-kind scripts/dist scripts/cask scripts/cask-test scripts/draft-release scripts/draft-release-test
+	shellcheck scripts/demo scripts/e2e scripts/e2e-kind scripts/dist scripts/cask scripts/cask-test scripts/draft-release scripts/draft-release-test scripts/images-test
+	scripts/images-test
 	helm lint deploy/helm/corectx --set s3.endpoint=lint.example:9000
 	helm template t deploy/helm/corectx --set s3.endpoint=x:1 --set mcp.existingSecret=mcp-token | grep -A3 'name: CORECTX_MCP_TOKEN' | grep -q 'name: "mcp-token"'
 	! helm template t deploy/helm/corectx --set s3.endpoint=x:1 | grep -q CORECTX_MCP_TOKEN

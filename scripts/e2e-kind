@@ -75,7 +75,7 @@ name512=$(printf '%512s' '' | tr ' ' u)
 restore_kernel() {
 	for name in core_pattern core_pipe_limit; do
 		[ -f "$HOST_DIR/$name.orig" ] || continue
-		docker run --rm --privileged -v "$HOST_DIR:/d:ro" debian:bookworm-slim \
+		docker run --rm --privileged -v "$HOST_DIR:/d:ro" mirror.gcr.io/library/debian:bookworm-slim \
 			sh -c "cat /d/$name.orig > /proc/sys/kernel/$name"
 	done
 }
@@ -86,6 +86,8 @@ kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
+    # The node image of kind v0.31.0, which ci.yml installs. Change both together.
+    image: mirror.gcr.io/kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
     extraMounts:
       - hostPath: $HOST_DIR
         containerPath: /var/lib/corectx
@@ -751,7 +753,7 @@ expect allow "list_live lists the ping results" live_ok
 echo "== baseline-flow"
 # A second image of the crashers: uaf with another build ID, as a new release.
 docker build -q -t corectx-crashers:e2e-v2 -f - testdata/crashers >/dev/null <<'EOF'
-FROM golang:1.27-bookworm AS build
+FROM mirror.gcr.io/library/golang:1.27-bookworm AS build
 COPY uaf /src/uaf
 RUN gcc -g -O0 -pthread -Wl,--build-id=0x00000000000000000000000000000000000000b4 -o /uaf /src/uaf/uaf.c
 FROM corectx-crashers:e2e
