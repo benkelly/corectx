@@ -2553,7 +2553,7 @@ The items, where each one comes from today, and what M6 adds:
 | Executable memory with no file, of a deleted file, or of a memfd | `maps` shows it, but no code counts it | BL3 writes a count of each kind to `meta.json` |
 | Ranges: threads, resident memory, open files | Live: `threads` and `rssKB` for each second in `stats.json`. Open files only on the card, with `full`. Crash: nothing | BL5 adds `files` to `stats.json`, and the helper reads `Threads`, `VmRSS`, and the count of `/proc/<pid>/fd` at a crash |
 | Names of environment variables and arguments | `names` in `meta.json` when `baselines.names` is true. The helper reads `cmdline` and `environ`. A live Job reads them only for stacks and core | BL7, off by default. See "Names of environment variables and arguments" |
-| Hot functions | `hot_functions` in `meta.json` of a profile: the 10 functions with the most samples of their own | BL8 |
+| Hot functions | `hot_functions` in `meta.json` of a profile: the functions with at least 5% of the samples as their own, at most 10 | BL8 |
 | Thread roles | `thread_roles` in `meta.json` of a crash, a stacks result, and a core result: the role, the stack summary, and the count | BL8 |
 
 Not every result has every item. A live Job reads `/proc/<pid>/exe` and `maps` only
@@ -3320,8 +3320,8 @@ What BL7 built:
 
 ### BL8: hot functions and thread roles
 
-Hot functions are the 10 functions with the most samples of their own in a profile. A
-difference is a function in the top 5 of a result that is not in the baseline. Thread
+Hot functions are the functions of a profile with at least 5% of the samples as their
+own, at most 10. A difference is a function in the top 5 of a result that is not in the baseline. Thread
 roles are the groups of a stack card: the role, the stack summary, and a count range. A
 difference is a new stack with application code, or a count out of range.
 
@@ -3351,6 +3351,11 @@ What BL8 built:
 - The count range of a thread group is widened by the tolerance for threads, as the ranges of BL5 are. Sources with 4 and 4 at 50% give 2 to 6. The recorder writes the plain minimum and maximum.
 - A baseline that holds 20 stacks does not judge a new stack. A result stores at most 20 groups, so a stack that is not in such a baseline can be a stack that missed the cut. The comparison then shows the line `new stacks` with `not compared: the baseline holds the limit of 20 stacks`. The count ranges of the known stacks still compare.
 - `corectx baseline record` refuses a profile with fewer than 50 samples (`MinProfileSamples`), and the message names the source and both numbers.
+- A function is hot only when its own samples are at least 5% of the samples of the profile (`hotSharePercent`). The profile Job applies the rule when it writes `hot_functions`. So one stray sample does not make a hot function. The card still shows the 10 top functions.
+- A profile with 50 samples or more and no function at 5% has no `hot_functions` in `meta.json`. The comparison shows `same: 0 functions`, because such a profile has no new hot function. The recorder names it as a source with no list.
+- `meta.json` holds the names and not the count of each function. So the comparison cannot apply the 5% rule to a result that is already stored.
+- A frame with no symbol and no module has the name `[unknown]`. A frame with no symbol and a module keeps the name of the module, such as `[libc.so.6]`.
+- The recorder keeps at most 10 hot functions (`MaxHotFunctions`), the limit of the schema. The names in the most sources come first, then the order seen. A note names both numbers when the recorder cuts the list.
 - The section `baseline-profile` of `make e2e-kind` records one profile of `spin` and compares a second profile. It does not compare a profile with itself. No difference.
 
 ### Open decisions

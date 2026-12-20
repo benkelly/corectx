@@ -438,6 +438,12 @@ func (p *proposal) proposeHot() {
 		p.notes = append(p.notes, fmt.Sprintf("no hot functions: no list in %s", strings.Join(lacking, ", ")))
 		return
 	}
+	// The names in the most sources come first. The sort keeps the order seen.
+	slices.SortStableFunc(order, func(a, b string) int { return counts[b] - counts[a] })
+	if len(order) > MaxHotFunctions {
+		p.notes = append(p.notes, fmt.Sprintf("the union has %d hot functions, so the baseline keeps %d", len(order), MaxHotFunctions))
+		order = order[:MaxHotFunctions]
+	}
 	for _, n := range order {
 		p.hot = append(p.hot, proposedName{name: n, in: counts[n], with: with})
 	}

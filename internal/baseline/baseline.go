@@ -90,6 +90,8 @@ const (
 	MinProfileSamples = 50
 	// MaxThreadRoles is the most stacks a baseline stores.
 	MaxThreadRoles = 20
+	// MaxHotFunctions is the most hot functions a baseline stores, as in the schema.
+	MaxHotFunctions = 10
 )
 
 // baselineItems are the items of a baseline, in the order of a result.
@@ -619,7 +621,8 @@ func (c *Comparison) compareHot(b *baseline, m *CrashMeta, h hint) {
 		c.items = append(c.items, itemState{"hotFunctions", "not compared: too few samples"})
 		return
 	}
-	if m.Kind != "profile" || m.HotFunctions == nil {
+	// A profile with enough samples and no list has no function at the hot share.
+	if m.Kind != "profile" {
 		c.items = append(c.items, itemState{"hotFunctions", "not compared: a " + m.kind() + " result has no profile"})
 		return
 	}
