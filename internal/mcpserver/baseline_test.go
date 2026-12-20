@@ -348,6 +348,16 @@ func TestBaselineRebuiltBinary(t *testing.T) {
 		t.Errorf("a rebuilt binary gives more than one line on the card:\n%s", card)
 	}
 
+	// With build not in the compare list, nothing else shows the new build. So the
+	// executable of another build ID is a mapped difference.
+	o := Options{Baselines: &baseline.Baselines{Compare: []string{"mapped"},
+		Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+		Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	out = compareOut(t, blSession(t, blRoot(t, c), o, baseBaseline().obj()))
+	if !strings.Contains(out, "mapped       different: other build ID of /app") || strings.Contains(out, "  build  ") {
+		t.Errorf("build not compared: want the executable on the mapped line:\n%s", out)
+	}
+
 	// With the same build, a library of another build ID is named on the mapped line.
 	c = baseCrash()
 	c.Mapped[1].ID = "gnu:22"
