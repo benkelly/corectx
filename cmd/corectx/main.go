@@ -257,8 +257,10 @@ func recordBaseline(args []string) {
 // recordContext returns the kubeconfig context for the approval hint, from where kubeConfig
 // says the configuration comes.
 func recordContext(where string) string {
-	c, _ := strings.CutPrefix(where, "context ")
-	return c
+	if c, ok := strings.CutPrefix(where, "context "); ok {
+		return c
+	}
+	return "" // in-cluster: no context
 }
 
 // jobDeadline is the end of the Job from the controller. A missing or bad value is zero:
