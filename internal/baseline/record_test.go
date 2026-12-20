@@ -459,6 +459,28 @@ func TestRecordCreates(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
+// TestRecordApprovalHint: the approval hint names the --context that the record used, so
+// that the approval goes to the same cluster. A context name that a shell reads in
+// another way is quoted (issue 140).
+func TestRecordApprovalHint(t *testing.T) {
+	for _, tc := range []struct{ context, want string }{
+		{"kind-corectx", "  kubectl --context kind-corectx -n shop patch inspectbaseline web-v1 --type merge"},
+		{"arn:aws:eks:eu-west-1:111122223333:cluster/prod", "  kubectl --context arn:aws:eks:eu-west-1:111122223333:cluster/prod -n shop patch"},
+		{"it's $HOME", `  kubectl --context 'it'"'"'s $HOME' -n shop patch`},
+		{"", "  kubectl -n shop patch inspectbaseline web-v1 --type merge"},
+	} {
+		e := newRecEnv(t, recCrash(recIDs[0]), recCrash(recIDs[1]))
+		o := recOpts(recIDs[0], recIDs[1])
+		o.Context = tc.context
+		if err := e.run(o); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(e.out.String(), tc.want) {
+			t.Errorf("context %q: want %q in:\n%s", tc.context, tc.want, e.out.String())
+		}
+	}
+}
+
 // TestRecordRanges: BL5 criterion 8. The proposal has ranges for threads, resident memory
 // in MiB, and open files, from the lowest to the highest value of the sources. A source
 // with no value gives no range for that item, and a note that names the source.

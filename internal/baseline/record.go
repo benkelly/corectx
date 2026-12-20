@@ -34,6 +34,7 @@ type RecordOptions struct {
 	Namespace, Name, Replaces string
 	From                      []string
 	DryRun                    bool
+	Context                   string // the kubeconfig context of the record, for the approval hint
 }
 
 // SourceReader opens one file of a crash, or of live/<id> for a live result, in S3.
