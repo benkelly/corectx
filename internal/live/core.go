@@ -61,7 +61,7 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 	}
 	linkBinary(proc, pid, root, filepath.Join(o.Dir, "binary"))
 	m.Build = readBuild(ctx, copiedExe(proc, pid, root), o.Deadline)
-	m.Mapped, m.ExecMemory = readMapped(ctx, proc, pid, d.maps, m.Build, root, d.skipped, o.Deadline)
+	m.Mapped, m.ExecMemory, m.MappedMore = readMapped(ctx, proc, pid, d.maps, m.Build, root, d.skipped, o.Deadline)
 	size := fmt.Sprintf("%.1f MiB", float64(st.Size())/(1<<20))
 	var b strings.Builder
 	b.WriteString("# corectx core card\n\n```text\n")
@@ -90,6 +90,9 @@ func CorePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason stri
 			break
 		}
 		fmt.Fprintf(&b, "SKIPPED  %s: %s\n", CleanName(s.Path), CleanName(s.Reason))
+	}
+	if n := mappedNote(&m); n != "" {
+		b.WriteString("LIMIT    " + n + "\n")
 	}
 	b.WriteString("```\n")
 	m.Summary = fmt.Sprintf("core of %s (pid %d): %s, pause %d ms", d.before.Comm, pid, size, d.pause.Milliseconds())

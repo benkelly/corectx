@@ -106,6 +106,7 @@ type CrashMeta struct {
 	Owner          *analyse.Owner      `json:"owner"`
 	Build          *analyse.Build      `json:"build"`
 	Mapped         []analyse.Mapped    `json:"mapped"`
+	MappedMore     int                 `json:"mapped_more"` // mapped files after the cut at analyse.MaxMapped
 	ExecMemory     *analyse.ExecMemory `json:"exec_memory"`
 	Threads        *int                `json:"threads"`
 	RSSKB          *int64              `json:"rss_kb"`
@@ -555,8 +556,15 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint, skipExe bo
 			changed = append(changed, p)
 		}
 	}
+	unlisted := 0
 	for _, e := range b.Spec.Expected.Mapped {
-		if p := analyse.Clip(e.Path); !seen[p] {
+		p := analyse.Clip(e.Path)
+		switch {
+		case seen[p]:
+		case m.MappedMore > 0: // the file can be after the cut of the list
+			seen[p] = true
+			unlisted++
+		default:
 			seen[p] = true
 			missing = append(missing, p)
 		}
@@ -582,11 +590,18 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint, skipExe bo
 			texts = append(texts, strings.TrimSuffix(t, d.fact)) // the hint line has the fact
 		}
 		state = "different: " + strings.Join(texts, ", ")
-		if got := len(seen) - len(missing); got != len(want) {
+		if got := len(seen) - len(missing) - unlisted; got != len(want) && unlisted == 0 {
 			state = fmt.Sprintf("different: expected %d files, seen %d: %s", len(want), got, strings.Join(texts, ", "))
 		}
 	}
 	c.items = append(c.items, itemState{"mapped", state})
+	if unlisted > 0 {
+		files := fmt.Sprintf("%d files of the baseline are", unlisted)
+		if unlisted == 1 {
+			files = "1 file of the baseline is"
+		}
+		c.items = append(c.items, itemState{"mapped cut", fmt.Sprintf("not compared: %s not in the list, which stops at %d mapped files", files, analyse.MaxMapped)})
+	}
 }
 
 func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {

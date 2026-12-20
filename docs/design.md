@@ -2569,6 +2569,13 @@ refuses a file with more than 256 program headers or more than 4,096 section hea
 Only then do `debug/elf` and `buildinfo.ReadFile` see the file. It reads only the
 `PT_NOTE` program headers, and at most 4 KiB of notes for each file.
 
+When a crash, a `stacks` result, or a `core` result has more than 512 executable mappings,
+its list stops at 512. `meta.json` then has `mapped_more` with the count of the other
+files, and the note `mapped: N more files over the limit of 512 are not listed`. The card
+of a `stacks` or `core` result shows the note on a `LIMIT` line. The comparison does not
+give a file of the baseline as missing when the list stops. It shows the line `mapped cut`
+with `not compared:`, the count of such files, and the cause.
+
 Executable memory with no file behind it is the strongest sign of code that the image
 did not bring. BL3 counts three kinds of executable mappings in `maps`: no path (an
 anonymous mapping, also `[heap]` or `[stack]`, but not `[vdso]` or `[vsyscall]`), a path

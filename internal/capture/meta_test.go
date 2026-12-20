@@ -137,8 +137,8 @@ func TestMetaMapped(t *testing.T) {
 	if len(m.Mapped) != 512 {
 		t.Fatalf("%d mapped files, want 512", len(m.Mapped))
 	}
-	if !strings.Contains(strings.Join(m.Errors, "\n"), "over the limit of 512") {
-		t.Errorf("errors %q, want the files over the limit of 512", m.Errors)
+	if !strings.Contains(strings.Join(m.Errors, "\n"), "over the limit of 512") || m.MappedMore != 603-512 {
+		t.Errorf("errors %q, %d more; want the files over the limit of 512, and %d more", m.Errors, m.MappedMore, 603-512)
 	}
 	exe, libc, evil := m.Mapped[0], m.Mapped[1], m.Mapped[2]
 	if !exe.Exe || !strings.HasSuffix(exe.Path, "/app") || m.Build == nil || exe.ID != m.Build.ID || exe.ID == "" {

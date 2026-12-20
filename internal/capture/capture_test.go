@@ -204,7 +204,7 @@ func TestCopyMappedNoLinks(t *testing.T) {
 	os.WriteFile(filepath.Join(proc, "maps"), []byte(
 		"a-b r-xp 00000000 00:1f 1 /lib/libc.so.6\n"+
 			"c-d r-xp 00000000 00:1f 2 /usr/victim\n"), 0o644)
-	_, _, errs := copyMapped(proc, root)
+	_, _, _, errs := copyMapped(proc, root)
 	if b, _ := os.ReadFile(outside); string(b) != "KEEP" {
 		t.Errorf("the copy wrote through a link: victim = %q", b)
 	}
@@ -254,7 +254,7 @@ func TestCopyMappedParentLinkInside(t *testing.T) {
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "other"), 0o700)
 	os.Symlink("other", filepath.Join(root, "lib"))
-	_, _, errs := copyMapped(mappedProc(t, "/lib/x.so"), root)
+	_, _, _, errs := copyMapped(mappedProc(t, "/lib/x.so"), root)
 	if len(errs) != 1 {
 		t.Errorf("errors %q, want one", errs)
 	}
@@ -272,7 +272,7 @@ func TestCopyMappedNoOverwrite(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "lib2", "y.so"), []byte("OLD"), 0o600)
 	os.WriteFile(filepath.Join(root, "keep"), []byte("KEEP"), 0o600)
 	os.Symlink("../keep", filepath.Join(root, "lib3", "z.so"))
-	_, _, errs := copyMapped(mappedProc(t, "/lib2/y.so", "/lib3/z.so"), root)
+	_, _, _, errs := copyMapped(mappedProc(t, "/lib2/y.so", "/lib3/z.so"), root)
 	if len(errs) != 2 {
 		t.Errorf("errors %q, want two", errs)
 	}

@@ -31,6 +31,7 @@ type Meta struct {
 	Owner       *analyse.Owner      `json:"owner,omitempty"`
 	Build       *analyse.Build      `json:"build,omitempty"`
 	Mapped      []analyse.Mapped    `json:"mapped,omitempty"`
+	MappedMore  int                 `json:"mapped_more,omitempty"` // executable mappings after the cut at analyse.MaxMapped
 	ExecMemory  *analyse.ExecMemory `json:"exec_memory,omitempty"`
 	Threads     *int                `json:"threads,omitempty"`
 	RSSKB       *int64              `json:"rss_kb,omitempty"`
@@ -77,7 +78,7 @@ func Collect(base, procRoot string, pid, sig int, unix int64, core io.Reader) er
 		m.Errors = append(m.Errors, "binary: "+err.Error())
 	}
 	var errs []string
-	m.Mapped, m.ExecMemory, errs = copyMapped(proc, filepath.Join(tmp, "root"))
+	m.Mapped, m.ExecMemory, m.MappedMore, errs = copyMapped(proc, filepath.Join(tmp, "root"))
 	m.Errors = append(m.Errors, errs...)
 	if err := writeFile(filepath.Join(tmp, "core"), core); err != nil {
 		return err
@@ -181,24 +182,23 @@ const (
 // the container's own files as its sysroot. The executable is already in "binary".
 // Only executable mappings count, so a large mapped data file is never copied. It returns
 // the list for meta.json, with no memfd, and the count of executable memory.
-func copyMapped(proc, root string) (mapped []analyse.Mapped, mem *analyse.ExecMemory, errs []string) {
+func copyMapped(proc, root string) (mapped []analyse.Mapped, mem *analyse.ExecMemory, more int, errs []string) {
 	maps, err := os.ReadFile(filepath.Join(proc, "maps"))
 	if err != nil {
-		return nil, nil, []string{err.Error()}
+		return nil, nil, 0, []string{err.Error()}
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, nil, []string{err.Error()}
+		return nil, nil, 0, []string{err.Error()}
 	}
 	dst, err := os.OpenRoot(root)
 	if err != nil {
-		return nil, nil, []string{err.Error()}
+		return nil, nil, 0, []string{err.Error()}
 	}
 	defer dst.Close()
 	files, count := analyse.ExecMaps(string(maps))
 	exe, _ := os.Readlink(filepath.Join(proc, "exe"))
 	exe = strings.TrimSuffix(exe, " (deleted)")
 	var total int64
-	more := 0
 	for _, e := range files {
 		if e.Memfd {
 			continue
@@ -226,7 +226,7 @@ func copyMapped(proc, root string) (mapped []analyse.Mapped, mem *analyse.ExecMe
 	if more > 0 {
 		errs = append(errs, fmt.Sprintf("mapped: %d more files over the limit of %d are not listed", more, analyse.MaxMapped))
 	}
-	return mapped, &count, errs
+	return mapped, &count, more, errs
 }
 
 // copyOne copies one mapped file to rel in root, and returns why it did not, or "".
