@@ -356,7 +356,7 @@ func TestCompareBaselineMappedCut(t *testing.T) {
 		m.Mapped, m.MappedMore = m.Mapped[:1], 1 // libc.so.6 is after the cut
 		writeStacks(t, root, liveID, m)
 		out := compareLive(t, liveBlSession(t, root, rangeBaseline().obj()))
-		want := "not compared: 1 file of the baseline is not in the list, which stops at 512 mapped files"
+		want := "not compared: 1 file of the process is not in the list, which stops at 512 mapped files, and 1 file of the baseline is not in it"
 		if strings.Contains(out, "missing") || !strings.Contains(out, want) || !strings.Contains(out, "No differences.") {
 			t.Errorf("%s: want no missing file and %q:\n%s", kind, want, out)
 		}
@@ -365,6 +365,19 @@ func TestCompareBaselineMappedCut(t *testing.T) {
 		out = compareLive(t, liveBlSession(t, root, rangeBaseline().obj()))
 		if !strings.Contains(out, "new /usr/lib/libnew.so") || strings.Contains(out, "missing") || !strings.Contains(out, want) {
 			t.Errorf("%s: a new file in a cut list: want the new file, no missing file, and %q:\n%s", kind, want, out)
+		}
+	}
+	// Every file of the baseline is in the list, and 90 files of the process are not. The
+	// mapped line is no plain "same", and a line says what is not compared.
+	for _, kind := range []string{"stacks", "core"} {
+		root := t.TempDir()
+		m := liveStacks(kind)
+		m.MappedMore = 90
+		writeStacks(t, root, liveID, m)
+		out := compareLive(t, liveBlSession(t, root, rangeBaseline().obj()))
+		want := "mapped cut   not compared: 90 files of the process are not in the list, which stops at 512 mapped files\n"
+		if got := item(out, "mapped"); got == "same: 2 files" || !strings.HasPrefix(got, "same") || !strings.Contains(out, want) {
+			t.Errorf("%s: mapped %q, want no plain \"same: 2 files\", and %q:\n%s", kind, got, want, out)
 		}
 	}
 	// With no cut, the same list gives the file as missing.
