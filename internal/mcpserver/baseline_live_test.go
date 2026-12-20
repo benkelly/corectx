@@ -212,6 +212,43 @@ func TestBaselineTooFewSamples(t *testing.T) {
 	}
 }
 
+// TestBaselineFlatProfile: a profile with enough samples and no function at 5% has no
+// hot function. So it has no new hot function, and the line does not say "no profile".
+func TestBaselineFlatProfile(t *testing.T) {
+	const id = "1796731183-0c09f38d-c8b7-4181-a171-d6c586e4bae8"
+	root := t.TempDir()
+	dir := filepath.Join(root, "live", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(map[string]any{
+		"namespace": "shop", "pod": "web-0", "kind": "profile", "container": "app",
+		"owner":   map[string]any{"kind": "Deployment", "name": "web"},
+		"imageID": "docker.io/library/web@" + digA,
+		"build":   map[string]any{"id": "go:aaaa"},
+		"samples": baseline.MinProfileSamples,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "meta.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "card.md"), []byte("PROFILE  cpu of web\n"), 0o644)
+	bln := baseBaseline()
+	bln.Hot = []string{"other"}
+	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{live.Resource: "InspectRequestList"})
+	o := Options{Live: &Live{Dyn: dyn, Requester: "alice", MaxOpen: 20, Wait: time.Second, Poll: 10 * time.Millisecond},
+		Baselines: &baseline.Baselines{Compare: []string{"hotFunctions"},
+			Show: []string{"config", "version", "unknown"}, KeepReplaced: time.Hour,
+			Tolerance: map[string]int{"threads": 50, "rss": 100, "files": 50}}}
+	out, isErr := call(t, blSession(t, root, o, bln.obj()), "compare_baseline", map[string]any{"namespace": "shop", "id": id})
+	if isErr || !strings.Contains(out, "hotFunctions same: 0 functions") || !strings.Contains(out, "No differences.") || strings.Contains(out, "has no profile") {
+		t.Errorf("want %q and no difference:\n%s", "hotFunctions same: 0 functions", out)
+	}
+}
+
 // TestCompareBaselineLive: BL6 criterion 1. compare_baseline takes the live ID of a stats
 // result with full, and compares its build and each range.
 func TestCompareBaselineLive(t *testing.T) {
