@@ -2,8 +2,12 @@ package live
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -144,6 +148,52 @@ func TestProfileCleansText(t *testing.T) {
 	// ";" separates the frames of a folded stack, so a symbol cannot hold one.
 	if folded := strings.TrimSpace(string(files["profile.folded"])); strings.Count(folded, ";") != 3 {
 		t.Errorf("profile.folded %q: want 4 frames", folded)
+	}
+}
+
+// leafSamples is n samples of perf script with this innermost frame, under main and _start.
+func leafSamples(n int, leaf string) string {
+	return strings.Repeat("spin 13 1.0:   10101010 cpu-clock: \n\t    1 "+leaf+"\n\t    2 main+0x1 (/tmp/spin)\n\t    3 _start+0x1 (/tmp/spin)\n\n", n)
+}
+
+// TestParsePerfUnknown: a frame with no symbol gets the name of its module in brackets.
+// With no module, or with the module [unknown], the name is [unknown] (issue 152).
+func TestParsePerfUnknown(t *testing.T) {
+	p := ParsePerf("spin", leafSamples(1, "[unknown] ([unknown])")+leafSamples(1, "[unknown]")+leafSamples(1, "[unknown] (/tmp/spin)"))
+	if want := map[string]int{"[unknown]": 2, "[spin]": 1}; !maps.Equal(p.Self, want) {
+		t.Errorf("self %v, want %v", p.Self, want)
+	}
+}
+
+// TestProfileHotShare: meta.json lists a function as hot only when its own samples are at
+// least 5% of the samples of the profile. One stray sample is not a hot function.
+func TestProfileHotShare(t *testing.T) {
+	flat := ""
+	for i := range 30 {
+		flat += leafSamples(2, fmt.Sprintf("f%d+0x1 (/tmp/spin)", i))
+	}
+	for _, tt := range []struct {
+		name, out string
+		samples   int
+		want      []string
+	}{
+		{"one stray sample", leafSamples(99, "hot_inner+0x3c (/tmp/spin)") + leafSamples(1, "[unknown] ([unknown])"), 100, []string{"hot_inner"}},
+		{"exactly 5%", leafSamples(19, "hot_inner+0x3c (/tmp/spin)") + leafSamples(1, "edge+0x1 (/tmp/spin)"), 20, []string{"hot_inner", "edge"}},
+		{"no function at 5%", flat, 60, nil},
+	} {
+		p := newFakeProc(t)
+		p.add(7, 1, "spin", cgroupOf(cid), 20, 1000, 1, 100)
+		files, _, err := Profile(t.Context(), p.fs(), cid, "", profileOpts(&profileRun{out: tt.out}), ResultMeta{Kind: "profile"})
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		var m ResultMeta
+		if err := json.Unmarshal(files["meta.json"], &m); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if m.Samples != tt.samples || !slices.Equal(m.HotFunctions, tt.want) {
+			t.Errorf("%s: %d samples and hot functions %q, want %d and %q", tt.name, m.Samples, m.HotFunctions, tt.samples, tt.want)
+		}
 	}
 }
 

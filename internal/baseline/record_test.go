@@ -829,6 +829,24 @@ func TestRecordHotFunctions(t *testing.T) {
 			t.Errorf("error %v, want one that names %s and says %q", err, ids[0], want)
 		}
 	})
+	// The schema allows 10 hot functions. The union of these two sources has 12.
+	t.Run("cap", func(t *testing.T) {
+		e := newRecEnv(t)
+		profile(e, ids[0], []string{"n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"})
+		profile(e, ids[1], []string{"x0", "n9", "x1", "n8"})
+		if err := e.run(recOpts(ids...)); err != nil {
+			t.Fatal(err)
+		}
+		// n9 and n8 are in both sources, so they come first, in the order seen.
+		want := []any{"n8", "n9", "n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7"}
+		got := e.created(t)["expected"].(map[string]any)["hotFunctions"]
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("hotFunctions %v, want %v", got, want)
+		}
+		if note := "the union has 12 hot functions, so the baseline keeps 10"; !strings.Contains(e.out.String(), note) {
+			t.Errorf("no note %q:\n%s", note, e.out.String())
+		}
+	})
 
 	role := func(e *recEnv, id string, n int) {
 		t.Helper()
