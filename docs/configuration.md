@@ -295,7 +295,10 @@ result. Such a file is a copy of a file that the process mapped, not a core.
    mapped file that is not in every crash. If you do not know why a file is there, do not record.
 4. Run the same command without `--dry-run`. For a new version of the app, add
    `--replaces` with the name of the old baseline.
-5. Ask a second person with the role `corectx-baseline-approver` to approve.
+5. Ask a second person with the role `corectx-baseline-approver` to approve. The
+   command prints a `kubectl` command for the approval. It names the `--context` that the
+   record used, so that the approval goes to the same cluster. The user name and the
+   time are still placeholders.
 
 The approver reads the object, then approves it as their own user:
 

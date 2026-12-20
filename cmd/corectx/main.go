@@ -244,6 +244,7 @@ func recordBaseline(args []string) {
 		log.Fatal(err)
 	}
 	log.Printf("baseline record: %s, API server %s", where, cfg.Host)
+	o.Context, _ = strings.CutPrefix(where, "context ")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := baseline.Record(ctx, o, store, kube, dyn, os.Stdout); err != nil {

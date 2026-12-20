@@ -137,10 +137,24 @@ func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kuberne
 	if _, err := dyn.Resource(Resource).Namespace(o.Namespace).Create(ctx, p.object(o, recorder), metav1.CreateOptions{}); err != nil {
 		return err
 	}
+	kubectl := "kubectl"
+	if o.Context != "" {
+		kubectl += " --context " + shellWord(o.Context)
+	}
 	fmt.Fprintf(out, "created %s/%s with no approval. Another person must approve it:\n"+
-		"  kubectl -n %s patch inspectbaseline %s --type merge -p '{\"spec\":{\"approval\":{\"by\":\"<user name>\",\"at\":\"<time>\"}}}'\n",
-		o.Namespace, o.Name, o.Namespace, o.Name)
+		"  %s -n %s patch inspectbaseline %s --type merge -p '{\"spec\":{\"approval\":{\"by\":\"<user name>\",\"at\":\"<time>\"}}}'\n",
+		o.Namespace, o.Name, kubectl, o.Namespace, o.Name)
 	return nil
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9._@:/=+-]+$`)
+
+// shellWord returns s as one word that a POSIX shell reads as s.
+func shellWord(s string) string {
+	if plainWord.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
 // Check checks the flags. Record calls it too.
