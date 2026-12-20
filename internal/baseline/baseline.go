@@ -221,11 +221,15 @@ func (b *baseline) sameBuild(m *CrashMeta) (same, compared bool) {
 // stricter keepReplaced after the approval of its successor. notes say why a matching
 // baseline does not count.
 func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*approvedBaseline, []string) {
-	var notes []string
+	var notes, waiting []string
 	approved := map[string]approvedBaseline{}
 	for i := range list {
 		b := &list[i]
 		if b.Spec.Approval == nil {
+			// The name only: a value of a baseline with no approval never reaches the output.
+			if b.matches(m) {
+				waiting = append(waiting, cutRunes(analyse.Clip(b.Metadata.Name), 63))
+			}
 			continue
 		}
 		at, err := approvalTime(b, now)
@@ -252,6 +256,9 @@ func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*appro
 		return cmp.Or(y.at.Compare(x.at), strings.Compare(x.b.Metadata.Name, y.b.Metadata.Name))
 	})
 	slices.Sort(notes)
+	if note := waitingNote(waiting); note != "" {
+		notes = append(notes, note)
+	}
 	for i := range active {
 		if same, _ := active[i].b.sameBuild(m); same {
 			return &active[i], notes
@@ -261,6 +268,23 @@ func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*appro
 		return nil, notes
 	}
 	return &active[0], notes
+}
+
+// maxWaiting is the most names of baselines that wait for an approval in one note.
+const maxWaiting = 5
+
+// waitingNote names the matching baselines with no approval, at most maxWaiting.
+func waitingNote(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	slices.Sort(names)
+	shown := names[:min(len(names), maxWaiting)]
+	s := "baselines that match and wait for an approval: " + strings.Join(shown, ", ")
+	if more := len(names) - len(shown); more > 0 {
+		s += fmt.Sprintf(" and %d more", more)
+	}
+	return s
 }
 
 // CompareResult compares a crash or a live result with its active baseline. It returns nil if

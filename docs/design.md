@@ -2842,6 +2842,10 @@ Size limits, inside the B1 budget:
   not shown.
 - `compare_baseline` shows every item. Its result keeps the B1 budget, and a cut result
   ends with the B1 note.
+- `compare_baseline` names the matching baselines that wait for an approval, in one note,
+  at most 5 names, then "and n more". A name passes through `Clip`. The note holds the
+  names only. No value of such a baseline reaches the output, and the comparison never
+  uses it.
 - No line holds a value of the process. A line holds names, counts, ranges, paths, and
   build IDs only.
 
