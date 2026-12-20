@@ -1,13 +1,13 @@
-# Written by scripts/cask. Do not edit: run "make cask VERSION=0.17.0" after a release.
+# Written by scripts/cask. Do not edit: run "make cask VERSION=0.18.0" after a release.
 cask "corectx" do
   arch arm: "arm64", intel: "amd64"
   os macos: "darwin", linux: "linux"
 
-  version "0.17.0"
-  sha256 arm:          "9b408b01fe5429de4e8515327cf1565ca03852a26d4fa764f171f2a14381485c",
-         intel:        "d00911d1a6b5f137b421724f953d8f49de8e96b84fd3b10bb901e403ba1b3eed",
-         arm64_linux:  "07e8474d91049ccff7ce3567152c4780bba4c2d417b3da2c003eb12c40ef4e00",
-         x86_64_linux: "30d022ef9805921e5c354b3b6488bb958b617e46247e8735fd1402709e6c46af"
+  version "0.18.0"
+  sha256 arm:          "52c4a2235e414a1aebbf04cca83965851d4cfa7c6dcde573f25b9abb1592cd7d",
+         intel:        "c4b2228d8c9d2d36194a49003df91c244e2bc4554fa26ea52c858888940179d7",
+         arm64_linux:  "5db2db871fbaee731f8d6e7994bea6faeeef9fe44fa4c54f1699b33f19f65e34",
+         x86_64_linux: "eebaa4ab3dd26f5a26936239e61ae7517cc2d8e7db9a51ab7c22d5a985fdbbe8"
 
   url "https://github.com/benkelly/corectx/releases/download/v#{version}/corectx_#{version}_#{os}_#{arch}.tar.gz"
   name "corectx"
