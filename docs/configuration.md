@@ -226,8 +226,9 @@ the `InspectBaseline` object with your own kubeconfig, in the context
 `CORECTX_KUBE_CONTEXT` or the current context. You need the role
 `corectx-baseline-recorder` in the namespace.
 
-The command takes 20 sources at most: crash IDs, and live IDs of `stats`, `stacks`, and
-`core` results. It refuses a `profile` or `ping` result. A `stats` result must have run
+The command takes 20 sources at most: crash IDs, and live IDs of `stats`, `stacks`,
+`core`, and `profile` results. It refuses a `ping` result, and a `profile` result with
+fewer than 50 samples. A `profile` result gives hot functions. A `stats` result must have run
 with `full`, because only then does it read the build ID. A `stacks` or `core` result
 gives mapped files and executable memory, and no ranges. A `stats` result gives ranges.
 A crash gives both. All
