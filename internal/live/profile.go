@@ -65,7 +65,10 @@ func ParsePerf(comm, out string) Perf {
 			}
 			sym = symOffset.ReplaceAllString(sym, "")
 			if sym == "[unknown]" || sym == "" {
-				sym = "[" + path.Base(module) + "]"
+				sym = "[unknown]"
+				if module != "" && module != "[unknown]" {
+					sym = "[" + path.Base(module) + "]"
+				}
 			}
 			frames = append(frames, frameName(sym))
 		case strings.Contains(l, "cpu-clock:") && !strings.HasPrefix(l, "\t"):
@@ -176,7 +179,7 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	}
 	b.WriteString("TOP FUNCTIONS (own samples)\n")
 	self := byCount(p.Self)
-	m.HotFunctions = hotNames(self)
+	m.HotFunctions = hotNames(p, self)
 	m.Samples = p.Samples
 	for _, f := range self[:min(len(self), 10)] {
 		fmt.Fprintf(&b, "  %5.1f%%  %s\n", pct(p.Self[f]), f)
@@ -196,11 +199,19 @@ func ProfilePID(ctx context.Context, proc fs.FS, pid int, start uint64, reason s
 	return map[string][]byte{"card.md": []byte(b.String()), "meta.json": meta, "profile.folded": []byte(folded.String())}, summary, nil
 }
 
-// hotNames keeps the 10 functions with the most own samples, cleaned. Order is the rank.
-func hotNames(ranked []string) []string {
+// hotSharePercent is the least share of the samples of a profile that makes a function
+// hot. Below it, one stray sample can put a function in the list.
+const hotSharePercent = 5
+
+// hotNames keeps the functions with at least hotSharePercent of the samples as their own,
+// at most 10, cleaned. ranked has the most samples first, and the order stays.
+func hotNames(p Perf, ranked []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, f := range ranked {
+		if p.Self[f]*100 < p.Samples*hotSharePercent {
+			break
+		}
 		n := analyse.Clip(f)
 		if n == "" || seen[n] {
 			continue
