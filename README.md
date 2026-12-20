@@ -8,21 +8,24 @@ corectx captures Linux core files from Kubernetes pods and writes a short Markdo
 
 ## Status
 
-The latest release is 0.17.0. Version 0.14.2 fixed a security hole in 0.10.0 to 0.14.1.
+The latest release is 0.18.0. Version 0.14.2 fixed a security hole in 0.10.0 to 0.14.1.
 Read [Security](#security).
 
 - Crash capture, crash cards, and the MCP server work for C and Go programs.
 - Live inspection of a running service is a preview. It is off by default
   (`live.enabled`).
 - Baselines are a preview since 0.15.0. They are off by default (`baselines.enabled`).
-  The MCP server then compares the build ID, the mapped files, and the ranges of
-  threads, resident memory, and open files of a crash with an approved `InspectBaseline`.
-  `get_card` and the crash card resource add a `BASELINE` section. With `live.enabled`,
-  it also compares `stats`, `stacks`, and `core` results, and their cards from `get_live`
-  get the section. The tool `compare_baseline` shows each item as the same, different, or
-  not compared. Each difference is a hint (`config`, `version`, or `unknown`), not a
-  verdict. `corectx baseline record` proposes a baseline from crashes and from `stats`,
-  `stacks`, and `core` results, and a second person approves it with `kubectl`. Read
+  The MCP server then compares the build ID, the mapped files, the thread roles, and the
+  ranges of threads, resident memory, and open files of a crash with an approved
+  `InspectBaseline`. `get_card` and the crash card resource add a `BASELINE` section.
+  With `live.enabled`, it also compares `stats`, `stacks`, `core`, and `profile` results,
+  and their cards from `get_live` get the section. A `profile` result compares its hot
+  functions. The names of environment variables and arguments stay off unless
+  `baselines.names` is true. The tool `compare_baseline` shows each item as the same,
+  different, or not compared. Each difference is a hint (`config`, `version`, or
+  `unknown`), not a verdict. `corectx baseline record` proposes a baseline from crashes
+  and from `stats`, `stacks`, `core`, and `profile` results, and a second person approves
+  it with `kubectl`. Read
   [Record and approve a baseline](docs/configuration.md#record-and-approve-a-baseline).
 - JVM and Rust support is not built.
 
@@ -139,7 +142,7 @@ When a process crashes, the kernel gives the core to the helper. The agent then 
 the pod metadata, writes the card, and uploads everything to S3.
 
 ```sh
-helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.17.0 \
+helm install corectx oci://ghcr.io/benkelly/charts/corectx --version 0.18.0 \
   -n corectx --set s3.endpoint=s3.eu-west-1.amazonaws.com --set s3.secure=true
 ```
 
@@ -210,7 +213,7 @@ has the full list, with the acceptance criteria of each stage.
 | M3.5 | agent access: stdio, a bearer token for HTTP, and cards as resources | done, 0.7.0 |
 | M4 | redaction, Go deadlocks, C lock cycles, and one size budget | done, 0.13.0 |
 | M5 | live inspection: ping, statistics, stacks, CPU profile, and core | done, 0.14.0 |
-| M6 | baselines: compare a crash or a live result with the approved state of its app | in progress |
+| M6 | baselines: compare a crash or a live result with the approved state of its app | done, 0.18.0 |
 
 M6 has eight stages:
 
@@ -222,8 +225,8 @@ M6 has eight stages:
 | BL4 | `corectx baseline record`, and the approval flow end to end | done, 0.15.0 |
 | BL5 | ranges for threads, resident memory, and open files | done, 0.17.0 |
 | BL6 | compare at live results: `stats`, `stacks`, and `core` | done, 0.17.0 |
-| BL7 | names of environment variables and arguments, off by default | done |
-| BL8 | hot functions and thread roles | done |
+| BL7 | names of environment variables and arguments, off by default | done, 0.18.0 |
+| BL8 | hot functions and thread roles | done, 0.18.0 |
 
 BL1 to BL8 are built. Names stay off unless `baselines.names` is true.
 Green is done:
@@ -235,8 +238,8 @@ flowchart TD
     bl3 --> bl4["BL4 (done, 0.15.0)<br/>record and approve"]:::done
     bl4 --> bl5["BL5 (done, 0.17.0)<br/>ranges"]:::done
     bl5 --> bl6["BL6 (done, 0.17.0)<br/>live results"]:::done
-    bl6 --> bl7["BL7 (done)<br/>names, off by default"]:::done
-    bl7 --> bl8["BL8 (done)<br/>hot functions,<br/>thread roles"]:::done
+    bl6 --> bl7["BL7 (done, 0.18.0)<br/>names, off by default"]:::done
+    bl7 --> bl8["BL8 (done, 0.18.0)<br/>hot functions,<br/>thread roles"]:::done
     classDef done fill:#dcfce7,stroke:#16a34a,color:#0b2e17
 ```
 

@@ -2476,7 +2476,7 @@ rest".
 
 ## Next: baselines (M6)
 
-This section is a proposal for review. BL1 to BL8 are built.
+M6 is done in 0.18.0 (see "Milestones").
 
 A baseline is the approved, expected state of one app: its build, the files that it
 maps, and normal ranges for a few counts. Users and orgs configure it. At a crash, or at
@@ -3334,7 +3334,7 @@ difference is a new stack with application code, or a count out of range.
 
 What BL8 built:
 
-- A profile stores the 10 functions with the most samples of their own in `meta.json`, as `hot_functions`. Each name goes through `CleanName` and then `Clip`. A difference is a function in the top 5 of a result that is not in the baseline. A function that leaves the top 5 is not a difference.
+- A profile stores its hot functions in `meta.json`, as `hot_functions`: the functions with at least 5% of the samples as their own, at most 10. Each name goes through `CleanName` and then `Clip`. A difference is a function in the top 5 of a result that is not in the baseline. A function that leaves the top 5 is not a difference.
 - A crash, a stacks result, and a core result store the groups of the stack card, at most 20 (`maxGroups`). Each group keeps the role, the stack summary, the count, and whether the stack has application code. The existing `own` rule decides that. A difference is a new stack with application code, or a count outside the baseline range. A new stack that is only runtime or library code is not a difference.
 - A profile has hot functions and no thread roles. A crash, a stacks result, or a core result has thread roles and no hot functions. A stats result has neither. The comparison uses the sentences "has no profile" and "has no thread roles".
 - Another build ID marks both items "not compared: other build". The names are not shown.
@@ -3529,9 +3529,9 @@ the reasons stay below, for the record.
      delete for the controller.
    - **L4 (done, 0.11.0):** CPU profile. Criterion 7, a profile on a real node, is proven
      on kind only. A GitHub runner with kernel 7.0.0 and perf 6.12 passed.
-7. **M6 (in progress):** baselines. corectx compares a crash or a live result with the
-   approved, expected state of its app, and gives each difference a hint. BL1 to BL7
-   are built. BL8 is built. No version yet.
+7. **M6 (done, 0.18.0):** baselines. corectx compares a crash or a live result with the
+   approved, expected state of its app, and gives each difference a hint. BL1 to BL8
+   are built.
    Ben decided to build BL7 and BL8 now, without a real cluster. Names stay off unless
    `baselines.names` is true. BL7 reads the names of environment variables and arguments.
    A name can reveal a private fact, so names stay off by default. BL8 is the stage most
@@ -3551,14 +3551,14 @@ the reasons stay below, for the record.
      recorder take `stats`, `stacks`, and `core` results. Each sample of a `stats` result
      compares with the ranges, and a `stacks` or `core` result compares its mapped files
      and its executable memory.
-   - **BL7 (done):** BL7 is built. No version yet. The helper and the stacks and core Jobs
+   - **BL7 (done, 0.18.0):** BL7 is built. The helper and the stacks and core Jobs
      record the names of environment variables and arguments when `baselines.names` is
      true. Names stay off by default. They never record a value.
-  - **BL8 (done):** BL8 is built. No version yet. A profile stores the 10 functions with
-    the most samples of their own. A crash, a stacks result, and a core result store the
-    groups of the stack card. A difference is a new top function, a new stack with
-    application code, or a count outside the baseline range. The hint is `config` when
-    the image and the build match.
+   - **BL8 (done, 0.18.0):** BL8 is built. A profile stores the functions with at
+     least 5% of the samples as their own, at most 10. A crash, a stacks result, and a core result store the
+     groups of the stack card. A difference is a new top function, a new stack with
+     application code, or a count outside the baseline range. The hint is `config` when
+     the image and the build match.
 
 ## Findings from M2
 
