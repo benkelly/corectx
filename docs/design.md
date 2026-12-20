@@ -2572,9 +2572,11 @@ Only then do `debug/elf` and `buildinfo.ReadFile` see the file. It reads only th
 When a crash, a `stacks` result, or a `core` result has more than 512 executable mappings,
 its list stops at 512. `meta.json` then has `mapped_more` with the count of the other
 files, and the note `mapped: N more files over the limit of 512 are not listed`. The card
-of a `stacks` or `core` result shows the note on a `LIMIT` line. The comparison does not
-give a file of the baseline as missing when the list stops. It shows the line `mapped cut`
-with `not compared:`, the count of such files, and the cause.
+of a `stacks` or `core` result shows the note on a `LIMIT` line. A cut list is never a
+plain "same": the `mapped` line says `same in the list`, and `compare_baseline` always
+shows the line `mapped cut` with `not compared:`. That line counts the files of the
+process after the cut, and the files of the baseline that are not in the list. The
+comparison does not give such a file of the baseline as missing.
 
 Executable memory with no file behind it is the strongest sign of code that the image
 did not bring. BL3 counts three kinds of executable mappings in `maps`: no path (an

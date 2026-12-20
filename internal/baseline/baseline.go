@@ -583,6 +583,9 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint, skipExe bo
 		}
 	}
 	state := fmt.Sprintf("same: %d files", len(want))
+	if m.MappedMore > 0 {
+		state = fmt.Sprintf("same in the list: %d files", len(want)-unlisted)
+	}
 	if len(c.hints) > n {
 		var texts []string
 		for _, d := range c.hints[n:] {
@@ -595,13 +598,28 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint, skipExe bo
 		}
 	}
 	c.items = append(c.items, itemState{"mapped", state})
-	if unlisted > 0 {
-		files := fmt.Sprintf("%d files of the baseline are", unlisted)
-		if unlisted == 1 {
-			files = "1 file of the baseline is"
+	if m.MappedMore > 0 {
+		cut := fmt.Sprintf("not compared: %s of the process %s not in the list, which stops at %d mapped files",
+			nFiles(m.MappedMore), isAre(m.MappedMore), analyse.MaxMapped)
+		if unlisted > 0 {
+			cut += fmt.Sprintf(", and %s of the baseline %s not in it", nFiles(unlisted), isAre(unlisted))
 		}
-		c.items = append(c.items, itemState{"mapped cut", fmt.Sprintf("not compared: %s not in the list, which stops at %d mapped files", files, analyse.MaxMapped)})
+		c.items = append(c.items, itemState{"mapped cut", cut})
 	}
+}
+
+func nFiles(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+func isAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
 }
 
 func (c *Comparison) compareExec(b *baseline, m *CrashMeta) {
