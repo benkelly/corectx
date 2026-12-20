@@ -2782,6 +2782,11 @@ ranges, the names, the hot functions, and the thread roles as "not compared: oth
 build". A new version changes them all, so after a rollout each of them only adds
 noise. If one of the two has no build ID, the image digest stands in for it.
 
+A rebuilt binary is one difference. The executable of another build ID counts on the
+`build` line only, and not again under `mapped`. The `mapped` line of `compare_baseline`
+names the files that differ, such as `different: other build ID of /lib/libc.so.6`. It
+gives the counts only when they differ, such as `expected 14 files, seen 15`.
+
 The hint classes, in this order:
 
 - `unknown` for a path outside the image: a new mapped file under `/tmp`, `/dev/shm`, or

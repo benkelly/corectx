@@ -346,7 +346,9 @@ func (o *Baselines) compare(a *approvedBaseline, m *CrashMeta) *Comparison {
 		case "build":
 			c.compareBuild(b, m, same, compared, hint{item: "build", fact: fact, class: class, rank: rank})
 		case "mapped":
-			c.compareMapped(b, m, hint{item: "mapped", fact: fact, class: class, rank: rank})
+			// A rebuilt binary is one difference: the build line has it.
+			skipExe := c.otherBuild && slices.Contains(items, "build")
+			c.compareMapped(b, m, hint{item: "mapped", fact: fact, class: class, rank: rank}, skipExe)
 			c.compareExec(b, m)
 		case "names":
 			if c.otherBuild || !o.Names {
@@ -462,7 +464,9 @@ func outsideImage(path string) bool {
 	return false
 }
 
-func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
+// compareMapped compares the mapped files. With skipExe, the executable of another build
+// ID is no difference, because the build line counts it.
+func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint, skipExe bool) {
 	reason := ""
 	switch {
 	case len(b.Spec.Expected.Mapped) == 0:
@@ -496,7 +500,7 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
 			outside = append(outside, p)
 		case !ok:
 			added = append(added, p)
-		case w != "" && e.ID != "" && w != e.ID:
+		case w != "" && e.ID != "" && w != e.ID && !(e.Exe && skipExe):
 			changed = append(changed, p)
 		}
 	}
@@ -521,7 +525,15 @@ func (c *Comparison) compareMapped(b *baseline, m *CrashMeta, h hint) {
 	}
 	state := fmt.Sprintf("same: %d files", len(want))
 	if len(c.hints) > n {
-		state = fmt.Sprintf("different: expected %d files, seen %d", len(want), len(seen)-len(missing))
+		var texts []string
+		for _, d := range c.hints[n:] {
+			t := d.text(cardNames, func(s string) string { return cutHead(s, cardNameRunes) })
+			texts = append(texts, strings.TrimSuffix(t, d.fact)) // the hint line has the fact
+		}
+		state = "different: " + strings.Join(texts, ", ")
+		if got := len(seen) - len(missing); got != len(want) {
+			state = fmt.Sprintf("different: expected %d files, seen %d: %s", len(want), got, strings.Join(texts, ", "))
+		}
 	}
 	c.items = append(c.items, itemState{"mapped", state})
 }
