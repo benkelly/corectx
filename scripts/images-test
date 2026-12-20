@@ -1,0 +1,46 @@
+#!/bin/sh
+# Check that CI and the release workflow pull no image from Docker Hub (issue 146). An
+# image comes from mirror.gcr.io or ghcr.io, or it is a local corectx build.
+set -eu
+cd "$(dirname "$0")/.."
+ok='(mirror\.gcr\.io|ghcr\.io)/'
+allowed() { printf '%s\n' "$1" | grep -Eq "^($ok|corectx(-crashers)?(:|\$))"; }
+fails=0
+bad() {
+	echo "$1" >&2
+	fails=$((fails + 1))
+}
+
+# The check must refuse a Docker Hub name, so that it cannot pass with no match.
+if allowed debian:bookworm-slim || ! allowed mirror.gcr.io/library/debian:bookworm-slim || ! allowed corectx:e2e; then
+	bad "images-test: the check of a reference is wrong"
+fi
+
+# check <file> <pattern of a line> <sed expression that leaves the reference>
+check() {
+	out=$(grep -nE "$2" "$1" | while IFS=: read -r n text; do
+		ref=$(printf '%s\n' "$text" | sed -E "$3")
+		allowed "$ref" || echo "$1:$n: $ref is not from mirror.gcr.io or ghcr.io"
+	done)
+	[ -z "$out" ] || bad "$out"
+}
+
+for f in Dockerfile testdata/crashers/Dockerfile scripts/e2e-kind; do
+	check "$f" '^FROM ' 's/^FROM +([^ ]+).*/\1/'
+done
+for f in scripts/demo scripts/e2e-kind; do
+	check "$f" 'docker run ' 's/.*docker run .* ([^ ]+) \\$/\1/'
+done
+for f in deploy/kind/*.yaml; do
+	check "$f" '^ *image: ' 's/^ *image: +"?([^" ]+).*/\1/'
+done
+grep -Eq "^ +image: ${ok}kindest/node:" scripts/e2e-kind ||
+	bad "scripts/e2e-kind: the kind configuration has no node image from mirror.gcr.io or ghcr.io"
+release=.github/workflows/release.yml
+grep -A2 'docker/setup-qemu-action' "$release" | grep -Eq "^ +image: $ok" ||
+	bad "$release: setup-qemu-action has no image from mirror.gcr.io or ghcr.io"
+grep -A2 'docker/setup-buildx-action' "$release" | grep -Eq "^ +driver-opts: image=$ok" ||
+	bad "$release: setup-buildx-action has no driver-opts image from mirror.gcr.io or ghcr.io"
+
+[ "$fails" = 0 ] || exit 1
+echo "images-test: ok"
