@@ -381,6 +381,38 @@ func TestBaselineRebuiltBinary(t *testing.T) {
 	}
 }
 
+// TestBaselineBuildIDs: two build IDs that differ look different, also when they share
+// the first 12 characters. The same ID keeps the cut after 12 characters (issue 138).
+func TestBaselineBuildIDs(t *testing.T) {
+	hex := func(mid, end string) string { return "gnu:000000000000" + strings.Repeat(mid, 20) + strings.Repeat(end, 8) }
+	base := hex("a", "1")
+	for _, tc := range []struct {
+		name, seen, want string
+	}{
+		{"other end", hex("a", "2"), "expected gnu:000000000000...11111111 seen gnu:000000000000...22222222"},
+		{"other middle", hex("b", "1"), "expected " + base + " seen " + hex("b", "1")},
+	} {
+		c := baseCrash()
+		c.Build, c.Mapped[0].ID = &analyse.Build{ID: tc.seen}, tc.seen
+		b := baseBaseline()
+		b.Build, b.Mapped[0][1] = base, base
+		cs := blSession(t, blRoot(t, c), Options{}, b.obj())
+		if out := compareOut(t, cs); !strings.Contains(out, tc.want) {
+			t.Errorf("%s: want %q:\n%s", tc.name, tc.want, out)
+		}
+		if card := cardOut(t, cs); !strings.Contains(card, tc.want) {
+			t.Errorf("%s: the card has no %q:\n%s", tc.name, tc.want, card)
+		}
+	}
+	c := baseCrash()
+	c.Build, c.Mapped[0].ID = &analyse.Build{ID: base}, base
+	b := baseBaseline()
+	b.Build, b.Mapped[0][1] = base, base
+	if out := compareOut(t, blSession(t, blRoot(t, c), Options{}, b.obj())); !strings.Contains(out, "build        same: gnu:000000000000...\n") {
+		t.Errorf("the same build ID: want the cut after 12 characters:\n%s", out)
+	}
+}
+
 // TestBaselineSection: the card section has the head line with "a hint, not a verdict",
 // at most 10 lines, each of at most 200 characters, and at most 2,000 characters. A class
 // that baselines.show leaves out is counted in the head line, not shown.
