@@ -244,7 +244,7 @@ func recordBaseline(args []string) {
 		log.Fatal(err)
 	}
 	log.Printf("baseline record: %s, API server %s", where, cfg.Host)
-	o.Context, _ = strings.CutPrefix(where, "context ")
+	o.Context = recordContext(where)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := baseline.Record(ctx, o, store, kube, dyn, os.Stdout); err != nil {
@@ -252,6 +252,13 @@ func recordBaseline(args []string) {
 		cancel()
 		os.Exit(1)
 	}
+}
+
+// recordContext returns the kubeconfig context for the approval hint, from where kubeConfig
+// says the configuration comes.
+func recordContext(where string) string {
+	c, _ := strings.CutPrefix(where, "context ")
+	return c
 }
 
 // jobDeadline is the end of the Job from the controller. A missing or bad value is zero:
