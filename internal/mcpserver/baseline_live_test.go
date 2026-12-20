@@ -335,6 +335,7 @@ func TestLiveCardsBaseline(t *testing.T) {
 type stacksFix struct {
 	statsFix
 	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
+	MappedMore int                 `json:"mapped_more,omitempty"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
 }
 
@@ -343,6 +344,37 @@ func liveStacks(kind string) stacksFix {
 	m := stacksFix{statsFix: fullStats(), Mapped: baseCrash().Mapped, ExecMemory: &analyse.ExecMemory{}}
 	m.Kind = kind
 	return m
+}
+
+// TestCompareBaselineMappedCut: a stacks or a core result whose list stops at 512 does
+// not give the files after the cut as missing. They are not compared, with the cause.
+// A new file in the list is still a difference (issue 144).
+func TestCompareBaselineMappedCut(t *testing.T) {
+	for _, kind := range []string{"stacks", "core"} {
+		root := t.TempDir()
+		m := liveStacks(kind)
+		m.Mapped, m.MappedMore = m.Mapped[:1], 1 // libc.so.6 is after the cut
+		writeStacks(t, root, liveID, m)
+		out := compareLive(t, liveBlSession(t, root, rangeBaseline().obj()))
+		want := "not compared: 1 file of the baseline is not in the list, which stops at 512 mapped files"
+		if strings.Contains(out, "missing") || !strings.Contains(out, want) || !strings.Contains(out, "No differences.") {
+			t.Errorf("%s: want no missing file and %q:\n%s", kind, want, out)
+		}
+		m.Mapped = append(m.Mapped, analyse.Mapped{Path: "/usr/lib/libnew.so", ID: "gnu:55"})
+		writeStacks(t, root, liveID, m)
+		out = compareLive(t, liveBlSession(t, root, rangeBaseline().obj()))
+		if !strings.Contains(out, "new /usr/lib/libnew.so") || strings.Contains(out, "missing") || !strings.Contains(out, want) {
+			t.Errorf("%s: a new file in a cut list: want the new file, no missing file, and %q:\n%s", kind, want, out)
+		}
+	}
+	// With no cut, the same list gives the file as missing.
+	root := t.TempDir()
+	m := liveStacks("stacks")
+	m.Mapped = m.Mapped[:1]
+	writeStacks(t, root, liveID, m)
+	if out := compareLive(t, liveBlSession(t, root, rangeBaseline().obj())); !strings.Contains(out, "missing /lib/libc.so.6") {
+		t.Errorf("no cut: want the missing file:\n%s", out)
+	}
 }
 
 // writeStacks writes the meta.json and the card of a stacks or a core result.
