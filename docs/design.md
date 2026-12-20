@@ -3334,7 +3334,7 @@ difference is a new stack with application code, or a count out of range.
 
 What BL8 built:
 
-- A profile stores the 10 functions with the most samples of their own in `meta.json`, as `hot_functions`. Each name goes through `CleanName` and then `Clip`. A difference is a function in the top 5 of a result that is not in the baseline. A function that leaves the top 5 is not a difference.
+- A profile stores its hot functions in `meta.json`, as `hot_functions`: the functions with at least 5% of the samples as their own, at most 10. Each name goes through `CleanName` and then `Clip`. A difference is a function in the top 5 of a result that is not in the baseline. A function that leaves the top 5 is not a difference.
 - A crash, a stacks result, and a core result store the groups of the stack card, at most 20 (`maxGroups`). Each group keeps the role, the stack summary, the count, and whether the stack has application code. The existing `own` rule decides that. A difference is a new stack with application code, or a count outside the baseline range. A new stack that is only runtime or library code is not a difference.
 - A profile has hot functions and no thread roles. A crash, a stacks result, or a core result has thread roles and no hot functions. A stats result has neither. The comparison uses the sentences "has no profile" and "has no thread roles".
 - Another build ID marks both items "not compared: other build". The names are not shown.
@@ -3554,8 +3554,8 @@ the reasons stay below, for the record.
    - **BL7 (done, 0.18.0):** BL7 is built. The helper and the stacks and core Jobs
      record the names of environment variables and arguments when `baselines.names` is
      true. Names stay off by default. They never record a value.
-   - **BL8 (done, 0.18.0):** BL8 is built. A profile stores the 10 functions with
-     the most samples of their own. A crash, a stacks result, and a core result store the
+   - **BL8 (done, 0.18.0):** BL8 is built. A profile stores the functions with at
+     least 5% of the samples as their own, at most 10. A crash, a stacks result, and a core result store the
      groups of the stack card. A difference is a new top function, a new stack with
      application code, or a count outside the baseline range. The hint is `config` when
      the image and the build match.
