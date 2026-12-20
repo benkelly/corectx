@@ -1,5 +1,5 @@
 # trixie: gdb 16 resolves a PIE binary whose original path is missing; gdb 13 in bookworm does not.
-FROM golang:1.27-trixie
+FROM mirror.gcr.io/library/golang:1.27-trixie
 # The loop retries update and install together. apt-get update exits 0 when a fetch fails,
 # and only the install then fails. Downloads retry 4 times, with 5, 10, and 15 s between.
 RUN for i in 1 2 3 4; do apt-get update \

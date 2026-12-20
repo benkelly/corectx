@@ -14,7 +14,7 @@ k() { kubectl --context "kind-$CLUSTER" "$@"; }
 restore_kernel() {
 	for name in core_pattern core_pipe_limit; do
 		[ -f "$DIR/$name.orig" ] || continue
-		docker run --rm --privileged -v "$DIR:/d:ro" debian:bookworm-slim \
+		docker run --rm --privileged -v "$DIR:/d:ro" mirror.gcr.io/library/debian:bookworm-slim \
 			sh -c "cat /d/$name.orig > /proc/sys/kernel/$name"
 		rm "$DIR/$name.orig"
 	done
