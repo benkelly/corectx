@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // dirStore reads crashes from <root>/<id>/<file>.
@@ -446,6 +448,41 @@ func TestCompareBaseline(t *testing.T) {
 	out = compareOut(t, blSession(t, blRoot(t, c), Options{MaxResult: 1000}, baseBaseline().obj()))
 	if n := utf8.RuneCountInString(out); n > 1000 || !strings.Contains(out, "result limit 1000") {
 		t.Errorf("compare_baseline with 512 new files: %d characters, want at most 1000 and the B1 note:\n%s", n, out)
+	}
+}
+
+// TestCompareBaselineWaiting: compare_baseline names the matching baselines that wait for
+// an approval. It shows names only, at most maxWaiting, cleaned. No value of such a
+// baseline reaches the output, and the comparison never uses one (issue 139).
+func TestCompareBaselineWaiting(t *testing.T) {
+	waiting := func(name, build string) *unstructured.Unstructured {
+		b := baseBaseline()
+		b.Name, b.Approved, b.Build = name, time.Time{}, build
+		return b.obj()
+	}
+	other := waiting("api-v1", "go:otherapp")
+	other.Object["spec"].(map[string]any)["selector"].(map[string]any)["name"] = "api"
+	objs := []*unstructured.Unstructured{other, waiting("web-\x1bv2", "go:unapproved")}
+	for i := 3; i <= 8; i++ {
+		objs = append(objs, waiting(fmt.Sprintf("web-v%d", i), "go:unapproved"))
+	}
+	root := blRoot(t, baseCrash())
+	out := compareOut(t, blSession(t, root, Options{}, objs...))
+	want := "baselines that match and wait for an approval: web-?v2, web-v3, web-v4, web-v5, web-v6 and 2 more"
+	if !strings.Contains(out, "No approved baseline matches") || !strings.Contains(out, want) {
+		t.Errorf("no approved baseline: want %q:\n%s", want, out)
+	}
+	for _, not := range []string{"api-v1", "go:unapproved", "go:otherapp", "\x1b", "web-v7"} {
+		if strings.Contains(out, not) {
+			t.Errorf("the output holds %q:\n%s", not, out)
+		}
+	}
+
+	// An approved baseline is compared. A waiting baseline of another build changes nothing.
+	out = compareOut(t, blSession(t, root, Options{}, baseBaseline().obj(), waiting("web-v2", "go:unapproved")))
+	if !strings.Contains(out, "BASELINE shop/web-v1") || !strings.Contains(out, "No differences.") ||
+		!strings.Contains(out, "baselines that match and wait for an approval: web-v2\n") || strings.Contains(out, "go:unapproved") {
+		t.Errorf("an approved baseline and a waiting one:\n%s", out)
 	}
 }
 
