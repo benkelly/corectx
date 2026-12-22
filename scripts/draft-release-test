@@ -1,5 +1,6 @@
 #!/bin/sh
-# Check scripts/draft-release with a fake gh, and the tag step of the binaries workflow.
+# Check scripts/draft-release with a fake gh, and the tag step and the attest step of the
+# binaries workflow.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -105,4 +106,21 @@ tag "push of a tag with a newline" push "$(printf 'v1.2.3\n::warning::x')" 0 ok=
 tag "dispatch v0.0.0" workflow_dispatch v0.0.0 0 ok=true ""
 tag "dispatch v0.16.1" workflow_dispatch v0.16.1 1 "" "$nodispatch"
 tag "dispatch with no tag" workflow_dispatch "" 1 "" "$nodispatch"
+
+# The binaries job must attest the archives and checksums.txt between the build and the upload.
+grep -v '^ *#' "$here/../.github/workflows/binaries.yml" >"$tmp/workflow"
+perms=$(awk '/^    permissions:$/ {f = 1; next} f && !/^      / {exit} f {print $1, $2}' "$tmp/workflow" | sort)
+[ "$perms" = "attestations: write
+contents: write
+id-token: write" ] || fail "attest: wrong permissions of the job binaries: '$perms'"
+
+awk '/^      - / {if (s ~ p) exit; s = ""} {s = s $0 "\n"} END {if (s ~ p) printf "%s", s}' \
+	p='uses: actions/attest-build-provenance@v[0-9]' "$tmp/workflow" >"$tmp/attest"
+[ -s "$tmp/attest" ] || fail "attest: no step uses actions/attest-build-provenance"
+for line in "if: steps.tag.outputs.ok == 'true'" 'subject-path: |' 'dist/corectx_*.tar.gz' dist/checksums.txt; do
+	sed 's/^[ -]*//' "$tmp/attest" | grep -qxF "$line" || fail "attest: the step has no line: $line"
+done
+order=$(grep -oE 'scripts/dist|actions/attest-build-provenance|scripts/draft-release' "$tmp/workflow" | tr '\n' ' ')
+[ "$order" = "scripts/dist actions/attest-build-provenance scripts/draft-release " ] ||
+	fail "attest: the step is not between the build and the upload: $order"
 echo "draft-release-test: ok"

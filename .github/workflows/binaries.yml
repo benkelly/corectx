@@ -17,6 +17,11 @@ jobs:
   binaries:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # This block replaces the one of the workflow. The upload needs contents: write.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
@@ -53,6 +58,13 @@ jobs:
       - name: The cask renders from the checksums
         if: steps.tag.outputs.ok == 'true'
         run: scripts/cask "${TAG#v}" dist/checksums.txt >/dev/null
+      - name: Attest the archives and the checksums
+        if: steps.tag.outputs.ok == 'true'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/corectx_*.tar.gz
+            dist/checksums.txt
       - name: Upload to a draft release
         if: steps.tag.outputs.ok == 'true'
         env:

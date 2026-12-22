@@ -1,22 +1,35 @@
 #!/bin/sh
 # Build the release archives of the corectx CLI for macOS and Linux, and dist/checksums.txt.
 # The release workflow uploads them, and the Homebrew cask in Casks/ downloads them.
+# Two builds of one commit with the same Go version give the same bytes.
 set -eu
 version=${1:?usage: scripts/dist VERSION, for example scripts/dist 0.16.0}
 cd "$(dirname "$0")/.."
+
+# Another tar or gzip writes other bytes for the same files.
+if ! tar --version 2>/dev/null | grep -q 'GNU tar' || ! gzip --version 2>/dev/null | grep -q '^gzip [0-9]'; then
+	echo "dist: this script needs GNU tar and GNU gzip, because other tools give archives with other bytes. Run it on Linux. Nothing was built, and dist/ did not change." >&2
+	exit 1
+fi
+time=$(git log -1 --format=%ct)
 
 mkdir -p dist
 rm -f dist/corectx_*.tar.gz dist/checksums.txt
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp LICENSE "$stage/"
+chmod 644 "$stage/LICENSE"
 for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
 	os=${target%/*}
 	arch=${target#*/}
 	CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
 		-ldflags "-s -w -X github.com/benkelly/corectx/internal/mcpserver.Version=$version" \
 		-o "$stage/corectx" ./cmd/corectx
-	tar -C "$stage" -czf "dist/corectx_${version}_${os}_${arch}.tar.gz" corectx LICENSE
+	chmod 755 "$stage/corectx"
+	# The names are in sorted order. The archive has the time of the commit, not of the clock.
+	tar -C "$stage" --format=ustar --mtime="@$time" --owner=0 --group=0 --numeric-owner \
+		-cf "$stage/archive.tar" LICENSE corectx
+	gzip -n <"$stage/archive.tar" >"dist/corectx_${version}_${os}_${arch}.tar.gz"
 done
 
 cd dist

@@ -289,8 +289,8 @@ pushes it to `ghcr.io/benkelly/corectx:0.15.0`, and pushes the chart to
 `helm install` and image pulls need no login.
 
 The `binaries` workflow builds the CLI for macOS and Linux, amd64 and arm64 (`scripts/dist`),
-and puts the archives and `checksums.txt` on a draft release. A tag that is not of the form
-`v1.2.3` gets no archives. The run stays green and shows a notice.
+attests the archives and `checksums.txt`, and puts them on a draft release. A tag that is not of
+the form `v1.2.3` gets no archives. The run stays green and shows a notice.
 
 1. Push the tag. `release.yml` pushes the image and the chart. The `binaries` workflow builds
    the archives and makes a draft release.
@@ -315,6 +315,46 @@ of the tag exists when the workflow runs:
 
 The `binaries` workflow also has a manual start (`workflow_dispatch`) that takes only the tag
 `v0.0.0`. It builds the dispatched commit into a draft release `v0.0.0`, to test the workflow.
+
+### Check a release
+
+This works for releases after 0.18.0. Older releases have no attestation, and their archives are
+not reproducible.
+
+The attestation is a signed record that the `binaries` workflow of this repository built a file.
+Download an archive or `checksums.txt` from the release, then check it with the GitHub CLI:
+
+```sh
+gh attestation verify <file> --repo benkelly/corectx \
+  --source-ref refs/tags/v<version> \
+  --signer-workflow benkelly/corectx/.github/workflows/binaries.yml
+```
+
+The last two flags are necessary, because a test run of a branch also attests its files. The
+command fails if the `binaries` workflow did not attest a file with the same bytes for that tag.
+
+You can also rebuild the archives and compare the checksums. The rebuild needs these things:
+
+- Linux with GNU tar and GNU gzip. `scripts/dist` refuses other tools, such as the tar and gzip
+  of macOS, because they give archives with other bytes. Another version of GNU gzip might also
+  give other bytes.
+- A checkout with the tag, because Go writes the version of the tag into the binary.
+- The Go version of the release. Extract the binary `corectx` from an archive, and run
+  `go version corectx` to print it.
+
+In this example, replace `0.19.0` and `go1.27.4` with the values of the release. Go downloads the
+version in `GOTOOLCHAIN` if you have another one:
+
+```sh
+version=0.19.0
+git clone --branch "v$version" https://github.com/benkelly/corectx
+cd corectx
+GOTOOLCHAIN=go1.27.4 scripts/dist "$version"
+curl -fsSL "https://github.com/benkelly/corectx/releases/download/v$version/checksums.txt" |
+  diff - dist/checksums.txt && echo same
+```
+
+The last command prints `same` if your archives have the same bytes as the published archives.
 
 ## Security
 
