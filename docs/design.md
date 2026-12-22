@@ -2578,6 +2578,21 @@ shows the line `mapped cut` with `not compared:`. That line counts the files of 
 process after the cut, and the files of the baseline that are not in the list. The
 comparison does not give such a file of the baseline as missing.
 
+A source of a baseline can have a cut list too. The files are in the order of
+`/proc/<pid>/maps`, which is by address. Two runs of one program can place their files in
+a different order, so the cut can keep different files. `corectx baseline record` prints a
+note that names each source with `mapped_more`, and the count of its other files. It still
+creates the baseline, because a process with more than 512 mapped files always has a cut
+list. A refusal leaves such an app with no baseline of its mapped files and its executable
+memory.
+
+A cut list holds 512 files, and the recorder refuses a union of more than 512. So a
+recording with a cut list passes only if no source lists a file outside the same 512. The
+baseline then has exactly 512 mapped files. A comparison shows a file outside them as
+`new`, with the class `unknown` for the same image digest, and `version` for a new one. A
+path outside the image is always `unknown`. The object has no field for the cut. Exactly
+512 mapped files are a sign of it, but a whole list can also have 512 files.
+
 Executable memory with no file behind it is the strongest sign of code that the image
 did not bring. BL3 counts three kinds of executable mappings in `maps`: no path (an
 anonymous mapping, also `[heap]` or `[stack]`, but not `[vdso]` or `[vsyscall]`), a path
@@ -2719,7 +2734,8 @@ corectx baseline record --namespace shop --name checkout-v1-8 \
   sources. A range is the lowest and the highest value of all sources, and from BL6 of
   all samples of a `stats` result.
 - The command prints the proposal for the approver. Each mapped file and each name that
-  is not in every source carries a mark, for example "in 2 of 5 sources".
+  is not in every source carries a mark, for example "in 2 of 5 sources". A note names each
+  source whose mapped list stops at 512 files.
 
 The approval follows the rules of `InspectRequest`, in a second admission policy:
 

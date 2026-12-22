@@ -300,9 +300,13 @@ func propose(srcs []*recordSource) (*proposal, error) {
 	files := map[string]*proposedFile{}
 	type seen struct{ ids, vals []string }
 	builds := map[string]*seen{}
+	var cut []string
 	for i, s := range srcs {
 		if len(s.Mapped) > 0 {
 			p.withMapped++
+		}
+		if s.MappedMore > 0 {
+			cut = append(cut, fmt.Sprintf("%s (%s not listed)", s.ID, nFiles(s.MappedMore)))
 		}
 		in := map[string]bool{}
 		for _, e := range s.Mapped {
@@ -358,6 +362,10 @@ func propose(srcs []*recordSource) (*proposal, error) {
 	}
 	if p.withMapped == 0 {
 		p.notes = append(p.notes, "no source has a mapped list, so the baseline has no mapped files")
+	}
+	if len(cut) > 0 {
+		p.notes = append(p.notes, fmt.Sprintf("the mapped list is cut in %s. The baseline holds only the first %d files of each cut list, "+
+			"so a comparison can show another file of the process as new", strings.Join(cut, ", "), analyse.MaxMapped))
 	}
 	if p.exec == nil {
 		p.notes = append(p.notes, "no source has a count of executable memory, so the baseline has no range for it")
