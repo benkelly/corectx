@@ -325,10 +325,13 @@ The attestation is a signed record that the `binaries` workflow of this reposito
 Download an archive or `checksums.txt` from the release, then check it with the GitHub CLI:
 
 ```sh
-gh attestation verify <file> --repo benkelly/corectx
+gh attestation verify <file> --repo benkelly/corectx \
+  --source-ref refs/tags/v<version> \
+  --signer-workflow benkelly/corectx/.github/workflows/binaries.yml
 ```
 
-The command fails if no workflow of this repository attested a file with the same bytes.
+The last two flags are necessary, because a test run of a branch also attests its files. The
+command fails if the `binaries` workflow did not attest a file with the same bytes for that tag.
 
 You can also rebuild the archives and compare the checksums. The rebuild needs these things:
 
