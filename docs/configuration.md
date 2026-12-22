@@ -250,6 +250,19 @@ shows the mapped files as "not compared". The same applies to executable memory:
 count in any source, the proposal has no `execMemory`, and the comparison shows
 executable memory as "not compared".
 
+The mapped list of a crash, a `stacks` result, or a `core` result stops at 512 files. If
+a process maps more, the proposal has a note that names each source with a cut list, and
+the count of the files that are not listed:
+
+```text
+NOTE     the mapped list is cut in 1796653023-10255-node-a (90 files not listed). The baseline holds only the first 512 files of each cut list, so a comparison can show another file of the process as new
+```
+
+The command still creates the baseline. The first 512 files are the first by address, so
+two runs of one program can list different files. A later comparison can show a file as
+`new` only because the baseline does not hold it. If the sources list more than 512
+different files together, the command refuses them.
+
 A `stats` result with no samples gives no value. The proposal then has no range of
 threads, resident memory, or open files, and a note names the source. The comparison
 shows each range of such a result as "not compared: the result has no samples".
@@ -293,12 +306,18 @@ result. Such a file is a copy of a file that the process mapped, not a core.
 
 3. Read the proposal. A mark such as `in 1 of 2 sources with a mapped list` shows a
    mapped file that is not in every crash. If you do not know why a file is there, do not record.
+   If a note says that a mapped list is cut, send the note to the approver, because the
+   object does not hold it.
 4. Run the same command without `--dry-run`. For a new version of the app, add
    `--replaces` with the name of the old baseline.
 5. Ask a second person with the role `corectx-baseline-approver` to approve. The
    command prints a `kubectl` command for the approval. It names the `--context` that the
    record used, so that the approval goes to the same cluster. The user name and the
    time are still placeholders.
+
+If the object has exactly 512 mapped files, the mapped list of a source can be cut. Before
+you approve such an object, ask the recorder for the note, or look for `mapped_more` in
+the `meta.json` of each source.
 
 The approver reads the object, then approves it as their own user:
 

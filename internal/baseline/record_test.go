@@ -37,6 +37,7 @@ type crashFix struct {
 	Owner      *analyse.Owner      `json:"owner,omitempty"`
 	Build      *analyse.Build      `json:"build,omitempty"`
 	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
+	MappedMore int                 `json:"mapped_more,omitempty"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
 	Threads    *int                `json:"threads,omitempty"`
 	RSSKB      *int64              `json:"rss_kb,omitempty"`
@@ -674,6 +675,7 @@ var stacksIDs = []string{"1796731160-0c09f38d-c8b7-4181-a171-d6c586e4bae8", "179
 type stacksFix struct {
 	statsFix
 	Mapped     []analyse.Mapped    `json:"mapped,omitempty"`
+	MappedMore int                 `json:"mapped_more,omitempty"`
 	ExecMemory *analyse.ExecMemory `json:"exec_memory,omitempty"`
 }
 
@@ -786,6 +788,57 @@ func TestRecordLiveStacks(t *testing.T) {
 			}
 			if n := e.apiCalls(); n != 0 {
 				t.Errorf("%d calls to the API server, want 0", n)
+			}
+		})
+	}
+}
+
+// TestRecordMappedCut: the proposal names each source whose mapped list stops at 512
+// files, with the count of the other files. The record still creates the baseline. A
+// source with a whole list gets no note (issue 158).
+func TestRecordMappedCut(t *testing.T) {
+	list := []analyse.Mapped{{Path: "/app", Exe: true, ID: "go:aaaa"}}
+	for i := len(list); i < analyse.MaxMapped; i++ {
+		list = append(list, analyse.Mapped{Path: fmt.Sprintf("/lib/lib%d.so", i)})
+	}
+	for _, c := range []struct {
+		name                string
+		crash, stacks, core int // mapped_more of each source
+		want                string
+	}{
+		{name: "a crash", crash: 90, want: recIDs[0] + " (90 files not listed)"},
+		{name: "a stacks result", stacks: 1, want: stacksIDs[0] + " (1 file not listed)"},
+		{name: "a core result", core: 7, want: stacksIDs[1] + " (7 files not listed)"},
+		{name: "two sources", crash: 90, core: 7, want: recIDs[0] + " (90 files not listed), " + stacksIDs[1] + " (7 files not listed)"},
+		{name: "no source"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			crash, stacks, core := recCrash(recIDs[0]), liveStacks("stacks"), liveStacks("core")
+			crash.Mapped, crash.MappedMore = list, c.crash
+			stacks.Mapped, stacks.MappedMore = list, c.stacks
+			core.Mapped, core.MappedMore = list, c.core
+			e := newRecEnv(t, crash)
+			e.addLive(t, stacksIDs[0], stacks)
+			e.addLive(t, stacksIDs[1], core)
+			if err := e.run(recOpts(recIDs[0], stacksIDs[0], stacksIDs[1])); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(e.created(t)["expected"].(map[string]any)["mapped"].([]any)); got != analyse.MaxMapped {
+				t.Errorf("%d mapped files, want %d", got, analyse.MaxMapped)
+			}
+			var got []string
+			for l := range strings.Lines(e.out.String()) {
+				if strings.Contains(l, "mapped list") {
+					got = append(got, l)
+				}
+			}
+			var want []string
+			if c.want != "" {
+				want = []string{"NOTE     the mapped list is cut in " + c.want + ". The baseline holds only the first 512 files of each cut list, " +
+					"so a comparison can show another file of the process as new\n"}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("notes on the mapped list %q, want %q", got, want)
 			}
 		})
 	}
