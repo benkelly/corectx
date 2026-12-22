@@ -1,0 +1,66 @@
+#!/bin/sh
+# Check that scripts/dist gives the same archives at another time and with another umask,
+# and that it refuses without GNU tar and GNU gzip. It builds in clones, never in dist/.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fails=0
+bad() {
+	echo "dist-test: $*" >&2
+	fails=$((fails + 1))
+}
+
+# build NAME UMASK: run scripts/dist of the working tree in a new clone of HEAD.
+build() {
+	(umask "$2" && git clone -q . "$tmp/$1" && cp scripts/dist "$tmp/$1/scripts/" &&
+		"$tmp/$1/scripts/dist" 0.0.0) >"$tmp/log" 2>&1 ||
+		{ cat "$tmp/log" >&2; bad "the build with umask $2 failed"; exit 1; }
+}
+
+# refuse NAME PATH: scripts/dist must stop with its message and keep the files in dist/.
+refuse() {
+	rm -rf "$tmp/repo"
+	mkdir -p "$tmp/repo/scripts" "$tmp/repo/dist"
+	cp scripts/dist "$tmp/repo/scripts/"
+	echo keep | tee "$tmp/repo/dist/checksums.txt" >"$tmp/repo/dist/corectx_0.0.0_linux_amd64.tar.gz"
+	if PATH=$2 "$tmp/repo/scripts/dist" 0.0.0 >"$tmp/log" 2>&1; then bad "$1: scripts/dist did not refuse"; fi
+	grep -q '^dist: this script needs GNU tar and GNU gzip' "$tmp/log" || bad "$1: no message that names the tools"
+	[ "$(cat "$tmp/repo/dist/"* 2>/dev/null | grep -c keep)" = 2 ] || bad "$1: scripts/dist changed dist/"
+}
+
+gnu=yes
+tar --version 2>/dev/null | grep -q 'GNU tar' || gnu=no
+gzip --version 2>/dev/null | grep -q '^gzip [0-9]' || gnu=no
+
+if [ "$gnu" = yes ]; then
+	build a 022
+	sleep 2 # an archive that holds the time of the clock differs in the second build
+	build b 077
+	diff -u "$tmp/a/dist/checksums.txt" "$tmp/b/dist/checksums.txt" >&2 ||
+		bad "two builds of one commit have different checksums"
+	date=$(TZ=UTC date -d "@$(git log -1 --format=%ct)" '+%Y-%m-%d %H:%M:%S')
+	printf '%s\n' "-rw-r--r-- 0/0 $date LICENSE" "-rwxr-xr-x 0/0 $date corectx" >"$tmp/want"
+	for f in "$tmp"/a/dist/*.tar.gz; do
+		tar --utc --full-time --numeric-owner -tvzf "$f" | awk '{print $1, $2, $4, $5, $6}' |
+			diff -u "$tmp/want" - >&2 || bad "${f##*/}: wrong mode, owner, commit time, or order"
+	done
+elif [ -n "${CI:-}" ]; then
+	bad "CI has no GNU tar and GNU gzip, so the byte comparison cannot run"
+else
+	refuse "the tools of this machine" "$PATH"
+fi
+
+mkdir "$tmp/tar" "$tmp/gzip"
+printf '#!/bin/sh\necho "bsdtar 3.5.3"\n' >"$tmp/tar/tar"
+printf '#!/bin/sh\necho "Apple gzip 479"\n' >"$tmp/gzip/gzip"
+chmod +x "$tmp/tar/tar" "$tmp/gzip/gzip"
+refuse "another tar" "$tmp/tar:$PATH"
+refuse "another gzip" "$tmp/gzip:$PATH"
+
+[ "$fails" = 0 ] || exit 1
+if [ "$gnu" = yes ]; then
+	echo "dist-test: ok"
+else
+	echo "dist-test: ok, scripts/dist refuses here. The byte comparison did not run: it needs GNU tar and GNU gzip."
+fi
