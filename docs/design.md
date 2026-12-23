@@ -2886,6 +2886,14 @@ status for this. The time comes from the approval time of the successor, from
 `spec.keepReplaced` of the successor applies. While both count, the baseline of the same
 build as the result wins, and else the newest approval.
 
+A successor counts only if its `spec.selector` is the same as the selector of the
+baseline that it replaces: the kind, the name, and the container. A successor of another
+workload ends nothing, because its `spec.replaces` is probably a wrong name.
+`compare_baseline` then has a note with the names of the two baselines, for a result of
+either workload. `corectx baseline record` refuses such a `--replaces`, and also one that
+names no baseline of the namespace. A baseline that a person writes with `kubectl` can
+still have a wrong name, so the MCP server does not depend on the check of the recorder.
+
 Until a person approves the new baseline, each crash of the new version shows its build
 ID with the hint `version`. The image digest changed too.
 
@@ -3079,7 +3087,7 @@ What BL3 built:
 | 1 | `corectx baseline record` builds the proposal from the sources: `build` and `image` from the sources, the union of mapped files, and the ranges of executable memory only (`noFile`, `deleted`, `memfd`), each from the lowest to the highest count. It writes no thread, resident memory, or open file range (BL5). `spec.sources` lists the IDs, and each text from a source is cleaned again | `TestRecordProposal` |
 | 2 | Sources with two build IDs, two image digests, two owners, or two containers, and a mapped path with two build IDs across sources, give an error that names the difference and the sources. A union of more than 512 mapped files gives an error with the count | `TestRecordRefusesMixed` |
 | 3 | An item that is not in every source has a mark in the printed proposal. A file with no build ID shows the reason from the source, cleaned | `TestRecordMarksOutliers` |
-| 4 | The created object has no approval, and the recorder of the kubeconfig from a `SelfSubjectReview`. `--dry-run` creates nothing. `--replaces` sets `spec.replaces`. A refusal of the API server shows as it is | `TestRecordCreates` |
+| 4 | The created object has no approval, and the recorder of the kubeconfig from a `SelfSubjectReview`. `--dry-run` creates nothing. `--replaces` sets `spec.replaces`. It must name a baseline of the same workload, also with `--dry-run`. A refusal of the API server shows as it is | `TestRecordCreates`, `TestRecordReplaces` |
 | 5 | Record, approve as a second user with `kubectl --as`, then `compare_baseline` on a crash of the demo gives no difference. A crash of a new image and build gives a `version` hint | `make e2e-kind`: `baseline-flow` |
 | 6 | The command refuses, before it reads S3 or calls the API server: a live ID, a bad crash ID, the same crash ID twice, more than 20 sources, and a bad `--namespace`, `--name`, or `--replaces`. It refuses, before it calls the API server: a `meta.json` whose `id` differs from the requested ID, a namespace that differs from `--namespace`, and a `meta.json` over the size limit | `TestRecordInputs` |
 | 7 | A source with no mapped list, no owner, no build ID, no image digest, or no count of executable memory gives an error that names the source and what is missing. A crash from before BL3 is such a source. A source whose mapped list has the same path twice gives an error that names the source and the path | `TestRecordIncompleteSource` |
