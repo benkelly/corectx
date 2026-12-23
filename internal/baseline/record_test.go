@@ -16,6 +16,7 @@ import (
 	"github.com/benkelly/corectx/internal/analyse"
 	authv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
@@ -119,6 +120,17 @@ func (e *recEnv) run(o RecordOptions) error {
 func (e *recEnv) apiCalls() int { return len(e.kube.Actions()) + len(e.dyn.Actions()) }
 
 // created returns the spec of the baseline web-v1 in shop.
+// exists puts a baseline of this workload in the namespace shop.
+func (e *recEnv) exists(t *testing.T, name, kind, workload, container string) {
+	t.Helper()
+	u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "corectx.dev/v1alpha1", "kind": "InspectBaseline",
+		"metadata": map[string]any{"name": name, "namespace": "shop"},
+		"spec":     map[string]any{"selector": map[string]any{"kind": kind, "name": workload, "container": container}}}}
+	if err := e.dyn.Tracker().Create(Resource, u, "shop"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (e *recEnv) created(t *testing.T) map[string]any {
 	t.Helper()
 	u, err := e.dyn.Resource(Resource).Namespace("shop").Get(context.Background(), "web-v1", metav1.GetOptions{})
@@ -406,6 +418,7 @@ func TestRecordCreates(t *testing.T) {
 		e := newRecEnv(t, recCrash(recIDs[0]), recCrash(recIDs[1]))
 		o := recOpts(recIDs[0], recIDs[1])
 		o.Replaces = "web-v0"
+		e.exists(t, "web-v0", "Deployment", "web", "app")
 		if err := e.run(o); err != nil {
 			t.Fatal(err)
 		}
@@ -456,6 +469,61 @@ func TestRecordCreates(t *testing.T) {
 			t.Errorf("err = %v, want the message of the API server", err)
 		}
 	})
+}
+
+// TestRecordReplaces: --replaces must name a baseline of the same workload that exists.
+// The message names both baselines, and the command creates nothing. --dry-run checks it
+// too (issue 162).
+func TestRecordReplaces(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		kind, workload, container string // of web-v0. An empty kind: web-v0 does not exist
+		want                      string // in the error. Empty: the command creates web-v1
+	}{
+		{"the same workload", "Deployment", "web", "app", ""},
+		{"another workload", "Deployment", "api", "app",
+			"--replaces web-v0 is for Deployment api, container app, but web-v1 is for Deployment web, container app"},
+		{"another kind", "StatefulSet", "web", "app", "--replaces web-v0 is for StatefulSet web, container app, but web-v1 is for Deployment web"},
+		{"another container", "Deployment", "web", "side\x1bcar",
+			"--replaces web-v0 is for Deployment web, container side?car, but web-v1 is for Deployment web, container app"},
+		{"no such baseline", "", "", "", "--replaces web-v0 does not exist in namespace shop, so web-v1 cannot replace it"},
+	} {
+		for _, dry := range []bool{false, true} {
+			e := newRecEnv(t, recCrash(recIDs[0]), recCrash(recIDs[1]))
+			if tc.kind != "" {
+				e.exists(t, "web-v0", tc.kind, tc.workload, tc.container)
+			}
+			o := recOpts(recIDs[0], recIDs[1])
+			o.Replaces, o.DryRun = "web-v0", dry
+			err := e.run(o)
+			creates := 0
+			for _, a := range e.dyn.Actions() {
+				if a.GetVerb() == "create" {
+					creates++
+				}
+			}
+			if tc.want == "" {
+				if err != nil || (creates == 1) == dry {
+					t.Errorf("%s, dry run %v: err %v and %d creates, want no error, and a create only without --dry-run", tc.name, dry, err, creates)
+				}
+				continue
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || creates != 0 || e.out.Len() != 0 {
+				t.Errorf("%s, dry run %v: err %v, %d creates, output %q; want %q, no create, and no output", tc.name, dry, err, creates, e.out.String(), tc.want)
+			}
+		}
+	}
+
+	// Another error of the API server shows as it is, and is not "does not exist".
+	e := newRecEnv(t, recCrash(recIDs[0]), recCrash(recIDs[1]))
+	e.dyn.PrependReactor("get", "inspectbaselines", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("inspectbaselines is forbidden")
+	})
+	o := recOpts(recIDs[0], recIDs[1])
+	o.Replaces = "web-v0"
+	if err := e.run(o); err == nil || !strings.Contains(err.Error(), "is forbidden") || strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("err = %v, want the message of the API server", err)
+	}
 }
 
 func ptr[T any](v T) *T { return &v }
