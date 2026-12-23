@@ -126,11 +126,19 @@ type countRange struct {
 	Max int `json:"max"`
 }
 
+// selector names the workload and the container of a baseline.
+type selector struct{ Kind, Name, Container string }
+
+// String cleans each part, because another person wrote the object.
+func (s selector) String() string {
+	return analyse.Clip(s.Kind) + " " + analyse.Clip(s.Name) + ", container " + analyse.Clip(s.Container)
+}
+
 // baseline is an InspectBaseline object. JSON matches the field names in any case.
 type baseline struct {
 	Metadata metav1.ObjectMeta `json:"metadata"`
 	Spec     struct {
-		Selector struct{ Kind, Name, Container string }
+		Selector selector
 		Expected struct {
 			Image  string
 			Build  struct{ ID, Version string }
