@@ -486,6 +486,49 @@ func TestCompareBaselineWaiting(t *testing.T) {
 	}
 }
 
+// TestCompareBaselineWrongReplaces: a successor ends a baseline only if both are for the
+// same workload. A successor of another workload, or of another container, ends nothing,
+// and a note names the two baselines and no value of them (issue 162).
+func TestCompareBaselineWrongReplaces(t *testing.T) {
+	v1 := baseBaseline()
+	v1.Approved = ago(300 * time.Hour)
+	// successor replaces web-v1. Its approval is older than keepReplaced, 168 hours.
+	successor := func(name, workload, container string) *unstructured.Unstructured {
+		b := baseBaseline()
+		b.Name, b.Replaces, b.Approved, b.Build = name, "web-v1", ago(200*time.Hour), "go:successor"
+		u := b.obj()
+		sel := u.Object["spec"].(map[string]any)["selector"].(map[string]any)
+		sel["name"], sel["container"] = workload, container
+		return u
+	}
+	root := blRoot(t, baseCrash())
+	for _, tc := range []struct{ name, workload, container string }{
+		{"api-v2", "api", "app"},
+		{"web-sidecar-v2", "web", "sidecar"},
+	} {
+		out := compareOut(t, blSession(t, root, Options{}, v1.obj(), successor(tc.name, tc.workload, tc.container)))
+		note := "  baseline " + tc.name + " names web-v1 in spec.replaces, but the two are for different workloads, so it does not end web-v1\n"
+		if !strings.HasPrefix(out, "BASELINE shop/web-v1,") || !strings.Contains(out, note) || strings.Contains(out, "go:successor") {
+			t.Errorf("%s: want web-v1 active, and the note %q with no value:\n%s", tc.name, note, out)
+		}
+	}
+
+	// A result of the other workload shows the note too, because its baseline has the wrong name.
+	api := baseCrash()
+	api.Owner = &analyse.Owner{Kind: "Deployment", Name: "api"}
+	out := compareOut(t, blSession(t, blRoot(t, api), Options{}, v1.obj(), successor("api-v2", "api", "app")))
+	if !strings.HasPrefix(out, "BASELINE shop/api-v2,") || !strings.Contains(out, "baseline api-v2 names web-v1 in spec.replaces") {
+		t.Errorf("a result of the other workload: want api-v2 active, and the note:\n%s", out)
+	}
+
+	// A successor of the same workload still ends web-v1 after keepReplaced, with no such note.
+	out = compareOut(t, blSession(t, root, Options{}, v1.obj(), successor("web-v2", "web", "app")))
+	if !strings.HasPrefix(out, "BASELINE shop/web-v2,") || !strings.Contains(out, "baseline web-v1 is not active: it was replaced") ||
+		strings.Contains(out, "different workloads") {
+		t.Errorf("a successor of the same workload: want web-v1 ended and web-v2 active:\n%s", out)
+	}
+}
+
 // pinStore fails the download with a value that only an operator name catches.
 type pinStore struct{ dirStore }
 

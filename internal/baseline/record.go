@@ -13,6 +13,7 @@ import (
 
 	"github.com/benkelly/corectx/internal/analyse"
 	"github.com/benkelly/corectx/internal/live"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -105,7 +106,7 @@ var rangeItems = []struct{ key, item, what, unit string }{
 
 // Record builds a proposed baseline from crashes and stats, stacks, and core results,
 // prints it, and creates it with no approval. Every input is checked before the call to
-// the API server.
+// the API server, except that --replaces names a baseline of the same workload.
 func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kubernetes.Interface, dyn dynamic.Interface, out io.Writer) error {
 	if err := o.Check(); err != nil {
 		return err
@@ -129,6 +130,9 @@ func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kuberne
 	if recorder == "" {
 		return errors.New("the API server gives no user name for this kubeconfig")
 	}
+	if err := checkReplaces(ctx, o, p.selector(), dyn); err != nil {
+		return err
+	}
 	fmt.Fprint(out, p.text(o, recorder))
 	if o.DryRun {
 		fmt.Fprintln(out, "dry run: nothing created")
@@ -144,6 +148,40 @@ func Record(ctx context.Context, o RecordOptions, src SourceReader, kube kuberne
 	fmt.Fprintf(out, "created %s/%s with no approval. Another person must approve it:\n"+
 		"  %s -n %s patch inspectbaseline %s --type merge -p '{\"spec\":{\"approval\":{\"by\":\"<user name>\",\"at\":\"<time>\"}}}'\n",
 		o.Namespace, o.Name, kubectl, o.Namespace, o.Name)
+	return nil
+}
+
+// selector is the workload of the sources, which is the same in all of them.
+func (p *proposal) selector() selector {
+	first := p.srcs[0]
+	return selector{analyse.Clip(first.Owner.Kind), analyse.Clip(first.Owner.Name), analyse.Clip(first.Container)}
+}
+
+// checkReplaces refuses --replaces if that baseline does not exist, or is for another
+// workload than the new one.
+func checkReplaces(ctx context.Context, o RecordOptions, sel selector, dyn dynamic.Interface) error {
+	if o.Replaces == "" {
+		return nil
+	}
+	u, err := dyn.Resource(Resource).Namespace(o.Namespace).Get(ctx, o.Replaces, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf("--replaces %s does not exist in namespace %s, so %s cannot replace it", o.Replaces, o.Namespace, o.Name)
+	}
+	if err != nil {
+		return err
+	}
+	var old baseline
+	raw, err := u.MarshalJSON()
+	if err == nil {
+		err = json.Unmarshal(raw, &old)
+	}
+	if err != nil {
+		return fmt.Errorf("--replaces %s: %w", o.Replaces, err)
+	}
+	if old.Spec.Selector != sel {
+		return fmt.Errorf("--replaces %s is for %s, but %s is for %s. A baseline replaces only a baseline of the same workload",
+			o.Replaces, old.Spec.Selector, o.Name, sel)
+	}
 	return nil
 }
 
@@ -558,7 +596,7 @@ func (p *proposal) proposeRanges() {
 }
 
 func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstructured {
-	first := p.srcs[0]
+	first, sel := p.srcs[0], p.selector()
 	build := map[string]any{"id": analyse.Clip(first.Build.ID)}
 	for k, v := range map[string]string{"module": first.Build.Module, "version": first.Build.Version, "revision": first.Build.Revision} {
 		if v != "" {
@@ -589,8 +627,7 @@ func (p *proposal) object(o RecordOptions, recorder string) *unstructured.Unstru
 		expected["execMemory"] = map[string]any{"noFile": r(p.exec[0]), "deleted": r(p.exec[1]), "memfd": r(p.exec[2])}
 	}
 	spec := map[string]any{
-		"selector": map[string]any{"kind": analyse.Clip(first.Owner.Kind), "name": analyse.Clip(first.Owner.Name),
-			"container": analyse.Clip(first.Container)},
+		"selector": map[string]any{"kind": sel.Kind, "name": sel.Name, "container": sel.Container},
 		"recorder": recorder,
 		"sources":  sources,
 		"expected": expected,
@@ -650,7 +687,7 @@ func (p *proposal) text(o RecordOptions, recorder string) string {
 		ids[i] = s.ID
 	}
 	fmt.Fprintf(&b, "PROPOSAL %s/%s, recorded by %s, from %d sources: %s\n", o.Namespace, o.Name, analyse.Clip(recorder), n, strings.Join(ids, ", "))
-	fmt.Fprintf(&b, "SELECTOR %s %s, container %s\n", analyse.Clip(first.Owner.Kind), analyse.Clip(first.Owner.Name), analyse.Clip(first.Container))
+	fmt.Fprintf(&b, "SELECTOR %s\n", p.selector())
 	fmt.Fprintf(&b, "IMAGE    %s\n", digest(first.ImageID))
 	build := analyse.Clip(first.Build.ID)
 	for _, v := range []string{first.Build.Module, first.Build.Version, first.Build.Revision} {

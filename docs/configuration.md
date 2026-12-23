@@ -309,7 +309,9 @@ result. Such a file is a copy of a file that the process mapped, not a core.
    If a note says that a mapped list is cut, send the note to the approver, because the
    object does not hold it.
 4. Run the same command without `--dry-run`. For a new version of the app, add
-   `--replaces` with the name of the old baseline.
+   `--replaces` with the name of the old baseline. The command refuses a name that does not
+   exist in the namespace, and a baseline of another workload or container. It makes this
+   check with `--dry-run` too.
 5. Ask a second person with the role `corectx-baseline-approver` to approve. The
    command prints a `kubectl` command for the approval. It names the `--context` that the
    record used, so that the approval goes to the same cluster. The user name and the
