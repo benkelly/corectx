@@ -193,6 +193,9 @@ func (b *baseline) matches(m *CrashMeta) bool {
 	return m.Owner != nil && s.Kind == m.Owner.Kind && s.Name == m.Owner.Name && s.Container == m.Container
 }
 
+// sameWorkload reports whether two baselines select the same workload and container.
+func (b *baseline) sameWorkload(other *baseline) bool { return b.Spec.Selector == other.Spec.Selector }
+
 // digest returns the sha256 digest of an image ID, or "".
 func digest(image string) string {
 	if i := strings.LastIndex(image, "sha256:"); i >= 0 {
@@ -244,6 +247,11 @@ func (o *Baselines) choose(list []baseline, m *CrashMeta, now time.Time) (*appro
 	}
 	var active []approvedBaseline
 	for name, a := range approved {
+		old, ok := approved[a.b.Spec.Replaces]
+		if ok && !old.b.sameWorkload(a.b) && (old.b.matches(m) || a.b.matches(m)) {
+			notes = append(notes, fmt.Sprintf("baseline %[1]s names %[2]s in spec.replaces, but the two are for different workloads, so it does not end %[2]s",
+				analyse.Clip(name), analyse.Clip(old.b.Metadata.Name)))
+		}
 		if !a.b.matches(m) {
 			continue
 		}
@@ -310,9 +318,10 @@ func (o *Baselines) CompareResult(ctx context.Context, m *CrashMeta, now time.Ti
 }
 
 // replacedEnd returns the earliest end of keepReplaced of the approved successors of name.
+// A successor of another workload does not count.
 func (o *Baselines) replacedEnd(name string, approved map[string]approvedBaseline) (end time.Time, ok bool) {
 	for _, s := range approved {
-		if s.b.Spec.Replaces != name {
+		if s.b.Spec.Replaces != name || !s.b.sameWorkload(approved[name].b) {
 			continue
 		}
 		keep := o.KeepReplaced
